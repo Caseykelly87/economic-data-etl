@@ -17,6 +17,9 @@ Three of the nine rules (``department_coverage``, ``gross_margin_band``,
 ``--department-metrics-path`` or ``--skip-department-rules`` is
 required; the second runs only the six store-day rules and logs a
 warning naming the skipped rules, so a partial run is never silent.
+With department metrics, ``--promotions-path`` (the sim's
+``promotions/promotions.csv``) is required too: ``gross_margin_band``
+judges a department row under an active promotion against its own band.
 
 Exit codes
 ----------
@@ -48,7 +51,7 @@ from src.exceptions import (
 )
 from src.observability import configure_logging
 from src.schemas import DEPARTMENT_DAILY_METRICS_COLUMNS, STORE_DAILY_METRICS_COLUMNS
-from src.sim_ingest import load_dim_stores
+from src.sim_ingest import load_dim_stores, load_promotions
 
 # Columns run_all_rules dereferences off dim_stores. Narrower than the
 # full dim_stores schema on purpose: detection does not need the rest.
@@ -93,6 +96,15 @@ def build_parser() -> argparse.ArgumentParser:
         help=(
             "Run only the six store-day rules. The three department rules "
             "are skipped and a warning is logged."
+        ),
+    )
+    parser.add_argument(
+        "--promotions-path",
+        type=Path,
+        help=(
+            "Path to the sim's promotions/promotions.csv. Required with "
+            "--department-metrics-path: gross_margin_band uses it to tell "
+            "promoted department rows from regular ones."
         ),
     )
     dim_stores_source = parser.add_mutually_exclusive_group(required=True)
@@ -169,6 +181,7 @@ def run(
     dim_stores_path: Path | None = None,
     department_metrics_path: Path | None = None,
     skip_department_rules: bool = False,
+    promotions_path: Path | None = None,
 ) -> Path:
     if department_metrics_path is None and not skip_department_rules:
         raise DetectionInputError(
@@ -180,6 +193,12 @@ def run(
         raise DetectionInputError(
             "department metrics were given and department rules were skipped",
             department_metrics_path=str(department_metrics_path),
+        )
+
+    if department_metrics_path is not None and promotions_path is None:
+        raise DetectionInputError(
+            "department rules need the promotions table (promotions_path)",
+            rule_id="gross_margin_band",
         )
 
     log.info("loading_rules_config", rules_path=str(rules_path))
@@ -207,6 +226,7 @@ def run(
     log.info("metrics_loaded", row_count=len(metrics_df))
 
     department_metrics_df = None
+    promotions_df = None
     if skip_department_rules:
         log.warning(
             "department_rules_skipped",
@@ -226,10 +246,18 @@ def run(
         log.info(
             "department_metrics_loaded", row_count=len(department_metrics_df),
         )
+        try:
+            promotions_df = load_promotions(promotions_path)
+        except SchemaValidationError as exc:
+            raise DetectionInputError(
+                "promotions load failed", path=str(promotions_path), cause=str(exc),
+            ) from exc
+        log.info("promotions_loaded", row_count=len(promotions_df))
 
     flags = run_all_rules(
         metrics_df, dim_stores, rules_config,
         department_metrics_df=department_metrics_df,
+        promotions_df=promotions_df,
     )
 
     log.info("detection_complete", flag_count=len(flags))
@@ -244,7 +272,10 @@ def run(
 
 
 def main(argv: list[str] | None = None) -> int:
-    args = build_parser().parse_args(argv)
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if args.department_metrics_path is not None and args.promotions_path is None:
+        parser.error("--promotions-path is required with --department-metrics-path")
     if args.verbose:
         os.environ["LOG_LEVEL"] = "debug"
     configure_logging()
@@ -258,6 +289,7 @@ def main(argv: list[str] | None = None) -> int:
             dim_stores_path=args.dim_stores_path,
             department_metrics_path=args.department_metrics_path,
             skip_department_rules=args.skip_department_rules,
+            promotions_path=args.promotions_path,
         )
     except DetectionError as exc:
         log.error(

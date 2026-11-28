@@ -81,6 +81,9 @@ def _write_detection_inputs(
     store_metrics.to_parquet(metrics_path, index=False)
     dim_stores.to_parquet(dim_path, index=False)
     pd.DataFrame(department_rows).to_parquet(dept_path, index=False)
+    (tmp_path / "promotions.csv").write_text(
+        "promo_id,department_id,start_date,end_date\n", encoding="utf-8",
+    )
     return metrics_path, dim_path, dept_path
 
 
@@ -279,6 +282,7 @@ def test_cli_department_coverage_fires_with_department_metrics(tmp_path, rules_p
     exit_code = detect_cli.main([
         "--metrics-path", str(metrics_path),
         "--department-metrics-path", str(dept_path),
+        "--promotions-path", str(tmp_path / "promotions.csv"),
         "--dim-stores-path", str(dim_path),
         "--rules-path", str(rules_path),
         "--output-dir", str(out),
@@ -347,6 +351,78 @@ def test_cli_skip_department_rules_logs_a_warning_naming_the_rules(
         assert rule_id in logged
     df = pd.read_parquet(out / detect_cli.OUTPUT_FILENAME)
     assert (df["rule_id"] == "department_coverage").sum() == 0
+
+
+def test_cli_department_rules_without_promotions_is_a_usage_error(
+    tmp_path, rules_path, capsys,
+):
+    """gross_margin_band judges promoted rows against their own band, so
+    running the department rules without the promotions table must stop."""
+    dept_rows = _dept_rows(date(2024, 6, 15), 1, list(range(1, 11)))
+    metrics_path, dim_path, dept_path = _write_detection_inputs(tmp_path, dept_rows)
+    out = tmp_path / "flags"
+    with pytest.raises(SystemExit) as excinfo:
+        detect_cli.main([
+            "--metrics-path", str(metrics_path),
+            "--department-metrics-path", str(dept_path),
+            "--dim-stores-path", str(dim_path),
+            "--rules-path", str(rules_path),
+            "--output-dir", str(out),
+        ])
+    assert excinfo.value.code == 2
+    assert "--promotions-path" in capsys.readouterr().err
+    assert not out.exists()
+
+
+def test_cli_missing_promotions_file_exits_1(tmp_path, rules_path, capsys):
+    dept_rows = _dept_rows(date(2024, 6, 15), 1, list(range(1, 11)))
+    metrics_path, dim_path, dept_path = _write_detection_inputs(tmp_path, dept_rows)
+    exit_code = detect_cli.main([
+        "--metrics-path", str(metrics_path),
+        "--department-metrics-path", str(dept_path),
+        "--promotions-path", str(tmp_path / "nope.csv"),
+        "--dim-stores-path", str(dim_path),
+        "--rules-path", str(rules_path),
+        "--output-dir", str(tmp_path / "flags"),
+    ])
+    assert exit_code == 1
+    assert "promotions.csv not found" in capsys.readouterr().out
+
+
+def test_cli_promoted_department_is_judged_against_the_promotion_band(
+    tmp_path, rules_path,
+):
+    """A department margin below the regular band flags on a regular day
+    and does not flag when promotions.csv says it was on promotion."""
+    import yaml
+
+    cfg = yaml.safe_load(rules_path.read_text(encoding="utf-8"))
+    cfg["rules"]["gross_margin_band"]["regular"] = {"center": 0.385, "half_width": 0.10}
+    cfg["rules"]["gross_margin_band"]["promotion"] = {"center": 0.20, "half_width": 0.30}
+    rules_path = tmp_path / "rules.yaml"
+    rules_path.write_text(yaml.safe_dump(cfg), encoding="utf-8")
+    value = 0.0                                    # below regular, inside promotion
+    dept_rows = _dept_rows(date(2024, 6, 15), 1, list(range(1, 11)))
+    dept_rows[2]["gross_margin_pct"] = value
+    metrics_path, dim_path, dept_path = _write_detection_inputs(tmp_path, dept_rows)
+
+    def run(promotions_text):
+        promos = tmp_path / "promotions.csv"
+        promos.write_text(promotions_text, encoding="utf-8")
+        out = tmp_path / "flags"
+        assert detect_cli.main([
+            "--metrics-path", str(metrics_path),
+            "--department-metrics-path", str(dept_path),
+            "--promotions-path", str(promos),
+            "--dim-stores-path", str(dim_path),
+            "--rules-path", str(rules_path),
+            "--output-dir", str(out),
+        ]) == 0
+        flags = pd.read_parquet(out / detect_cli.OUTPUT_FILENAME)
+        return (flags["rule_id"] == "gross_margin_band").sum()
+
+    assert run("department_id,start_date,end_date\n") == 1
+    assert run("department_id,start_date,end_date\n3,2024-06-14,2024-06-16\n") == 0
 
 
 def _write_zscore_metrics(
@@ -423,6 +499,7 @@ def test_cli_exits_nonzero_on_department_metrics_missing_column(tmp_path, rules_
     exit_code = detect_cli.main([
         "--metrics-path", str(metrics_path),
         "--department-metrics-path", str(dept_path),
+        "--promotions-path", str(tmp_path / "promotions.csv"),
         "--dim-stores-path", str(dim_path),
         "--rules-path", str(rules_path),
         "--output-dir", str(out),

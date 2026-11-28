@@ -34,8 +34,9 @@ rules bridge to store-day grain by grouping the department frame on
   ``expected_row_count``, or a ``department_id`` repeated within a
   store-day
 * ``gross_margin_band``: any department's ``gross_margin_pct`` outside
-  ``center ± half_width``; one flag per store-day carrying the single
-  most extreme department
+  its band (the promotion band when the department has an active
+  promotion that day, the regular band otherwise); one flag per
+  store-day carrying the single most extreme department
 * ``department_reconciliation``: the sum of a store-day's department
   ``net_sales`` differs from the store-grain ``total_sales`` by more
   than ``tolerance`` dollars
@@ -138,6 +139,9 @@ _REQUIRED_RULE_KEYS: dict[str, tuple[str, ...]] = {
     "avg_ticket_band": ("bands_by_profile",),
     "transactions_band": ("band_pct",),
     "yoy_comp": ("ratio_lower", "ratio_upper"),
+    "gross_margin_band": ("regular", "promotion"),
+}
+_REQUIRED_SUB_BAND_KEYS: dict[str, tuple[str, ...]] = {
     "gross_margin_band": ("center", "half_width"),
 }
 _REQUIRED_PROFILE_BAND_KEYS: dict[str, tuple[str, ...]] = {
@@ -157,6 +161,16 @@ def _validate_required_keys(rules: dict, path: Path) -> None:
                 "rule is missing a required key",
                 path=str(path), rule_id=rule_id, missing_keys=missing,
             )
+        sub_keys = _REQUIRED_SUB_BAND_KEYS.get(rule_id)
+        if sub_keys is not None:
+            for sub in keys:
+                missing = [k for k in sub_keys if k not in (rule_cfg[sub] or {})]
+                if missing:
+                    raise DetectionConfigError(
+                        "band is missing a required key",
+                        path=str(path), rule_id=rule_id, band=sub,
+                        missing_keys=missing,
+                    )
         band_keys = _REQUIRED_PROFILE_BAND_KEYS.get(rule_id)
         if band_keys is None:
             continue
@@ -195,6 +209,7 @@ def run_all_rules(
     rules_config: dict,
     *,
     department_metrics_df: pd.DataFrame | None = None,
+    promotions_df: pd.DataFrame | None = None,
 ) -> pd.DataFrame:
     """Evaluate every enabled rule and return the combined anomaly flags.
 
@@ -207,6 +222,11 @@ def run_all_rules(
     needs the store-day frame to compare the two grains, so it receives the
     enriched store-day frame alongside the department frame.
 
+    ``gross_margin_band`` also needs ``promotions_df`` (columns
+    ``department_id, start_date, end_date``, chain-wide, end date
+    inclusive): a department row under an active promotion is judged
+    against the promotion band, every other row against the regular band.
+
     Returns a DataFrame whose columns are exactly
     :data:`ANOMALY_FLAG_COLUMNS`, sorted by ``(date, store_id, rule_id)``.
 
@@ -216,7 +236,8 @@ def run_all_rules(
         When a ``store_id`` in ``metrics_df`` is absent from
         ``dim_stores_df``, or when a store's ``trade_area_profile`` has
         no band in an enabled profile-keyed rule (that store would
-        otherwise be skipped by three rules without a word).
+        otherwise be skipped by three rules without a word), or when
+        ``gross_margin_band`` runs without ``promotions_df``.
     """
     metrics_ids = set(int(x) for x in metrics_df["store_id"].unique()) \
         if len(metrics_df) else set()
@@ -258,8 +279,15 @@ def run_all_rules(
 
     margin_cfg = rules_cfg.get("gross_margin_band", {})
     if margin_cfg.get("enabled", False) and department_metrics_df is not None:
+        if promotions_df is None:
+            raise DetectionInputError(
+                "gross_margin_band needs the promotions table to tell promoted "
+                "department rows from regular ones",
+                rule_id="gross_margin_band",
+            )
+        promoted = active_promotion_mask(department_metrics_df, promotions_df)
         flags.extend(
-            _gross_margin_band(department_metrics_df, margin_cfg, severity_cfg)
+            _gross_margin_band(department_metrics_df, promoted, margin_cfg, severity_cfg)
         )
 
     recon_cfg = rules_cfg.get("department_reconciliation", {})
@@ -584,62 +612,90 @@ def _department_coverage(
     return flags
 
 
+def active_promotion_mask(
+    department_metrics_df: pd.DataFrame, promotions_df: pd.DataFrame,
+) -> np.ndarray:
+    """True for each department row whose department has a promotion
+    running on that date (``start_date <= date <= end_date``).
+
+    Promotions are chain-wide, keyed by department and date range, which
+    is how the sim writes them.
+    """
+    if len(department_metrics_df) == 0:
+        return np.zeros(0, dtype=bool)
+    active: set[tuple[date, int]] = set()
+    for row in promotions_df.itertuples(index=False):
+        d = pd.Timestamp(row.start_date).date()
+        end = pd.Timestamp(row.end_date).date()
+        while d <= end:
+            active.add((d, int(row.department_id)))
+            d += timedelta(days=1)
+    dates = [pd.Timestamp(x).date() for x in department_metrics_df["date"]]
+    return np.array([
+        (d, int(dept)) in active
+        for d, dept in zip(dates, department_metrics_df["department_id"])
+    ], dtype=bool)
+
+
 def _gross_margin_band(
-    department_metrics_df: pd.DataFrame, rule_cfg: dict, severity_cfg: dict,
+    department_metrics_df: pd.DataFrame,
+    promoted: np.ndarray,
+    rule_cfg: dict,
+    severity_cfg: dict,
 ) -> list[dict]:
     """Flag store-days carrying a department gross-margin outlier.
 
     Gross margin exists only at department grain, so this rule evaluates
-    the department-grain frame one group per ``(date, store_id)``, the
-    same grain-bridging shape as :func:`_department_coverage`, rather than
-    the store-day band frame. A store-day fires when any of its departments
-    has a ``gross_margin_pct`` outside ``center ± half_width``.
+    the department frame one group per ``(date, store_id)``. Each row is
+    judged against its own band: ``promotion`` when its department has an
+    active promotion that day (``promoted``), ``regular`` otherwise.
+    Promotions legitimately cut margin, down to below cost for a loss
+    leader, so one band for both would either flag routine promotions or
+    miss bad margins on regular rows.
 
-    One flag is emitted per offending store-day, carrying the single most
-    extreme department (the one furthest past a band edge). Aggregating
-    margin to the store-day level first would not work: a single department
-    swinging to a 0.95 margin barely moves the sales-weighted store-day
-    mean, so the outlier has to be caught at the grain it occurs on.
-
-    ``severity_score = distance_past_edge / half_width`` reuses the band
-    rules' ladder, so margin flags bucket into the same info / warning /
-    critical levels through ``severity_cfg``.
+    One flag per offending store-day, carrying the department furthest
+    past its band's edge; ``expected_low`` / ``expected_high`` are that
+    band's edges and ``severity_score = distance / half_width`` reuses the
+    band ladder.
     """
     if department_metrics_df is None or len(department_metrics_df) == 0:
         return []
 
-    center = float(rule_cfg["center"])
-    half_width = float(rule_cfg["half_width"])
-    low = center - half_width
-    high = center + half_width
+    bands = {}
+    for key in ("regular", "promotion"):
+        center = float(rule_cfg[key]["center"])
+        half = float(rule_cfg[key]["half_width"])
+        bands[key] = (center - half, center + half, half)
+
+    df = department_metrics_df[["date", "store_id", "gross_margin_pct"]].copy()
+    df["band"] = np.where(promoted, "promotion", "regular")
 
     flags: list[dict] = []
-    for (d, store_id), group in department_metrics_df.groupby(
-        ["date", "store_id"], sort=True,
-    ):
-        worst_margin: float | None = None
-        worst_distance = 0.0
-        for margin in group["gross_margin_pct"]:
+    for (d, store_id), group in df.groupby(["date", "store_id"], sort=True):
+        worst: tuple[float, float, str] | None = None
+        for margin, band in zip(group["gross_margin_pct"], group["band"]):
             if margin is None or _isnan(margin):
                 continue
+            low, high, _ = bands[band]
             m = float(margin)
             if low <= m <= high:
                 continue
             distance = (low - m) if m < low else (m - high)
-            if worst_margin is None or distance > worst_distance:
-                worst_margin = m
-                worst_distance = distance
-        if worst_margin is None:
+            if worst is None or distance > worst[1]:
+                worst = (m, distance, band)
+        if worst is None:
             continue
-        score = worst_distance / half_width if half_width > 0 else float("inf")
+        m, distance, band = worst
+        low, high, half = bands[band]
+        score = distance / half if half > 0 else float("inf")
         flags.append({
             "date": d,
             "store_id": int(store_id),
             "rule_id": "gross_margin_band",
-            "actual_value": worst_margin,
+            "actual_value": m,
             "expected_low": low,
             "expected_high": high,
-            "distance_from_band": worst_distance,
+            "distance_from_band": distance,
             "severity_score": score,
             "severity_level": _severity(score, severity_cfg),
         })

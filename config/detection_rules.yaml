@@ -90,20 +90,16 @@ rules:
     detect_duplicates: true
     severity_level: warning
 
-  # Gross-margin rule. Margin lives only at department grain, so this
-  # rule reads the department frame and fires a store-day when any of its
-  # departments has a gross_margin_pct outside center ± half_width. The
-  # band [0.15, 0.62] sits outside the natural department-margin envelope
-  # (roughly [0.26, 0.55] across the canonical) with headroom on both
-  # sides: nothing legitimate runs below ~15% (that implies COGS above
-  # 85% of net sales) or above ~62%, while the injected outliers sit at
-  # 0.95 (COGS ~5% of net) and negative (COGS exceeding net). Severity
-  # reuses the band ladder via severity_score = distance / half_width.
-  # Skipped entirely when no department frame is supplied.
+  # Gross-margin rule, two bands. A department row whose department has
+  # a promotion running that day (promotions.csv, passed to detect_cli as
+  # --promotions-path) is judged against "promotion"; every other row
+  # against "regular". Both bands are the single band [0.15, 0.62] used
+  # before promotions were taken into account, until they are derived
+  # from data.
   gross_margin_band:
     enabled: true
-    center: 0.385
-    half_width: 0.235
+    regular:   { center: 0.385, half_width: 0.235 }
+    promotion: { center: 0.385, half_width: 0.235 }
 
   # Cross-grain reconciliation rule. Reads both grains: a store-day fires
   # when its department net_sales sum differs from the store-grain

@@ -76,7 +76,8 @@ def build_parser() -> argparse.ArgumentParser:
         required=True,
         help=(
             "Path to the sim engine's output/ directory. Must contain "
-            "dimensions/dim_stores.csv and a populated daily/{YYYY}/{MM}/{DD}/ tree."
+            "dimensions/dim_stores.csv, promotions/promotions.csv and a "
+            "populated daily/{YYYY}/{MM}/{DD}/ tree."
         ),
     )
     parser.add_argument(
@@ -102,6 +103,10 @@ def _validate_input_root(sim_output_root: Path) -> None:
     dim_stores = sim_output_root / "dimensions" / "dim_stores.csv"
     if not dim_stores.is_file():
         log.error("Expected dim_stores.csv at %s - not found", dim_stores)
+        sys.exit(2)
+    promotions = sim_output_root / "promotions" / "promotions.csv"
+    if not promotions.is_file():
+        log.error("Expected promotions.csv at %s - not found", promotions)
         sys.exit(2)
     daily = sim_output_root / "daily"
     if not daily.is_dir():
@@ -140,6 +145,7 @@ def _build(sim_output_root: Path, staging: Path, rules_path: Path) -> bool:
         sys.executable, "-m", "src.detect_cli",
         "--metrics-path", str(metrics_path),
         "--department-metrics-path", str(department_metrics_path),
+        "--promotions-path", str(sim_output_root / "promotions" / "promotions.csv"),
         "--sim-output-root", str(sim_output_root),
         "--rules-path", str(rules_path),
         "--output-dir", str(staging),

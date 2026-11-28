@@ -25,10 +25,17 @@ import pandas as pd
 
 from src.detect_rules import load_rules_config, run_all_rules
 from src.schemas import ANOMALY_FLAG_COLUMNS
+from src.sim_ingest import load_promotions
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 CANONICAL = REPO_ROOT / "data" / "processed" / "canonical"
 RULES_PATH = REPO_ROOT / "config" / "detection_rules.yaml"
+# The sim's promotion schedule for seed 42, captured with the contract
+# fixture; it is the schedule the committed canonical was built with.
+PROMOTIONS_PATH = (
+    REPO_ROOT / "tests" / "fixtures" / "sim_engine_contract" / "output"
+    / "promotions" / "promotions.csv"
+)
 
 # Department-grain irregularities present in the canonical: store-days
 # with 9 rows (a department missing) and with 11 rows (a department
@@ -79,6 +86,7 @@ def _run_detection() -> pd.DataFrame:
     config = load_rules_config(RULES_PATH)
     return run_all_rules(
         metrics, dim_stores, config, department_metrics_df=department,
+        promotions_df=load_promotions(PROMOTIONS_PATH),
     )
 
 

@@ -159,3 +159,49 @@ def test_load_dim_stores_missing_required_column_raises(tmp_path):
     with pytest.raises(SchemaValidationError) as excinfo:
         sim_ingest.load_dim_stores(tmp_path)
     assert "store_id" in str(excinfo.value)
+
+
+# ==========================================================
+# load_promotions
+# ==========================================================
+
+
+def _write_promotions(tmp_path, text):
+    path = tmp_path / "promotions.csv"
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+def test_load_promotions_parses_dates_and_department(tmp_path):
+    path = _write_promotions(
+        tmp_path,
+        "promo_id,department_id,promo_name,promo_type,discount_pct,start_date,"
+        "end_date,lift_factor\n"
+        "1,9,Winter Event,bundle,0.15,2024-01-17,2024-01-23,1.1\n",
+    )
+    df = sim_ingest.load_promotions(path)
+    assert df.to_dict("records") == [{
+        "department_id": 9,
+        "start_date": pd.Timestamp("2024-01-17").date(),
+        "end_date": pd.Timestamp("2024-01-23").date(),
+    }]
+
+
+def test_load_promotions_missing_file_raises(tmp_path):
+    with pytest.raises(SchemaValidationError, match="promotions.csv not found"):
+        sim_ingest.load_promotions(tmp_path / "promotions.csv")
+
+
+def test_load_promotions_missing_column_raises(tmp_path):
+    path = _write_promotions(tmp_path, "department_id,start_date\n1,2024-01-01\n")
+    with pytest.raises(SchemaValidationError) as excinfo:
+        sim_ingest.load_promotions(path)
+    assert excinfo.value.context["missing_columns"] == ["end_date"]
+
+
+def test_load_promotions_end_before_start_raises(tmp_path):
+    path = _write_promotions(
+        tmp_path, "department_id,start_date,end_date\n3,2024-02-10,2024-02-01\n",
+    )
+    with pytest.raises(SchemaValidationError, match="ends before it starts"):
+        sim_ingest.load_promotions(path)

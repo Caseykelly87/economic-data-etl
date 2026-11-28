@@ -23,10 +23,10 @@ Statistics per rule:
 * ``yoy_comp``: total_sales / total_sales 364 days earlier. Bounds free.
 * ``revenue_zscore_28d``: |z| as the rule computes it; the threshold is the
   (1 - 2 x tail) percentile, the same two-sided tail mass.
-* ``gross_margin_band``: per store-day, the lowest and the highest
-  department gross_margin_pct; the lower bound comes from the lows and the
-  upper bound from the highs. Promotion rows are included, so routine
-  promotions sit inside the band.
+* ``gross_margin_band``: two bands, one for department rows with an
+  active promotion and one for the rest. For each, per store-day, the
+  lowest and the highest margin among that kind of row; the lower bound
+  comes from the lows and the upper bound from the highs.
 
 Like ``evaluate_detection.py``, this script reads the sim's anomaly log
 and nothing in ``src/`` imports it.
@@ -36,6 +36,9 @@ Usage::
     python scripts/derive_thresholds.py \\
         --metrics-dir data/processed/canonical \\
         --sim-output-root /path/to/sim/output
+
+Promotions are read from ``<sim-output-root>/promotions/promotions.csv``
+unless ``--promotions-path`` is given.
 """
 
 from __future__ import annotations
@@ -53,7 +56,9 @@ import pandas as pd
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))
 
-from src.detect_rules import YOY_LAG_DAYS, load_rules_config  # noqa: E402
+import yaml  # noqa: E402
+
+from src.detect_rules import YOY_LAG_DAYS, active_promotion_mask  # noqa: E402
 
 DEFAULT_TAIL = 0.001
 
@@ -87,6 +92,7 @@ def derive(
     dim_stores: pd.DataFrame,
     injected: set[tuple],
     rules_config: dict,
+    promotions: pd.DataFrame,
     tail: float = DEFAULT_TAIL,
 ) -> dict:
     """Return the derived parameters per rule, plus the percentiles used."""
@@ -170,20 +176,29 @@ def derive(
         "zscore_threshold": _ceil(_q(z, 1.0 - 2 * tail), 2), "evaluated": int(len(z)),
     }
 
-    # gross_margin_band: store-day lows and highs
+    # gross_margin_band: store-day lows and highs, per kind of row
     dept = department.copy()
     dept["injected"] = [
         (d, int(s)) in injected for d, s in zip(dept["date"], dept["store_id"])
     ]
-    g = dept[~dept["injected"]].groupby(["date", "store_id"])["gross_margin_pct"]
-    lo, hi = _q(g.min(), lo_p), _q(g.max(), hi_p)
-    low, high = _floor(lo, 3), _ceil(hi, 3)
-    out["gross_margin_band"] = {
-        "center": round((low + high) / 2, 4),
-        "half_width": round((high - low) / 2, 4),
-        "band": [low, high],
-        "observed": [lo, hi],
-    }
+    dept["promoted"] = active_promotion_mask(dept, promotions)
+    margin = {}
+    for key, promoted in (("regular", False), ("promotion", True)):
+        rows = dept[~dept["injected"] & (dept["promoted"] == promoted)]
+        g = rows.groupby(["date", "store_id"])["gross_margin_pct"]
+        if g.ngroups == 0:
+            margin[key] = None
+            continue
+        lo, hi = _q(g.min(), lo_p), _q(g.max(), hi_p)
+        low, high = _floor(lo, 3), _ceil(hi, 3)
+        margin[key] = {
+            "center": round((low + high) / 2, 4),
+            "half_width": round((high - low) / 2, 4),
+            "band": [low, high],
+            "observed": [lo, hi],
+            "store_days": int(g.ngroups),
+        }
+    out["gross_margin_band"] = margin
     return out
 
 
@@ -194,6 +209,8 @@ def main(argv: list[str] | None = None) -> int:
                         "and dim_stores parquets.")
     p.add_argument("--sim-output-root", type=Path, required=True,
                    help="Sim output tree; its daily anomaly logs mark injected store-days.")
+    p.add_argument("--promotions-path", type=Path,
+                   help="promotions.csv (default: <sim-output-root>/promotions/promotions.csv).")
     p.add_argument("--rules-path", type=Path, default=REPO_ROOT / "config" / "detection_rules.yaml")
     p.add_argument("--tail", type=float, default=DEFAULT_TAIL,
                    help="Tail mass on each side (default 0.001).")
@@ -204,7 +221,11 @@ def main(argv: list[str] | None = None) -> int:
         pd.read_parquet(args.metrics_dir / "department_daily_metrics.parquet"),
         pd.read_parquet(args.metrics_dir / "dim_stores.parquet"),
         load_injected_store_days(args.sim_output_root),
-        load_rules_config(args.rules_path),
+        # Read without validation: only the z-score window settings are
+        # used, and the bands being derived may not be in the file yet.
+        yaml.safe_load(args.rules_path.read_text(encoding="utf-8")),
+        pd.read_csv(args.promotions_path
+                    or args.sim_output_root / "promotions" / "promotions.csv"),
         tail=args.tail,
     )
     print(json.dumps(result, indent=2, default=float))

@@ -21,6 +21,7 @@ _spec.loader.exec_module(derive_thresholds)
 START = date(2024, 1, 1)
 DAYS = 400
 RULES = {"rules": {"revenue_zscore_28d": {"window_days": 28, "min_history_days": 14}}}
+NO_PROMOS = pd.DataFrame(columns=["department_id", "start_date", "end_date"])
 
 
 def _inputs(sales_by_day, labor=0.10, ticket=40.0):
@@ -49,7 +50,7 @@ def _alternating(low=900.0, high=1100.0):
 
 def test_revenue_band_is_the_smallest_band_around_one_that_holds_clean_days():
     metrics, dept, dim = _inputs(_alternating(950.0, 1200.0))
-    out = derive_thresholds.derive(metrics, dept, dim, set(), RULES, tail=0.0)
+    out = derive_thresholds.derive(metrics, dept, dim, set(), RULES, NO_PROMOS, tail=0.0)
     # Ratios 0.95 and 1.20 around a center of 1: the wider side is 0.20.
     assert out["revenue_band"]["band_pct"] == pytest.approx(0.20)
 
@@ -59,7 +60,7 @@ def test_injected_store_days_do_not_widen_the_band():
     sales[100] = 5000.0
     metrics, dept, dim = _inputs(sales)
     injected = {(START + timedelta(days=100), 1)}
-    out = derive_thresholds.derive(metrics, dept, dim, injected, RULES, tail=0.0)
+    out = derive_thresholds.derive(metrics, dept, dim, injected, RULES, NO_PROMOS, tail=0.0)
     assert out["revenue_band"]["band_pct"] == pytest.approx(0.20)
     assert out["clean_store_days"] == DAYS - 1
 
@@ -71,7 +72,7 @@ def test_yoy_uses_the_same_weekday_a_year_earlier_and_needs_both_days_clean():
     sales[10] = 5000.0
     metrics, dept, dim = _inputs(sales)
     injected = {(START + timedelta(days=10), 1)}
-    out = derive_thresholds.derive(metrics, dept, dim, injected, RULES, tail=0.0)
+    out = derive_thresholds.derive(metrics, dept, dim, injected, RULES, NO_PROMOS, tail=0.0)
     assert out["yoy_comp"]["ratio_lower"] == pytest.approx(1.1)
     assert out["yoy_comp"]["ratio_upper"] == pytest.approx(1.1)
     assert out["yoy_comp"]["pairs"] == DAYS - 364 - 1
@@ -81,7 +82,7 @@ def test_profile_bands_are_centered_on_the_observed_range():
     metrics, dept, dim = _inputs(_alternating())
     metrics.loc[metrics.index % 2 == 0, "labor_cost_pct"] = 0.12
     metrics.loc[metrics.index % 2 == 0, "avg_basket_size"] = 44.0
-    out = derive_thresholds.derive(metrics, dept, dim, set(), RULES, tail=0.0)
+    out = derive_thresholds.derive(metrics, dept, dim, set(), RULES, NO_PROMOS, tail=0.0)
     labor = out["labor_pct_band"]["suburban-family"]
     assert labor["center"] == pytest.approx(0.11)
     assert labor["half_width_pp"] == pytest.approx(0.01)
@@ -90,16 +91,22 @@ def test_profile_bands_are_centered_on_the_observed_range():
     assert ticket["band_pct"] == pytest.approx(0.048)   # 2 / 42 = 0.0476, rounded up
 
 
-def test_margin_band_keeps_a_routine_promotion_inside():
-    """A promotion row with a margin below cost, on clean store-days,
-    sets the lower bound, so that promotion does not flag."""
+def test_margin_bands_split_promoted_rows_from_regular_ones():
+    """Department 1 runs a promotion on every tenth day with a margin of
+    -0.1102 there. The promotion band takes that low; the regular band
+    is set only by regular rows (department 1 at 0.30 on other days,
+    department 2 at 0.40 every day)."""
     metrics, dept, dim = _inputs(_alternating())
-    promo_rows = dept.index[(dept["department_id"] == 1) & (dept.index % 40 == 0)]
-    dept.loc[promo_rows, "gross_margin_pct"] = -0.1102
-    out = derive_thresholds.derive(metrics, dept, dim, set(), RULES, tail=0.0)
-    low, high = out["gross_margin_band"]["band"]
-    assert low == pytest.approx(-0.111)          # floor of -0.1102 to 3 places
-    assert high == pytest.approx(0.40)
-    center, half = out["gross_margin_band"]["center"], out["gross_margin_band"]["half_width"]
-    assert center - half <= -0.1102
-    assert center + half >= 0.40
+    promo_days = [START + timedelta(days=i) for i in range(0, DAYS, 10)]
+    promotions = pd.DataFrame(
+        [{"department_id": 1, "start_date": d, "end_date": d} for d in promo_days]
+    )
+    is_promo = (dept["department_id"] == 1) & dept["date"].isin(promo_days)
+    dept.loc[is_promo, "gross_margin_pct"] = -0.1102
+    out = derive_thresholds.derive(metrics, dept, dim, set(), RULES, promotions, tail=0.0)
+    regular = out["gross_margin_band"]["regular"]
+    promotion = out["gross_margin_band"]["promotion"]
+    assert regular["band"] == pytest.approx([0.30, 0.40])
+    assert promotion["band"] == pytest.approx([-0.111, -0.110])
+    assert promotion["store_days"] == len(promo_days)
+    assert promotion["center"] - promotion["half_width"] <= -0.1102

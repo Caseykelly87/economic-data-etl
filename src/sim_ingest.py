@@ -171,6 +171,51 @@ def load_dim_stores(root: Path) -> pd.DataFrame:
     return df
 
 
+PROMOTIONS_REQUIRED_COLUMNS: tuple[str, ...] = ("department_id", "start_date", "end_date")
+
+
+def load_promotions(path: Path) -> pd.DataFrame:
+    """Read the sim's ``promotions/promotions.csv``.
+
+    Promotions are chain-wide: one row per department and date range,
+    end date inclusive. Returns ``department_id`` (int) and
+    ``start_date`` / ``end_date`` (``datetime.date``).
+
+    Raises
+    ------
+    SchemaValidationError
+        When the file is missing, lacks a required column, has a date that
+        does not parse, or has a promotion that ends before it starts.
+    """
+    csv_path = Path(path)
+    if not csv_path.is_file():
+        raise SchemaValidationError("promotions.csv not found", path=str(csv_path))
+    df = pd.read_csv(csv_path)
+    missing = [c for c in PROMOTIONS_REQUIRED_COLUMNS if c not in df.columns]
+    if missing:
+        raise SchemaValidationError(
+            "promotions.csv is missing required columns",
+            path=str(csv_path), missing_columns=missing,
+        )
+    try:
+        out = pd.DataFrame({
+            "department_id": df["department_id"].astype(int),
+            "start_date": [date.fromisoformat(str(x)) for x in df["start_date"]],
+            "end_date": [date.fromisoformat(str(x)) for x in df["end_date"]],
+        })
+    except ValueError as exc:
+        raise SchemaValidationError(
+            "unparseable row in promotions.csv", path=str(csv_path), cause=str(exc),
+        ) from exc
+    backwards = out[out["end_date"] < out["start_date"]]
+    if len(backwards):
+        raise SchemaValidationError(
+            "promotion ends before it starts",
+            path=str(csv_path), rows=backwards.index.tolist()[:5],
+        )
+    return out
+
+
 def _read_store_summary(csv_path: Path) -> Iterator[StoreSummaryRecord]:
     """Parse a single store_summary.csv into typed records."""
     with csv_path.open("r", encoding="utf-8", newline="") as f:
