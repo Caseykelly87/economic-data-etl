@@ -1,7 +1,12 @@
-# Pin JSON files to LF line endings in the index regardless of platform.
-# Without this, Windows working trees can commit CRLF-stored JSON that
-# then mismatches the LF-stored version on Linux CI checkouts. The
-# detection-quality workflow surfaced this trap; pinning here removes
-# the failure mode at the source. The byte-identity workflow's runtime
-# LF normalization stays as defense-in-depth.
+# Normalize text files to LF in the index; Windows checkouts get CRLF in
+# the working tree. JSON is pinned to LF in the working tree as well so
+# the committed detection_quality.json hashes the same on every platform.
+* text=auto
 *.json text eol=lf
+
+# Generated and binary artifacts are never line-ending converted.
+*.parquet binary
+*.db binary
+*.png binary
+*.jpg binary
+*.xlsx binary
