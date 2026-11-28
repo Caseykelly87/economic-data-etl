@@ -35,6 +35,7 @@ def _full_pipeline(input_root: Path, tmp_path: Path, rules_path: Path) -> Path:
     sim_cli.main(["--input-root", str(input_root), "--output-dir", str(metrics_dir)])
     detect_cli.main([
         "--metrics-path", str(metrics_dir / sim_cli.OUTPUT_FILENAME),
+        "--skip-department-rules",
         "--sim-output-root", str(input_root),
         "--rules-path", str(rules_path),
         "--output-dir", str(flags_dir),

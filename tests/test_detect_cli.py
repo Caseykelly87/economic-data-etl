@@ -18,6 +18,7 @@ import pandas as pd
 import pytest
 
 from src import detect_cli, sim_cli
+from src.exceptions import DetectionInputError
 from src.schemas import ANOMALY_FLAG_COLUMNS
 
 # ----- helpers ----------------------------------------------------------------
@@ -93,6 +94,7 @@ def test_cli_writes_parquet_on_happy_path(tmp_path, sim_happy_root, rules_path):
     out = tmp_path / "flags"
     exit_code = detect_cli.main([
         "--metrics-path", str(metrics_path),
+        "--skip-department-rules",
         "--sim-output-root", str(sim_happy_root),
         "--rules-path", str(rules_path),
         "--output-dir", str(out),
@@ -106,6 +108,7 @@ def test_cli_happy_fixture_produces_zero_flags(tmp_path, sim_happy_root, rules_p
     out = tmp_path / "flags"
     detect_cli.main([
         "--metrics-path", str(metrics_path),
+        "--skip-department-rules",
         "--sim-output-root", str(sim_happy_root),
         "--rules-path", str(rules_path),
         "--output-dir", str(out),
@@ -119,6 +122,7 @@ def test_cli_parquet_has_anomaly_flag_schema(tmp_path, sim_happy_root, rules_pat
     out = tmp_path / "flags"
     detect_cli.main([
         "--metrics-path", str(metrics_path),
+        "--skip-department-rules",
         "--sim-output-root", str(sim_happy_root),
         "--rules-path", str(rules_path),
         "--output-dir", str(out),
@@ -146,6 +150,7 @@ def test_cli_anomalous_fixture_fires_expected_rules(
     out = tmp_path / "flags"
     detect_cli.main([
         "--metrics-path", str(metrics_path),
+        "--skip-department-rules",
         "--sim-output-root", str(sim_anomalous_root),
         "--rules-path", str(rules_path),
         "--output-dir", str(out),
@@ -176,6 +181,7 @@ def test_cli_anomalous_fixture_no_flags_on_normal_dates(
     out = tmp_path / "flags"
     detect_cli.main([
         "--metrics-path", str(metrics_path),
+        "--skip-department-rules",
         "--sim-output-root", str(sim_anomalous_root),
         "--rules-path", str(rules_path),
         "--output-dir", str(out),
@@ -192,6 +198,7 @@ def test_cli_repeat_runs_byte_identical(tmp_path, sim_anomalous_root, rules_path
     for out in (out_a, out_b):
         exit_code = detect_cli.main([
             "--metrics-path", str(metrics_path),
+            "--skip-department-rules",
             "--sim-output-root", str(sim_anomalous_root),
             "--rules-path", str(rules_path),
             "--output-dir", str(out),
@@ -213,6 +220,7 @@ def test_cli_exits_nonzero_on_missing_metrics_file(
     out = tmp_path / "flags"
     exit_code = detect_cli.main([
         "--metrics-path", str(tmp_path / "does_not_exist.parquet"),
+        "--skip-department-rules",
         "--sim-output-root", str(sim_happy_root),
         "--rules-path", str(rules_path),
         "--output-dir", str(out),
@@ -229,6 +237,7 @@ def test_cli_exits_nonzero_on_malformed_yaml(
     out = tmp_path / "flags"
     exit_code = detect_cli.main([
         "--metrics-path", str(metrics_path),
+        "--skip-department-rules",
         "--sim-output-root", str(sim_happy_root),
         "--rules-path", str(bad),
         "--output-dir", str(out),
@@ -247,6 +256,7 @@ def test_cli_exits_nonzero_on_metrics_missing_required_column(
     out = tmp_path / "flags"
     exit_code = detect_cli.main([
         "--metrics-path", str(metrics_path),
+        "--skip-department-rules",
         "--sim-output-root", str(sim_happy_root),
         "--rules-path", str(rules_path),
         "--output-dir", str(out),
@@ -255,7 +265,7 @@ def test_cli_exits_nonzero_on_metrics_missing_required_column(
 
 
 # ==============================================================================
-# Structural rule — department metrics and dim_stores parquet inputs
+# Structural rule: department metrics and dim_stores parquet inputs
 # ==============================================================================
 
 
@@ -282,19 +292,59 @@ def test_cli_department_coverage_fires_with_department_metrics(tmp_path, rules_p
     assert structural["severity_level"].iloc[0] == "warning"
 
 
-def test_cli_skips_structural_rule_without_department_metrics(tmp_path, rules_path):
-    """Omitting --department-metrics-path skips the structural rule; the
-    --dim-stores-path source still drives the band rules to a clean run."""
+def test_cli_without_department_metrics_or_opt_out_is_a_usage_error(
+    tmp_path, rules_path, capsys,
+):
+    """Leaving out --department-metrics-path must not quietly drop three
+    of the nine rules: argparse rejects the call and nothing is written."""
+    dept_rows = _dept_rows(date(2024, 6, 15), 1, list(range(1, 11)))
+    metrics_path, dim_path, _ = _write_detection_inputs(tmp_path, dept_rows)
+    out = tmp_path / "flags"
+    with pytest.raises(SystemExit) as excinfo:
+        detect_cli.main([
+            "--metrics-path", str(metrics_path),
+            "--dim-stores-path", str(dim_path),
+            "--rules-path", str(rules_path),
+            "--output-dir", str(out),
+        ])
+    assert excinfo.value.code == 2
+    assert "--department-metrics-path" in capsys.readouterr().err
+    assert not out.exists()
+
+
+def test_run_without_department_metrics_or_opt_out_raises(tmp_path, rules_path):
+    """The Python entry point enforces the same rule as the CLI."""
+    dept_rows = _dept_rows(date(2024, 6, 15), 1, list(range(1, 11)))
+    metrics_path, dim_path, _ = _write_detection_inputs(tmp_path, dept_rows)
+    with pytest.raises(DetectionInputError) as excinfo:
+        detect_cli.run(
+            metrics_path, rules_path, tmp_path / "flags", dim_stores_path=dim_path,
+        )
+    assert excinfo.value.context["skipped_rules"] == [
+        "department_coverage", "gross_margin_band", "department_reconciliation",
+    ]
+
+
+def test_cli_skip_department_rules_logs_a_warning_naming_the_rules(
+    tmp_path, rules_path, capsys,
+):
+    """The explicit opt-out runs the store-day rules only and says so."""
     dept_rows = _dept_rows(date(2024, 6, 15), 1, list(range(1, 10)))  # would fire
     metrics_path, dim_path, _ = _write_detection_inputs(tmp_path, dept_rows)
     out = tmp_path / "flags"
     exit_code = detect_cli.main([
         "--metrics-path", str(metrics_path),
+        "--skip-department-rules",
         "--dim-stores-path", str(dim_path),
         "--rules-path", str(rules_path),
         "--output-dir", str(out),
     ])
     assert exit_code == 0
+    logged = capsys.readouterr().out
+    assert "department_rules_skipped" in logged
+    for rule_id in ("department_coverage", "gross_margin_band",
+                    "department_reconciliation"):
+        assert rule_id in logged
     df = pd.read_parquet(out / detect_cli.OUTPUT_FILENAME)
     assert (df["rule_id"] == "department_coverage").sum() == 0
 
@@ -347,6 +397,7 @@ def test_cli_writes_zscore_flag_for_synthetic_anomaly(tmp_path, rules_path):
     out = tmp_path / "flags"
     exit_code = detect_cli.main([
         "--metrics-path", str(metrics_path),
+        "--skip-department-rules",
         "--dim-stores-path", str(dim_path),
         "--rules-path", str(rules_path),
         "--output-dir", str(out),

@@ -68,6 +68,14 @@ from src.schemas import (
     RULE_IDS,
 )
 
+# The rules that read the department-grain frame. Without that frame
+# they cannot run; detect_cli requires the frame or an explicit opt-out.
+DEPARTMENT_RULE_IDS: tuple[str, ...] = (
+    "department_coverage",
+    "gross_margin_band",
+    "department_reconciliation",
+)
+
 # Year-over-year comparisons use the same weekday last year. 364 days is
 # exactly 52 weeks; 365 would compare a Saturday with a Friday, and the
 # sim's day-of-week factors make that swing larger than most real
