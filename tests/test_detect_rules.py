@@ -279,9 +279,11 @@ def test_revenue_band_in_band_no_flag(sample_dim_stores_df, detection_rules_conf
 def test_revenue_band_just_outside_lower_edge_info_severity(
     sample_dim_stores_df, detection_rules_config
 ):
-    # base 95000, band ±0.60 → lower edge 38000, half_width 57000.
-    # 37000 is 1000 past the edge → score 0.018 → info.
-    rows = [_metric_row(date(2024, 6, 15), 1, 37000.0, 974, 0.105)]
+    # base 95000, lower edge 95000 x (1 - band_pct). 1000 past the edge
+    # scores 1000 / half_width, well under 1: info.
+    band_pct = detection_rules_config["rules"]["revenue_band"]["band_pct"]
+    actual = 95000.0 * (1 - band_pct) - 1000.0
+    rows = [_metric_row(date(2024, 6, 15), 1, actual, 974, 0.105)]
     result = detect_rules.run_all_rules(
         _metrics_df(rows), sample_dim_stores_df, detection_rules_config
     )
@@ -293,11 +295,13 @@ def test_revenue_band_just_outside_lower_edge_info_severity(
 def test_revenue_band_far_outside_critical_severity(
     sample_dim_stores_df, detection_rules_config
 ):
-    # base 95000, band ±0.60 → upper edge 152000, half_width 57000. score > 2
-    # needs distance > 114000, i.e. total_sales > 266000. Use 270000.
-    # (With the wide band the lower edge sits at 38000, so even total_sales
-    # of 0 lands at score 0.67; only a high-side excursion reaches critical.)
-    rows = [_metric_row(date(2024, 6, 15), 1, 270000.0, 7105, 0.105)]
+    # A score above 2 needs a distance above 2 x half_width past the upper
+    # edge. (The lower edge is above 0 by less than one half_width, so only
+    # a high-side excursion can reach critical.)
+    band_pct = detection_rules_config["rules"]["revenue_band"]["band_pct"]
+    half_width = 95000.0 * band_pct
+    actual = 95000.0 + half_width + 2 * half_width + 1000.0
+    rows = [_metric_row(date(2024, 6, 15), 1, actual, 7105, 0.105)]
     result = detect_rules.run_all_rules(
         _metrics_df(rows), sample_dim_stores_df, detection_rules_config
     )
@@ -310,14 +314,16 @@ def test_revenue_band_far_outside_critical_severity(
 def test_revenue_band_actual_above_upper_edge_fires(
     sample_dim_stores_df, detection_rules_config
 ):
-    # base 95000, band ±0.60 → upper edge 152000. 160000 is above → fires.
-    rows = [_metric_row(date(2024, 6, 15), 1, 160000.0, 4210, 0.105)]
+    # base 95000; the upper edge is 95000 x (1 + band_pct). 8000 above it fires.
+    band_pct = detection_rules_config["rules"]["revenue_band"]["band_pct"]
+    actual = 95000.0 * (1 + band_pct) + 8000.0
+    rows = [_metric_row(date(2024, 6, 15), 1, actual, 4210, 0.105)]
     result = detect_rules.run_all_rules(
         _metrics_df(rows), sample_dim_stores_df, detection_rules_config
     )
     flags = result[result["rule_id"] == "revenue_band"]
     assert len(flags) == 1
-    assert flags["actual_value"].iloc[0] == pytest.approx(160000.0)
+    assert flags["actual_value"].iloc[0] == pytest.approx(actual)
     assert flags["distance_from_band"].iloc[0] == pytest.approx(8000.0)
 
 
@@ -414,7 +420,8 @@ def test_avg_ticket_band_skipped_when_total_sales_zero(
 def test_transactions_band_in_band_no_flag(
     sample_dim_stores_df, detection_rules_config
 ):
-    # store 7: base 55000 / avg_ticket 32 = 1718.75; band ±0.45 → [945, 2490].
+    # store 7 (value-market): expected = base 55000 / that profile's ticket
+    # center; 1581 sits well inside the configured band.
     rows = [_metric_row(date(2024, 6, 15), 7, 50600.0, 1581, 0.120)]
     result = detect_rules.run_all_rules(
         _metrics_df(rows), sample_dim_stores_df, detection_rules_config
@@ -425,7 +432,7 @@ def test_transactions_band_in_band_no_flag(
 def test_transactions_band_below_lower_edge_fires(
     sample_dim_stores_df, detection_rules_config
 ):
-    # store 7 expected 1718.75, band ±0.45 → [945, 2490]. 600 way below.
+    # store 7 expected about 1,726 transactions; 600 is below the band.
     rows = [_metric_row(date(2024, 6, 15), 7, 50600.0, 600, 0.120)]
     result = detect_rules.run_all_rules(
         _metrics_df(rows), sample_dim_stores_df, detection_rules_config
@@ -681,12 +688,14 @@ def test_gross_margin_band_high_outlier_fires_warning(
     """A department at a 0.95 gross margin, the injected high-margin shape,
     fires one warning flag for its store-day.
 
-    Business-correctness: the band is center 0.385 ± 0.235, so the upper
-    edge is 0.62. distance = 0.95 - 0.62 = 0.33 and severity_score =
-    0.33 / 0.235 = 1.404, which lands in the warning bucket (1 < score ≤ 2).
-    The fired flag and its hand-computed score are both asserted.
+    Business-correctness: the upper edge is center + half_width from the
+    config; distance and severity_score = distance / half_width follow
+    from it, and with the configured band the score lands in the warning
+    bucket (1 < score <= 2).
     """
-    high = 0.385 + 0.235
+    cfg = detection_rules_config["rules"]["gross_margin_band"]
+    half = cfg["half_width"]
+    high = cfg["center"] + half
     rows = _ten_departments(date(2024, 6, 15), 1)
     rows[2]["gross_margin_pct"] = 0.95
     result = detect_rules.run_all_rules(
@@ -700,7 +709,7 @@ def test_gross_margin_band_high_outlier_fires_warning(
     assert flag["actual_value"] == pytest.approx(0.95)
     assert flag["expected_high"] == pytest.approx(high)
     assert flag["distance_from_band"] == pytest.approx(0.95 - high)
-    assert flag["severity_score"] == pytest.approx((0.95 - high) / 0.235)
+    assert flag["severity_score"] == pytest.approx((0.95 - high) / half)
     assert flag["severity_level"] == "warning"
 
 
@@ -710,11 +719,13 @@ def test_gross_margin_band_negative_margin_fires(
     """A department at a negative gross margin, the injected
     COGS-exceeds-sales shape, fires below the band's lower edge.
 
-    Business-correctness: lower edge 0.385 - 0.235 = 0.15. A -0.20 margin
-    sits 0.35 below it; the flag's actual_value and the lower-edge
-    distance are hand-derived from the configured band.
+    Business-correctness: the lower edge is center - half_width from the
+    config; a -0.20 margin sits below it, and the flag's actual_value and
+    lower-edge distance follow from the configured band.
     """
-    low = 0.385 - 0.235
+    cfg = detection_rules_config["rules"]["gross_margin_band"]
+    low = cfg["center"] - cfg["half_width"]
+    assert -0.20 < low
     rows = _ten_departments(date(2024, 6, 15), 1)
     rows[4]["gross_margin_pct"] = -0.20
     result = detect_rules.run_all_rules(
@@ -732,12 +743,8 @@ def test_gross_margin_band_negative_margin_fires(
 def test_gross_margin_band_inside_band_no_flag(
     sample_metrics_df, sample_dim_stores_df, detection_rules_config
 ):
-    """Every department inside [0.15, 0.62], including values near both
-    edges, leaves the store-day clean.
-
-    Business-correctness: 0.20 and 0.55 are inside the band, so no margin
-    flag is emitted, confirming the rule does not fire on natural margin
-    variance.
+    """Departments at 0.20 and 0.55, inside the configured band, leave
+    the store-day clean: the rule does not fire on natural margin variance.
     """
     rows = _ten_departments(date(2024, 6, 15), 1)
     rows[0]["gross_margin_pct"] = 0.20
@@ -755,20 +762,22 @@ def test_gross_margin_band_one_flag_per_store_day_picks_worst(
     """When two departments are out of band, the store-day yields a single
     flag carrying the one furthest past an edge.
 
-    Business-correctness: 0.95 sits 0.33 above the upper edge while -0.20
-    sits 0.35 below the lower edge; the larger distance wins, so the flag's
-    actual_value is -0.20 and exactly one flag is emitted for the store-day.
+    Business-correctness: one department sits 0.10 above the upper edge
+    and another 0.05 below the lower edge; the larger distance wins, so
+    the flag carries the high one and exactly one flag is emitted.
     """
+    cfg = detection_rules_config["rules"]["gross_margin_band"]
+    low, high = cfg["center"] - cfg["half_width"], cfg["center"] + cfg["half_width"]
     rows = _ten_departments(date(2024, 6, 15), 1)
-    rows[2]["gross_margin_pct"] = 0.95
-    rows[7]["gross_margin_pct"] = -0.20
+    rows[2]["gross_margin_pct"] = high + 0.10
+    rows[7]["gross_margin_pct"] = low - 0.05
     result = detect_rules.run_all_rules(
         sample_metrics_df, sample_dim_stores_df, detection_rules_config,
         department_metrics_df=_dept_df(rows),
     )
     flags = result[result["rule_id"] == "gross_margin_band"]
     assert len(flags) == 1
-    assert flags.iloc[0]["actual_value"] == pytest.approx(-0.20)
+    assert flags.iloc[0]["actual_value"] == pytest.approx(high + 0.10)
 
 
 def test_gross_margin_band_skipped_without_department_frame(
@@ -891,16 +900,17 @@ def test_department_reconciliation_skipped_without_department_frame(
 def test_severity_score_equals_distance_over_band_half_width(
     sample_dim_stores_df, detection_rules_config
 ):
-    # Construct revenue_band breach with known math.
-    # base 95000, band ±0.60 → [38000, 152000], half_width 57000.
-    # actual 30000 → distance 8000 → score 8000/57000 = 0.1404
-    rows = [_metric_row(date(2024, 6, 15), 1, 30000.0, 789, 0.105)]
+    # revenue_band: base 95000, half_width = 95000 x band_pct, lower edge
+    # 95000 - half_width. 8000 below the edge scores 8000 / half_width.
+    band_pct = detection_rules_config["rules"]["revenue_band"]["band_pct"]
+    half_width = 95000.0 * band_pct
+    rows = [_metric_row(date(2024, 6, 15), 1, 95000.0 - half_width - 8000.0, 789, 0.105)]
     result = detect_rules.run_all_rules(
         _metrics_df(rows), sample_dim_stores_df, detection_rules_config
     )
     flag = result[result["rule_id"] == "revenue_band"].iloc[0]
     assert flag["distance_from_band"] == pytest.approx(8000.0)
-    assert flag["severity_score"] == pytest.approx(8000.0 / 57000.0)
+    assert flag["severity_score"] == pytest.approx(8000.0 / half_width)
     assert flag["severity_level"] == "info"
 
 
@@ -994,7 +1004,7 @@ def _alternating_with_target(
     The whole series alternates ``center - half`` / ``center + half`` so
     every interior rolling window is the same (mean=center, std stable),
     and the resulting per-row |z| for non-final days stays under the
-    rule's 2.5 trigger threshold; only the final day fires.
+    rule's trigger threshold; only the final day fires.
     Returns the sales list along with the expected mean and stddev for
     the final day's window so the test can hand-check the flag's
     `expected_low`, `expected_high`, and `severity_score`.
@@ -1020,7 +1030,7 @@ class TestRevenueZscore28d:
     Each test computes its expected value(s) from the synthetic input
     (rolling mean, rolling stddev, z-score) and asserts the rule's
     output against that hand-derived expectation. Severity bucket
-    boundaries (2.5 / 3 / 4) are pinned by their own test.
+    boundaries (threshold / 3 / 4) are pinned by their own test.
     """
 
     def test_exactly_three_stddevs_fires_warning_with_score_three(
@@ -1134,7 +1144,7 @@ class TestRevenueZscore28d:
     def test_severity_bucket_boundaries(
         self, detection_rules_config, z_multiple, expected_severity,
     ):
-        """The 2.5 / 3 / 4 cutoffs each land in the right bucket.
+        """The threshold / 3 / 4 cutoffs each land in the right bucket.
 
         Business-correctness: target is computed as
         `mean + z_multiple * stddev` and the rule's reported severity
