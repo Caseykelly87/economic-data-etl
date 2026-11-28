@@ -208,3 +208,25 @@ class TestDimStoresArtifact:
         assert exit_code == 0
         assert (tmp_path / sim_cli.DIM_STORES_OUTPUT_FILENAME).is_file()
         assert not (tmp_path / sim_cli.DEPARTMENT_OUTPUT_FILENAME).is_file()
+
+
+def test_dim_stores_missing_an_output_column_fails_with_exit_1(
+    tmp_path, sim_happy_root, capsys,
+):
+    """A dim_stores.csv without base_daily_revenue cannot produce the
+    canonical dim_stores.parquet; the run must stop with a schema error
+    naming the column rather than a raw KeyError traceback."""
+    import shutil
+
+    root = tmp_path / "sim_output"
+    shutil.copytree(sim_happy_root, root)
+    dim_path = root / "dimensions" / "dim_stores.csv"
+    df = pd.read_csv(dim_path).drop(columns=["base_daily_revenue"])
+    df.to_csv(dim_path, index=False)
+
+    out = tmp_path / "out"
+    assert sim_cli.main(["--input-root", str(root), "--output-dir", str(out)]) == 1
+    logged = capsys.readouterr().out
+    assert "SchemaValidationError" in logged
+    assert "base_daily_revenue" in logged
+    assert not out.exists()
