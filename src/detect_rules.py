@@ -125,8 +125,49 @@ def load_rules_config(path: Path) -> dict:
                             rule_id="labor_pct_band")
     _validate_profile_keys(rules.get("avg_ticket_band", {}), path,
                             rule_id="avg_ticket_band")
+    _validate_required_keys(rules, path)
 
     return cfg
+
+
+# Threshold keys each enabled rule reads without a default. Rules not
+# listed here fall back to documented defaults for every key.
+_REQUIRED_RULE_KEYS: dict[str, tuple[str, ...]] = {
+    "revenue_band": ("band_pct",),
+    "labor_pct_band": ("bands_by_profile",),
+    "avg_ticket_band": ("bands_by_profile",),
+    "transactions_band": ("band_pct",),
+    "yoy_comp": ("ratio_lower", "ratio_upper"),
+    "gross_margin_band": ("center", "half_width"),
+}
+_REQUIRED_PROFILE_BAND_KEYS: dict[str, tuple[str, ...]] = {
+    "labor_pct_band": ("center", "half_width_pp"),
+    "avg_ticket_band": ("center", "band_pct"),
+}
+
+
+def _validate_required_keys(rules: dict, path: Path) -> None:
+    for rule_id, keys in _REQUIRED_RULE_KEYS.items():
+        rule_cfg = rules.get(rule_id) or {}
+        if not rule_cfg.get("enabled", False):
+            continue
+        missing = [k for k in keys if k not in rule_cfg]
+        if missing:
+            raise DetectionConfigError(
+                "rule is missing a required key",
+                path=str(path), rule_id=rule_id, missing_keys=missing,
+            )
+        band_keys = _REQUIRED_PROFILE_BAND_KEYS.get(rule_id)
+        if band_keys is None:
+            continue
+        for profile, band in rule_cfg["bands_by_profile"].items():
+            missing = [k for k in band_keys if k not in (band or {})]
+            if missing:
+                raise DetectionConfigError(
+                    "profile band is missing a required key",
+                    path=str(path), rule_id=rule_id, profile=profile,
+                    missing_keys=missing,
+                )
 
 
 def _validate_profile_keys(rule_cfg: dict, path: Path, rule_id: str) -> None:
@@ -173,7 +214,9 @@ def run_all_rules(
     ------
     DetectionInputError
         When a ``store_id`` in ``metrics_df`` is absent from
-        ``dim_stores_df``.
+        ``dim_stores_df``, or when a store's ``trade_area_profile`` has
+        no band in an enabled profile-keyed rule (that store would
+        otherwise be skipped by three rules without a word).
     """
     metrics_ids = set(int(x) for x in metrics_df["store_id"].unique()) \
         if len(metrics_df) else set()
@@ -184,6 +227,8 @@ def run_all_rules(
             "metrics_df references store_ids not in dim_stores",
             orphan_store_ids=orphans,
         )
+
+    _check_store_profiles_have_bands(metrics_ids, dim_stores_df, rules_config)
 
     enriched = metrics_df.merge(
         dim_stores_df[["store_id", "base_daily_revenue", "trade_area_profile"]],
@@ -224,6 +269,35 @@ def run_all_rules(
         )
 
     return _flags_to_frame(flags)
+
+
+def _check_store_profiles_have_bands(
+    store_ids: set[int], dim_stores_df: pd.DataFrame, rules_config: dict,
+) -> None:
+    rules_cfg = rules_config.get("rules", {})
+    profiles = dict(zip(
+        dim_stores_df["store_id"].astype(int), dim_stores_df["trade_area_profile"],
+    ))
+    # transactions_band reads its per-profile ticket center from
+    # avg_ticket_band, so it needs the same profile coverage.
+    band_source = {
+        "labor_pct_band": "labor_pct_band",
+        "avg_ticket_band": "avg_ticket_band",
+        "transactions_band": "avg_ticket_band",
+    }
+    for rule_id, source in band_source.items():
+        rule_cfg = rules_cfg.get(rule_id) or {}
+        if not rule_cfg.get("enabled", False):
+            continue
+        bands = (rules_cfg.get(source) or {}).get("bands_by_profile") or {}
+        unbanded = sorted(s for s in store_ids if profiles.get(s) not in bands)
+        if unbanded:
+            raise DetectionInputError(
+                "store trade_area_profile has no band in the rules config",
+                rule_id=rule_id,
+                store_ids=unbanded,
+                profiles=sorted({str(profiles.get(s)) for s in unbanded}),
+            )
 
 
 # ==============================================================================

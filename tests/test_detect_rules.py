@@ -124,6 +124,58 @@ def test_load_rules_config_unknown_profile_raises(tmp_path):
     assert "mystery-profile" in str(excinfo.value)
 
 
+def _config_with(tmp_path, rule_block: str):
+    """Write a rules YAML with every rule disabled except ``rule_block``."""
+    others = [r for r in (
+        "revenue_band", "labor_pct_band", "avg_ticket_band", "transactions_band",
+        "yoy_comp", "revenue_zscore_28d", "department_coverage",
+        "gross_margin_band", "department_reconciliation",
+    ) if not rule_block.lstrip().startswith(r + ":")]
+    lines = ["rules:", rule_block] + [f"  {r}: {{ enabled: false }}" for r in others]
+    lines.append("severity: { info_max: 1.0, warning_max: 2.0 }")
+    path = tmp_path / "rules.yaml"
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return path
+
+
+def test_load_rules_config_missing_threshold_key_is_a_config_error(tmp_path):
+    """A typo in a threshold name must surface as DetectionConfigError
+    naming the rule and key, not a KeyError mid-run."""
+    path = _config_with(tmp_path, "  yoy_comp: { enabled: true, ratio_lower: 0.8 }")
+    with pytest.raises(DetectionConfigError) as excinfo:
+        detect_rules.load_rules_config(path)
+    assert excinfo.value.context["rule_id"] == "yoy_comp"
+    assert excinfo.value.context["missing_keys"] == ["ratio_upper"]
+
+
+def test_load_rules_config_missing_profile_band_key_is_a_config_error(tmp_path):
+    path = _config_with(
+        tmp_path,
+        "  avg_ticket_band:\n"
+        "    enabled: true\n"
+        "    bands_by_profile:\n"
+        "      urban-dense: { center: 28.0 }",
+    )
+    with pytest.raises(DetectionConfigError) as excinfo:
+        detect_rules.load_rules_config(path)
+    assert excinfo.value.context["profile"] == "urban-dense"
+    assert excinfo.value.context["missing_keys"] == ["band_pct"]
+
+
+def test_store_whose_profile_has_no_band_stops_detection(
+    sample_dim_stores_df, detection_rules_config
+):
+    """A store with a profile the config does not band would be skipped
+    by the labor, ticket and transactions rules. Detection refuses."""
+    dim = sample_dim_stores_df.copy()
+    dim.loc[dim["store_id"] == 3, "trade_area_profile"] = "rural-highway"
+    rows = [_metric_row(date(2024, 6, 15), 3, 85000.0, 2237, 0.105)]
+    with pytest.raises(DetectionInputError) as excinfo:
+        detect_rules.run_all_rules(_metrics_df(rows), dim, detection_rules_config)
+    assert excinfo.value.context["store_ids"] == [3]
+    assert excinfo.value.context["profiles"] == ["rural-highway"]
+
+
 # ==============================================================================
 # run_all_rules — orchestrator-level invariants
 # ==============================================================================
