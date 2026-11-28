@@ -20,7 +20,12 @@ from src.config import (
 # directly; the asymmetry is intentional. Configure_logging() below wires
 # the structlog stdlib bridge so both pipelines share a single renderer.
 from src.extract import fetch_bls_data, fetch_ers_price_outlook, fetch_fred_data
-from src.load import ensure_tables_exist, upsert_dim_series, upsert_observations
+from src.load import (
+    ensure_tables_exist,
+    latest_observation_dates,
+    upsert_dim_series,
+    upsert_observations,
+)
 from src.marts import build_marts
 from src.observability import configure_logging
 from src.transform import (
@@ -42,6 +47,25 @@ def run_pipeline():
 
     bootstrap_paths()
 
+    # The FRED watermark comes from what is already loaded, so a new or
+    # empty database gets a full-history fetch.
+    try:
+        engine = create_engine(DATABASE_URL)
+        ensure_tables_exist(engine)
+        fred_watermarks = latest_observation_dates(engine, "FRED")
+    except Exception as e:
+        logging.error(
+            f"Pipeline failed opening the database: {e}",
+            extra={
+                "source": "pipeline",
+                "stage": "startup",
+                "status": "failed",
+                "error": str(e),
+                "error_type": type(e).__name__,
+            },
+        )
+        sys.exit(1)
+
     # ------------------------------------------------------------------
     # Phase 1: Extract — fetch from APIs and persist raw JSON snapshots
     # ------------------------------------------------------------------
@@ -50,7 +74,9 @@ def run_pipeline():
         fred_failures: list[tuple[str, str, Exception]] = []
         for name, series_id in FRED_SERIES.items():
             try:
-                fred_data[name] = fetch_fred_data(series_id)
+                fred_data[name] = fetch_fred_data(
+                    series_id, observation_start=fred_watermarks.get(series_id),
+                )
             except Exception as e:
                 fred_failures.append((name, series_id, e))
                 logging.error(
@@ -129,8 +155,6 @@ def run_pipeline():
     # Phase 3: Load — upsert into raw, then build staging and the marts
     # ------------------------------------------------------------------
     try:
-        engine = create_engine(DATABASE_URL)
-        ensure_tables_exist(engine)
         obs_stats = upsert_observations(fact_df, engine)
         dim_stats = upsert_dim_series(dim_df, engine)
         mart_stats = build_marts(engine)

@@ -40,6 +40,7 @@ def pipeline_mocks():
          patch("src.main.combine_fact_tables",     return_value=_EMPTY_DF)   as mock_combine,    \
          patch("src.main.build_dim_series",        return_value=_EMPTY_DF)   as mock_dim,        \
          patch("src.main.ensure_tables_exist")                               as mock_ensure,     \
+         patch("src.main.latest_observation_dates", return_value={})        as mock_watermarks, \
          patch("src.main.upsert_observations",     return_value=_LOAD_STATS) as mock_upsert_obs, \
          patch("src.main.upsert_dim_series",       return_value={"inserted": 0, "unchanged": 0}) \
                                                                               as mock_upsert_dim, \
@@ -55,6 +56,7 @@ def pipeline_mocks():
             "combine":       mock_combine,
             "build_dim":     mock_dim,
             "ensure_tables": mock_ensure,
+            "watermarks":    mock_watermarks,
             "upsert_obs":    mock_upsert_obs,
             "upsert_dim":    mock_upsert_dim,
             "build_marts":   mock_build_marts,
@@ -68,13 +70,18 @@ def pipeline_mocks():
 # Extract Phase Tests
 # ==========================================================
 
-def test_run_pipeline_calls_fred_for_every_series(pipeline_mocks):
-    """run_pipeline must call fetch_fred_data once per configured FRED series."""
+def test_run_pipeline_passes_the_loaded_watermark_to_each_fred_fetch(pipeline_mocks):
+    """The watermark comes from the database: a series already loaded is
+    fetched from its latest date, a series not yet loaded in full."""
+    pipeline_mocks["watermarks"].return_value = {"UNRATE": "2026-04-01"}
     main.run_pipeline()
 
-    assert pipeline_mocks["fetch_fred"].call_count == len(FRED_SERIES)
-    expected_calls = [call(sid) for sid in FRED_SERIES.values()]
+    expected_calls = [
+        call(sid, observation_start="2026-04-01" if sid == "UNRATE" else None)
+        for sid in FRED_SERIES.values()
+    ]
     pipeline_mocks["fetch_fred"].assert_has_calls(expected_calls, any_order=False)
+    assert pipeline_mocks["fetch_fred"].call_count == len(FRED_SERIES)
 
 
 def test_run_pipeline_calls_bls_with_correct_args(pipeline_mocks):
@@ -196,7 +203,7 @@ def test_run_pipeline_exits_nonzero_on_transform_error(pipeline_mocks, caplog):
 
     assert exc_info.value.code == 1
     assert "Pipeline failed" in caplog.text
-    pipeline_mocks["ensure_tables"].assert_not_called()
+    pipeline_mocks["upsert_obs"].assert_not_called()
 
 
 # ==========================================================

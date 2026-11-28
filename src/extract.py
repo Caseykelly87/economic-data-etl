@@ -144,17 +144,34 @@ def fetch_with_retry(func):
 
 
 # ==========================================================
-# FRED Extraction (Incremental + Revision Aware)
+# FRED Extraction (incremental from the loaded data)
 # ==========================================================
 
-@fetch_with_retry
-def fetch_fred_data(series_id):
+def _observation_pairs(observations: list[dict]) -> list[list]:
+    """The part of a FRED payload that is data: (date, value) pairs.
 
+    FRED stamps every observation with realtime_start / realtime_end,
+    which move with each vintage even when the value does not, so they
+    are left out of the change hash.
+    """
+    return [[o.get("date"), o.get("value")] for o in observations]
+
+
+@fetch_with_retry
+def fetch_fred_data(series_id, observation_start=None):
+    """Fetch one FRED series and snapshot it when its data changed.
+
+    ``observation_start`` is the incremental watermark, normally the
+    latest date already loaded for the series
+    (:func:`src.load.latest_observation_dates`). ``None`` fetches the
+    full history, which is what an empty database needs. Observations
+    before the watermark are not refetched, so revisions to them are
+    not picked up by an incremental run.
+    """
     if not FRED_API_KEY:
         raise ValueError("FRED_API_KEY not set.")
 
     metadata = load_metadata("FRED", series_id)
-    last_observation_date = metadata.get("last_observation_date")
 
     url = "https://api.stlouisfed.org/fred/series/observations"
 
@@ -164,8 +181,8 @@ def fetch_fred_data(series_id):
         "file_type": "json"
     }
 
-    if last_observation_date:
-        params["observation_start"] = last_observation_date
+    if observation_start:
+        params["observation_start"] = observation_start
 
     try:
         response = requests.get(url, params=params, timeout=10)
@@ -180,7 +197,7 @@ def fetch_fred_data(series_id):
     if "observations" not in data:
         raise ValueError(f"Malformed FRED response for {series_id}")
 
-    new_hash = compute_hash(data.get("observations", []))
+    new_hash = compute_hash(_observation_pairs(data.get("observations", [])))
     old_hash = metadata.get("last_hash")
 
     if old_hash == new_hash:
@@ -194,15 +211,7 @@ def fetch_fred_data(series_id):
     with open(filepath, "w") as f:
         json.dump(data, f)
 
-    # Update metadata
-    observations = data.get("observations", [])
-    if observations:
-        latest_date = observations[-1]["date"]
-    else:
-        latest_date = last_observation_date
-
     save_metadata("FRED", series_id, {
-        "last_observation_date": latest_date,
         "last_hash": new_hash,
         "last_updated": datetime.now().isoformat()
     })

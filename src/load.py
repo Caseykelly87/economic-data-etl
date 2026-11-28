@@ -148,6 +148,25 @@ def ensure_tables_exist(engine) -> None:
         conn.commit()
 
 
+def latest_observation_dates(engine, source: str) -> dict[str, str]:
+    """Return ``{series_id: latest loaded date}`` for one source.
+
+    This is the incremental watermark for extraction: it comes from the
+    table the data is loaded into, so an empty or new database has no
+    watermark and the next fetch pulls full history. Series with no rows
+    are absent from the result.
+    """
+    with engine.connect() as conn:
+        rows = conn.execute(
+            text(
+                "SELECT series_id, MAX(date) FROM raw.fact_economic_observations "
+                "WHERE source = :source GROUP BY series_id"
+            ),
+            {"source": source},
+        ).fetchall()
+    return {series_id: str(latest)[:10] for series_id, latest in rows if latest}
+
+
 def _nan_equal(a, b) -> bool:
     """True when both values are NaN, or both are numerically equal."""
     a_nan = pd.isna(a)
