@@ -28,6 +28,33 @@ from src.config import (
 # Utility Functions
 # ==========================================================
 
+_SECRET_PARAMS = re.compile(r"(api_key|registrationkey)=[^&\s'\"]+", re.IGNORECASE)
+
+
+def redact_secrets(text: str) -> str:
+    """Mask API keys in text bound for logs or exception messages.
+
+    requests includes the full request URL in HTTP and connection error
+    text, and FRED takes its key as a query parameter. Masks any
+    ``api_key=`` / ``registrationkey=`` value and the configured key
+    values themselves.
+    """
+    text = _SECRET_PARAMS.sub(r"\1=REDACTED", text)
+    for secret in (FRED_API_KEY, BLS_API_KEY):
+        if secret:
+            text = text.replace(secret, "REDACTED")
+    return text
+
+
+def _redacted(exc: requests.exceptions.RequestException):
+    """Rebuild a requests exception with its key-bearing text masked.
+
+    Keeps the type and the response, so the retry decorator can still
+    read the status code.
+    """
+    return type(exc)(redact_secrets(str(exc)), response=getattr(exc, "response", None))
+
+
 def compute_hash(data: dict) -> str:
     """Create SHA256 hash of JSON data for revision detection."""
     encoded = json.dumps(data, sort_keys=True).encode()
@@ -71,25 +98,26 @@ def fetch_with_retry(func):
             try:
                 return func(*args, **kwargs)
             except requests.exceptions.HTTPError as e:
+                message = redact_secrets(str(e))
                 status = getattr(e.response, "status_code", None)
                 if status is not None and 400 <= status < 500:
                     logging.error(
-                        f"4xx response from upstream, not retrying: {e}",
+                        f"4xx response from upstream, not retrying: {message}",
                         extra={
                             "source": "http_client",
                             "status_code": status,
-                            "error": str(e),
+                            "error": message,
                             "error_type": type(e).__name__,
                         },
                     )
                     raise
                 logging.warning(
-                    f"Attempt {attempt+1} failed (HTTP {status}): {e}",
+                    f"Attempt {attempt+1} failed (HTTP {status}): {message}",
                     extra={
                         "source": "http_client",
                         "attempt": attempt + 1,
                         "status_code": status,
-                        "error": str(e),
+                        "error": message,
                         "error_type": type(e).__name__,
                     },
                 )
@@ -98,12 +126,13 @@ def fetch_with_retry(func):
                 else:
                     raise
             except requests.exceptions.RequestException as e:
+                message = redact_secrets(str(e))
                 logging.warning(
-                    f"Attempt {attempt+1} failed: {e}",
+                    f"Attempt {attempt+1} failed: {message}",
                     extra={
                         "source": "http_client",
                         "attempt": attempt + 1,
-                        "error": str(e),
+                        "error": message,
                         "error_type": type(e).__name__,
                     },
                 )
@@ -138,8 +167,13 @@ def fetch_fred_data(series_id):
     if last_observation_date:
         params["observation_start"] = last_observation_date
 
-    response = requests.get(url, params=params, timeout=10)
-    response.raise_for_status()
+    try:
+        response = requests.get(url, params=params, timeout=10)
+        response.raise_for_status()
+    except requests.exceptions.RequestException as exc:
+        # The original error text holds the request URL and the key;
+        # "from None" keeps it out of chained tracebacks as well.
+        raise _redacted(exc) from None
 
     data = response.json()
 

@@ -292,6 +292,53 @@ def test_fred_http_error_raises(temp_dirs, monkeypatch):
         extract.fetch_fred_data("TEST_SERIES")
 
 
+_SECRET = "s3cr3t-fred-key-value"
+_URL_WITH_KEY = (
+    "https://api.stlouisfed.org/fred/series/observations"
+    f"?series_id=UNRATE&api_key={_SECRET}&file_type=json"
+)
+
+
+@pytest.mark.parametrize("failure", [
+    requests.exceptions.HTTPError(f"500 Server Error: x for url: {_URL_WITH_KEY}"),
+    requests.exceptions.HTTPError(f"400 Client Error: x for url: {_URL_WITH_KEY}"),
+    requests.exceptions.ConnectionError(
+        f"HTTPSConnectionPool: Max retries exceeded with url: {_URL_WITH_KEY}"
+    ),
+])
+def test_fred_key_never_reaches_logs_or_the_raised_error(
+    temp_dirs, monkeypatch, caplog, failure,
+):
+    """requests puts the full URL, query string and api_key included, in
+    its error text. Neither the log records nor the error that reaches
+    the pipeline may carry the key."""
+    monkeypatch.setattr(extract, "FRED_API_KEY", _SECRET)
+    monkeypatch.setattr(extract.time, "sleep", lambda _: None)
+    if isinstance(failure, requests.exceptions.HTTPError):
+        status = 400 if "400" in str(failure) else 500
+        failure.response = MagicMock(status_code=status)
+    mock_get = MagicMock(side_effect=failure)
+    monkeypatch.setattr("requests.get", mock_get)
+
+    with caplog.at_level("DEBUG"):
+        with pytest.raises(type(failure)) as excinfo:
+            extract.fetch_fred_data("UNRATE")
+
+    assert _SECRET not in str(excinfo.value)
+    assert "api_key=REDACTED" in str(excinfo.value)
+    for record in caplog.records:
+        assert _SECRET not in record.getMessage()
+        assert _SECRET not in str(record.__dict__)
+
+
+def test_redact_secrets_masks_query_keys_and_known_values(monkeypatch):
+    monkeypatch.setattr(extract, "BLS_API_KEY", "bls-value-123")
+    text = "url?api_key=abc&registrationkey=def body bls-value-123"
+    assert extract.redact_secrets(text) == (
+        "url?api_key=REDACTED&registrationkey=REDACTED body REDACTED"
+    )
+
+
 def test_fred_malformed_response_raises(temp_dirs, monkeypatch):
     """A FRED response without 'observations' must raise ValueError immediately."""
     monkeypatch.setattr(extract, "FRED_API_KEY", "fake_key")
