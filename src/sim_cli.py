@@ -1,16 +1,21 @@
 """Command-line entry point for sim engine ingestion.
 
-Composes the source adapter and the transform, enforces a final
-row-count reconciliation, and writes a deterministic
-``store_daily_metrics.parquet`` via pyarrow. Repeat invocations against
-identical input produce byte-identical output.
+Reads the sim engine's output tree, runs the data quality rules in
+:mod:`src.sim_validate`, builds the output frames, and only then writes
+``store_daily_metrics.parquet``, ``dim_stores.parquet`` and (unless
+``--no-departments``) ``department_daily_metrics.parquet``. Every check
+runs before the first write, so a failing input leaves any existing
+outputs untouched. Each file is written to a temporary name and moved
+into place, so a reader never sees a partial file. Repeat invocations
+against identical input produce byte-identical output.
 
 Exit codes
 ----------
 0
     Success.
 1
-    A :class:`SimIngestError` was raised (schema or reconciliation failure).
+    A :class:`SimIngestError` was raised (schema, reconciliation or data
+    quality failure). The log line names the rule and the file.
     Unexpected exceptions propagate with Python's default nonzero exit.
 """
 
@@ -24,7 +29,8 @@ from pathlib import Path
 import pandas as pd
 import structlog
 
-from src.exceptions import ReconciliationError, SimIngestError
+from src.atomic_io import write_parquet_atomic
+from src.exceptions import SchemaValidationError, SimIngestError
 from src.observability import configure_logging
 from src.schemas import DIM_STORES_FULL_COLUMNS
 from src.sim_ingest import (
@@ -36,6 +42,7 @@ from src.sim_transform import (
     build_department_daily_metrics,
     build_store_daily_metrics,
 )
+from src.sim_validate import validate_department_sales, validate_store_summaries
 
 OUTPUT_FILENAME = "store_daily_metrics.parquet"
 DEPARTMENT_OUTPUT_FILENAME = "department_daily_metrics.parquet"
@@ -48,8 +55,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="sim_cli",
         description=(
-            "Ingest the sim engine's daily output tree and write "
-            "store_daily_metrics.parquet."
+            "Validate the sim engine's daily output tree and write the "
+            "store, department and dim_stores parquet files."
         ),
     )
     parser.add_argument(
@@ -62,15 +69,14 @@ def build_parser() -> argparse.ArgumentParser:
         "--output-dir",
         type=Path,
         required=True,
-        help="Directory to write store_daily_metrics.parquet into.",
+        help="Directory to write the output parquet files into.",
     )
     parser.add_argument(
         "--no-departments",
         action="store_true",
         help=(
-            "Skip ingestion of department_sales.csv files. Only "
-            "store_daily_metrics.parquet is written. Useful for fast "
-            "tests; rare in production."
+            "Skip department_sales.csv. Only store_daily_metrics.parquet "
+            "and dim_stores.parquet are written."
         ),
     )
     parser.add_argument(
@@ -81,88 +87,77 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def run(input_root: Path, output_dir: Path) -> Path:
-    """Execute the full ingest pipeline and return the path to the parquet file."""
+def build_dim_stores_frame(dim_stores: pd.DataFrame) -> pd.DataFrame:
+    """Return dim_stores in canonical column order, sorted by ``store_id``.
+
+    Sorting and a fixed column order make repeat runs byte-identical
+    regardless of the source CSV's ordering.
+
+    Raises
+    ------
+    SchemaValidationError
+        When the source is missing any column of
+        :data:`DIM_STORES_FULL_COLUMNS`.
+    """
+    missing = [c for c in DIM_STORES_FULL_COLUMNS if c not in dim_stores.columns]
+    if missing:
+        raise SchemaValidationError(
+            "dim_stores.csv is missing columns required for dim_stores.parquet",
+            missing_columns=missing,
+        )
+    df = dim_stores[list(DIM_STORES_FULL_COLUMNS)].copy()
+    return df.sort_values(by="store_id", kind="mergesort").reset_index(drop=True)
+
+
+def build_outputs(
+    input_root: Path, *, include_departments: bool = True,
+) -> dict[str, pd.DataFrame]:
+    """Load, validate and transform the sim tree. Writes nothing.
+
+    Returns a mapping of output file name to frame.
+    """
     log.info("loading_dim_stores", input_root=str(input_root))
     dim_stores = load_dim_stores(input_root)
+    outputs = {DIM_STORES_OUTPUT_FILENAME: build_dim_stores_frame(dim_stores)}
 
     log.info("walking_store_summary_tree", input_root=str(input_root))
-    records = list(load_store_summaries(input_root))
-    log.info("ingestion_records_collected", record_count=len(records))
+    summaries = list(load_store_summaries(input_root))
+    log.info("ingestion_records_collected", record_count=len(summaries))
+    validate_store_summaries(summaries, input_root)
+    log.info("validation_passed", grain="store_day", record_count=len(summaries))
+    outputs[OUTPUT_FILENAME] = build_store_daily_metrics(summaries, dim_stores)
 
-    df = build_store_daily_metrics(records, dim_stores)
-
-    if len(df) != len(records):
-        raise ReconciliationError(
-            "output row count does not equal input row count",
-            input_rows=len(records),
-            output_rows=len(df),
+    if include_departments:
+        log.info("walking_department_sales_tree", input_root=str(input_root))
+        dept_records = list(load_department_sales(input_root))
+        log.info(
+            "ingestion_records_collected",
+            record_count=len(dept_records),
+            grain="store_day_department",
         )
-
-    output_dir.mkdir(parents=True, exist_ok=True)
-    output_path = output_dir / OUTPUT_FILENAME
-    df.to_parquet(output_path, engine="pyarrow", index=False)
-    log.info("parquet_written", row_count=len(df), output_path=str(output_path))
-    return output_path
-
-
-def write_dim_stores_parquet(
-    dim_stores: pd.DataFrame,
-    output_dir: Path,
-) -> Path:
-    """Write the dim_stores DataFrame to the canonical parquet output.
-
-    Reorders columns to match :data:`DIM_STORES_FULL_COLUMNS` and sorts
-    rows by ``store_id`` so repeat invocations against identical input
-    produce byte-identical output regardless of the source CSV's column
-    or row ordering.
-    """
-    df = dim_stores[list(DIM_STORES_FULL_COLUMNS)].copy()
-    df = df.sort_values(by="store_id", kind="mergesort").reset_index(drop=True)
-    output_dir.mkdir(parents=True, exist_ok=True)
-    output_path = output_dir / DIM_STORES_OUTPUT_FILENAME
-    df.to_parquet(output_path, engine="pyarrow", index=False)
-    return output_path
-
-
-def run_department_grain(input_root: Path, output_dir: Path) -> Path:
-    """Execute the department-grain ingest and return the parquet path.
-
-    Mirrors :func:`run` for the store-day grain. Loads dim_stores again
-    (cheap: an 8-row CSV) so the helper is self-contained and matches
-    the existing reconciliation pattern: row count of the output frame
-    must equal the count of input records.
-    """
-    log.info("loading_dim_stores", input_root=str(input_root), grain="store_day_department")
-    dim_stores = load_dim_stores(input_root)
-
-    log.info("walking_department_sales_tree", input_root=str(input_root))
-    records = list(load_department_sales(input_root))
-    log.info(
-        "ingestion_records_collected",
-        record_count=len(records),
-        grain="store_day_department",
-    )
-
-    df = build_department_daily_metrics(records, dim_stores)
-
-    if len(df) != len(records):
-        raise ReconciliationError(
-            "department output row count does not equal input row count",
-            input_rows=len(records),
-            output_rows=len(df),
+        validate_department_sales(dept_records, input_root)
+        log.info(
+            "validation_passed",
+            grain="store_day_department",
+            record_count=len(dept_records),
         )
+        outputs[DEPARTMENT_OUTPUT_FILENAME] = build_department_daily_metrics(
+            dept_records, dim_stores,
+        )
+    return outputs
 
-    output_dir.mkdir(parents=True, exist_ok=True)
-    output_path = output_dir / DEPARTMENT_OUTPUT_FILENAME
-    df.to_parquet(output_path, engine="pyarrow", index=False)
-    log.info(
-        "parquet_written",
-        row_count=len(df),
-        output_path=str(output_path),
-        grain="store_day_department",
-    )
-    return output_path
+
+def run(
+    input_root: Path, output_dir: Path, *, include_departments: bool = True,
+) -> list[Path]:
+    """Build every output, then write each one atomically. Returns the paths."""
+    outputs = build_outputs(input_root, include_departments=include_departments)
+    written: list[Path] = []
+    for filename, df in outputs.items():
+        path = write_parquet_atomic(df, Path(output_dir) / filename)
+        log.info("parquet_written", row_count=len(df), output_path=str(path))
+        written.append(path)
+    return written
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -172,29 +167,18 @@ def main(argv: list[str] | None = None) -> int:
     configure_logging()
 
     try:
-        run(args.input_root, args.output_dir)
-
-        log.info(
-            "loading_dim_stores",
-            input_root=str(args.input_root),
-            artifact="dim_stores",
+        run(
+            args.input_root,
+            args.output_dir,
+            include_departments=not args.no_departments,
         )
-        dim_stores = load_dim_stores(args.input_root)
-        dim_stores_path = write_dim_stores_parquet(dim_stores, args.output_dir)
-        log.info(
-            "parquet_written",
-            row_count=len(dim_stores),
-            output_path=str(dim_stores_path),
-            artifact="dim_stores",
-        )
-
-        if not args.no_departments:
-            run_department_grain(args.input_root, args.output_dir)
     except SimIngestError as exc:
         log.error(
             "sim_ingestion_failed",
             error=str(exc),
             error_type=type(exc).__name__,
+            rule=exc.context.get("rule"),
+            path=exc.context.get("path"),
         )
         return 1
     return 0

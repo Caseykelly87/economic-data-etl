@@ -47,8 +47,9 @@ class ReconciliationError(SimIngestError):
     """Raised when row counts or file presence fail the reconciliation rule.
 
     Covers: a walked date directory missing its ``store_summary.csv``,
-    no date directories found under ``daily/``, and output row counts that
-    do not equal the sum of input rows.
+    no date directories found under ``daily/``, and a source file whose
+    data line count differs from the number of rows loaded from it
+    (rule ``row_count_matches_source`` in :mod:`src.sim_validate`).
     """
 
 

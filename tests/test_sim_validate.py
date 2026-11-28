@@ -1,0 +1,118 @@
+"""Data quality rules in src.sim_validate, exercised through sim_cli.
+
+Each test copies the happy fixture tree into a temp dir, breaks it in
+one specific way, and asserts that the run stops with exit code 1, that
+the error names the rule and the file, and that nothing was written.
+"""
+
+from __future__ import annotations
+
+import shutil
+from pathlib import Path
+
+import pytest
+
+from src import sim_cli, sim_ingest, sim_validate
+from src.exceptions import ReconciliationError
+
+
+@pytest.fixture
+def sim_tree(tmp_path, sim_happy_root) -> Path:
+    root = tmp_path / "sim_output"
+    shutil.copytree(sim_happy_root, root)
+    return root
+
+
+def _summary(root: Path, day: str) -> Path:
+    return root / "daily" / "2024" / "06" / day / "store_summary.csv"
+
+
+def _departments(root: Path, day: str) -> Path:
+    return root / "daily" / "2024" / "06" / day / "department_sales.csv"
+
+
+def _replace_in_file(path: Path, old: str, new: str) -> None:
+    text = path.read_text(encoding="utf-8")
+    assert old in text, f"fixture text {old!r} not found in {path}"
+    path.write_text(text.replace(old, new, 1), encoding="utf-8")
+
+
+def _drop_line(path: Path, startswith: str) -> None:
+    lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
+    kept = [line for line in lines if not line.startswith(startswith)]
+    assert len(kept) == len(lines) - 1
+    path.write_text("".join(kept), encoding="utf-8")
+
+
+def _run_cli(root: Path, out: Path) -> int:
+    return sim_cli.main(["--input-root", str(root), "--output-dir", str(out)])
+
+
+def _assert_failed_cleanly(root: Path, out: Path, capsys, rule: str, path_part: str):
+    assert _run_cli(root, out) == 1
+    logged = capsys.readouterr().out
+    assert rule in logged
+    assert path_part in logged
+    assert not out.exists() or not any(out.iterdir())
+
+
+# ---------------------------------------------------------------------------
+# row_count_matches_source
+# ---------------------------------------------------------------------------
+
+
+def test_count_data_lines_ignores_header_and_blank_lines(tmp_path):
+    csv_path = tmp_path / "x.csv"
+    csv_path.write_text("a,b\n1,2\n\n3,4\n", encoding="utf-8")
+    assert sim_validate.count_data_lines(csv_path) == 2
+
+
+def test_happy_tree_passes_every_rule(sim_tree, tmp_path):
+    assert _run_cli(sim_tree, tmp_path / "out") == 0
+
+
+def test_file_in_a_misnamed_date_folder_fails_row_count(sim_tree, tmp_path, capsys):
+    # The walker only matches daily/YYYY/MM/DD. A folder named 2024/6/18
+    # is skipped by the walker but still found by the independent count.
+    stray = sim_tree / "daily" / "2024" / "6" / "18"
+    stray.mkdir(parents=True)
+    shutil.copy(_summary(sim_tree, "17"), stray / "store_summary.csv")
+    _assert_failed_cleanly(
+        sim_tree, tmp_path / "out", capsys,
+        "row_count_matches_source", str(Path("2024") / "6" / "18"),
+    )
+
+
+def test_rows_lost_by_the_parser_fail_row_count(sim_tree):
+    records = list(sim_ingest.load_store_summaries(sim_tree))
+    target = str(_summary(sim_tree, "16"))
+    dropped_one = [r for r in records if r.source_path != target] + [
+        r for r in records if r.source_path == target
+    ][1:]
+    with pytest.raises(ReconciliationError) as excinfo:
+        sim_validate.check_row_counts(dropped_one, sim_tree, "store_summary.csv")
+    assert excinfo.value.context["rule"] == "row_count_matches_source"
+    assert excinfo.value.context["path"] == target
+    assert excinfo.value.context["source_data_lines"] == 8
+    assert excinfo.value.context["rows_loaded"] == 7
+
+
+# ---------------------------------------------------------------------------
+# Failure leaves earlier outputs untouched
+# ---------------------------------------------------------------------------
+
+
+def test_failed_run_leaves_previous_outputs_byte_identical(sim_tree, tmp_path):
+    out = tmp_path / "out"
+    assert _run_cli(sim_tree, out) == 0
+    before = {p.name: p.read_bytes() for p in out.iterdir()}
+
+    # Store grain still passes; the department grain fails, which is
+    # after the point where the store parquet used to be written.
+    stray = sim_tree / "daily" / "2024" / "6" / "18"
+    stray.mkdir(parents=True)
+    shutil.copy(_departments(sim_tree, "17"), stray / "department_sales.csv")
+    assert _run_cli(sim_tree, out) == 1
+
+    after = {p.name: p.read_bytes() for p in out.iterdir()}
+    assert after == before

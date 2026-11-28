@@ -119,16 +119,6 @@ def test_gross_margin_pct_stays_a_fraction():
 # ==========================================================
 
 
-def test_row_count_equals_input_count():
-    records = [
-        _record(date(2024, 1, 1), 1, 1),
-        _record(date(2024, 1, 1), 1, 2),
-        _record(date(2024, 1, 2), 2, 1),
-    ]
-    result = sim_transform.build_department_daily_metrics(records, _dim_stores())
-    assert len(result) == 3
-
-
 def test_sorts_by_date_then_store_id_then_department_id():
     records = [
         _record(date(2024, 1, 2), 3, 2),
