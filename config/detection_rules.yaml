@@ -54,11 +54,12 @@ rules:
     enabled: true
     ratio_lower: 0.55
     ratio_upper: 1.40
-    # current / T-365 sales ratio. Natural year-over-year ratio over the
-    # negatives spans roughly [0.61, 1.35]; [0.55, 1.40] clears it. The
-    # old [0.85, 1.25] band fired on ordinary year-over-year growth and
-    # was a large false-positive source. Silently skipped when no T-365
-    # row is present in the metrics frame.
+    # current / T-364 sales ratio: the same weekday one year (52 weeks)
+    # earlier. Silently skipped when no T-364 row is present in the
+    # metrics frame. On the committed canonical metrics the natural
+    # T-364 ratio over non-injected store-days spans [0.79, 1.40], so
+    # this band is wider than the rule needs; it is reset from the
+    # regenerated sim data (see README, "How the thresholds were set").
 
   # Rolling-baseline rule. Unlike the bands above whose expected value
   # comes from dim_stores or a profile config, this rule learns its

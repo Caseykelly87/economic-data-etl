@@ -398,7 +398,7 @@ def test_transactions_band_skipped_when_total_sales_zero(
 # ==============================================================================
 
 
-def test_yoy_comp_silently_skipped_without_t365_row(
+def test_yoy_comp_silently_skipped_without_prior_year_row(
     sample_dim_stores_df, detection_rules_config
 ):
     rows = [_metric_row(date(2024, 6, 15), 1, 87400.0, 2300, 0.105)]
@@ -408,18 +408,36 @@ def test_yoy_comp_silently_skipped_without_t365_row(
     assert (result["rule_id"] == "yoy_comp").sum() == 0
 
 
+def test_yoy_comp_compares_against_the_same_weekday_last_year(
+    sample_dim_stores_df, detection_rules_config
+):
+    """Retail comps line up weekdays: Saturday 2025-06-14 is compared with
+    Saturday 2024-06-15, 364 days earlier, not with Friday 2024-06-14.
+
+    The Friday row would give an in-range ratio of 1.0; the Saturday row
+    gives 0.5 and fires. Only the Saturday comparison may count.
+    """
+    rows = [
+        _metric_row(date(2024, 6, 14), 1, 50000.0, 1316, 0.105),   # Fri, T-365
+        _metric_row(date(2024, 6, 15), 1, 100000.0, 2632, 0.105),  # Sat, T-364
+        _metric_row(date(2025, 6, 14), 1, 50000.0, 1316, 0.105),   # Sat
+    ]
+    result = detect_rules.run_all_rules(
+        _metrics_df(rows), sample_dim_stores_df, detection_rules_config
+    )
+    flags = result[result["rule_id"] == "yoy_comp"]
+    assert date(2025, 6, 14).weekday() == date(2024, 6, 15).weekday()
+    assert flags["date"].tolist() == [date(2025, 6, 14)]
+    assert flags["actual_value"].iloc[0] == pytest.approx(0.5)
+
+
 def test_yoy_comp_in_range_no_flag(
     sample_dim_stores_df, detection_rules_config
 ):
-    """Same revenue both years → ratio 1.0, in [0.85, 1.25], no flag.
-
-    The pair 2024-06-15 / 2025-06-15 is exactly 365 days apart (no leap
-    day inside that span), so the lookup hits.
-    """
+    """Same revenue on the same weekday a year apart: ratio 1.0, no flag."""
     rows = [
         _metric_row(date(2024, 6, 15), 1, 87400.0, 2300, 0.105),
-        _metric_row(date(2024, 6, 14), 1, 87400.0, 2300, 0.105),  # near miss
-        _metric_row(date(2025, 6, 15), 1, 87400.0, 2300, 0.105),
+        _metric_row(date(2025, 6, 14), 1, 87400.0, 2300, 0.105),
     ]
     result = detect_rules.run_all_rules(
         _metrics_df(rows), sample_dim_stores_df, detection_rules_config
@@ -427,36 +445,20 @@ def test_yoy_comp_in_range_no_flag(
     assert (result["rule_id"] == "yoy_comp").sum() == 0
 
 
-def test_yoy_comp_below_threshold_fires(
-    sample_dim_stores_df, detection_rules_config
-):
-    """Prior 100000, current 50000 → ratio 0.5 < 0.55."""
-    rows = [
-        _metric_row(date(2024, 6, 15), 1, 100000.0, 2632, 0.105),
-        _metric_row(date(2025, 6, 14), 1, 87400.0, 2300, 0.105),
-        _metric_row(date(2025, 6, 15), 1, 50000.0, 1316, 0.105),
-    ]
-    result = detect_rules.run_all_rules(
-        _metrics_df(rows), sample_dim_stores_df, detection_rules_config
-    )
-    flags = result[result["rule_id"] == "yoy_comp"]
-    assert len(flags) == 1
-    assert flags["actual_value"].iloc[0] == pytest.approx(0.5)
-
-
 def test_yoy_comp_above_threshold_fires(
     sample_dim_stores_df, detection_rules_config
 ):
-    """Prior 50000, current 100000 → ratio 2.0 > 1.40."""
+    """Prior 50000, current 100000: ratio 2.0 is above ratio_upper."""
     rows = [
         _metric_row(date(2024, 6, 15), 1, 50000.0, 1316, 0.105),
-        _metric_row(date(2025, 6, 15), 1, 100000.0, 2632, 0.105),
+        _metric_row(date(2025, 6, 14), 1, 100000.0, 2632, 0.105),
     ]
     result = detect_rules.run_all_rules(
         _metrics_df(rows), sample_dim_stores_df, detection_rules_config
     )
     flags = result[result["rule_id"] == "yoy_comp"]
     assert len(flags) == 1
+    assert flags["actual_value"].iloc[0] == pytest.approx(2.0)
 
 
 # ==============================================================================

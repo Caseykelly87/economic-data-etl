@@ -14,7 +14,8 @@ Five statistical-band rules evaluate at store-day grain against the
 * ``avg_ticket_band`` — avg_basket_size vs profile center ± ``band_pct``
 * ``transactions_band`` — transaction_count vs ``base_daily_revenue / avg_ticket_center``
   ± ``band_pct``
-* ``yoy_comp`` — current/T-365 sales ratio outside ``[ratio_lower, ratio_upper]``
+* ``yoy_comp``: current sales over sales on the same weekday a year
+  earlier (T-364) outside ``[ratio_lower, ratio_upper]``
 
 One rolling-baseline rule evaluates at store-day grain against the
 ``store_daily_metrics`` frame, comparing each day's ``total_sales``
@@ -66,6 +67,12 @@ from src.schemas import (
     KNOWN_PROFILES,
     RULE_IDS,
 )
+
+# Year-over-year comparisons use the same weekday last year. 364 days is
+# exactly 52 weeks; 365 would compare a Saturday with a Friday, and the
+# sim's day-of-week factors make that swing larger than most real
+# anomalies.
+YOY_LAG_DAYS = 364
 
 # ==============================================================================
 # Config loader
@@ -332,12 +339,12 @@ def _yoy_comp(
     ratio_lower = float(rule_cfg["ratio_lower"])
     ratio_upper = float(rule_cfg["ratio_upper"])
     half_width = (ratio_upper - ratio_lower) / 2.0
-    # Build (store_id, date) → total_sales lookup.
+    # Build (store_id, date) -> total_sales lookup.
     lookup: dict[tuple[int, date], float] = {}
     for row in enriched.itertuples(index=False):
         lookup[(int(row.store_id), row.date)] = float(row.total_sales)
     for row in enriched.itertuples(index=False):
-        prior_key = (int(row.store_id), row.date - timedelta(days=365))
+        prior_key = (int(row.store_id), row.date - timedelta(days=YOY_LAG_DAYS))
         if prior_key not in lookup:
             continue
         prior_sales = lookup[prior_key]
