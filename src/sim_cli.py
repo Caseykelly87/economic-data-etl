@@ -42,7 +42,11 @@ from src.sim_transform import (
     build_department_daily_metrics,
     build_store_daily_metrics,
 )
-from src.sim_validate import validate_department_sales, validate_store_summaries
+from src.sim_validate import (
+    find_duplicate_department_keys,
+    validate_department_sales,
+    validate_store_summaries,
+)
 
 OUTPUT_FILENAME = "store_daily_metrics.parquet"
 DEPARTMENT_OUTPUT_FILENAME = "department_daily_metrics.parquet"
@@ -136,6 +140,14 @@ def build_outputs(
             grain="store_day_department",
         )
         validate_department_sales(dept_records, input_root)
+        duplicates = find_duplicate_department_keys(dept_records)
+        if duplicates:
+            log.warning(
+                "duplicate_department_rows",
+                count=len(duplicates),
+                note="kept for detection (department_coverage)",
+                files=sorted({d["path"] for d in duplicates}),
+            )
         log.info(
             "validation_passed",
             grain="store_day_department",

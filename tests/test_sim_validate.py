@@ -155,13 +155,33 @@ def test_duplicate_store_day_fails(sim_tree, tmp_path, capsys):
     )
 
 
-def test_duplicate_department_rows_are_left_for_detection(sim_tree, tmp_path):
-    # The sim injects duplicate department rows on purpose; detection
-    # reports them, so ingest must accept them.
+def test_duplicate_department_rows_are_kept_and_reported(sim_tree, tmp_path, capsys):
+    # The sim injects duplicate department rows on purpose (duplicate_row)
+    # and detection reports them, so ingest keeps them, but it names the
+    # file in a warning so the duplicate key is never a surprise downstream.
     path = _departments(sim_tree, "16")
     lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
     path.write_text("".join(lines + [lines[1]]), encoding="utf-8")
-    assert _run_cli(sim_tree, tmp_path / "out") == 0
+    out = tmp_path / "out"
+    assert _run_cli(sim_tree, out) == 0
+    logged = capsys.readouterr().out
+    assert "duplicate_department_rows" in logged
+    assert str(Path("06") / "16" / "department_sales.csv") in logged
+
+    import pandas as pd
+    dept = pd.read_parquet(out / sim_cli.DEPARTMENT_OUTPUT_FILENAME)
+    assert dept.duplicated().sum() == 1
+
+
+def test_find_duplicate_department_keys_names_each_repeat(sim_tree):
+    path = _departments(sim_tree, "17")
+    lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
+    path.write_text("".join(lines + [lines[1], lines[1]]), encoding="utf-8")
+    records = list(sim_ingest.load_department_sales(sim_tree))
+    found = sim_validate.find_duplicate_department_keys(records)
+    assert found == [
+        {"path": str(path), "date": "2024-06-17", "store_id": 1, "department_id": 1},
+    ] * 2
 
 
 # ---------------------------------------------------------------------------

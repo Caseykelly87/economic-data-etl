@@ -32,8 +32,13 @@ Rules
     and detection has to see that row rather than have ingest reject it.
 
 Duplicate department rows and missing departments are not rejected
-here. The sim injects both on purpose, and detection reports them as
-``department_coverage`` flags.
+here. The sim injects both on purpose (its ``duplicate_row`` and
+``missing_department`` anomaly types), and detection reports them as
+``department_coverage`` flags. Duplicate ``(date, store_id,
+department_id)`` keys are still found by
+:func:`find_duplicate_department_keys` and logged as a warning by
+``sim_cli``, so they are visible at ingest and nobody downstream
+assumes the key is unique.
 """
 
 from __future__ import annotations
@@ -80,6 +85,29 @@ def count_data_lines(csv_path: Path) -> int:
     with Path(csv_path).open("r", encoding="utf-8", newline="") as f:
         lines = [line for line in f if line.strip()]
     return max(len(lines) - 1, 0)
+
+
+def find_duplicate_department_keys(
+    records: Iterable[DepartmentSalesRecord],
+) -> list[dict]:
+    """Return one entry per repeated ``(date, store_id, department_id)``.
+
+    Not a failing rule: see the module docstring. Each entry names the
+    file and the key.
+    """
+    seen: set[tuple[date, int, int]] = set()
+    duplicates: list[dict] = []
+    for r in records:
+        key = (r.date, r.store_id, r.department_id)
+        if key in seen:
+            duplicates.append({
+                "path": r.source_path,
+                "date": r.date.isoformat(),
+                "store_id": r.store_id,
+                "department_id": r.department_id,
+            })
+        seen.add(key)
+    return duplicates
 
 
 def check_row_counts(
