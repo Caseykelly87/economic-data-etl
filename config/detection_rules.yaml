@@ -3,8 +3,9 @@
 # The value bands carry no day-of-week or seasonal adjustment, so each
 # band has to span a store's natural daily variance over the whole
 # window or it floods false positives on ordinary high-traffic days.
-# The widths below are set from the measured envelope of the canonical
-# negative universe (see each rule's comment), not from round numbers.
+# The widths below are set to clear the observed range of each ratio
+# over the canonical store-days with no injected anomaly (see each
+# rule's comment), not from round numbers.
 # A future seasonal-baseline rule could replace these static widths with
 # empirical per-store-date expectations and tighten them considerably.
 #
@@ -56,10 +57,10 @@ rules:
     ratio_upper: 1.40
     # current / T-364 sales ratio: the same weekday one year (52 weeks)
     # earlier. Silently skipped when no T-364 row is present in the
-    # metrics frame. On the committed canonical metrics the natural
-    # T-364 ratio over non-injected store-days spans [0.79, 1.40], so
-    # this band is wider than the rule needs; it is reset from the
-    # regenerated sim data (see README, "How the thresholds were set").
+    # metrics frame. On the committed canonical metrics the T-364 ratio
+    # over non-injected store-days spans [0.79, 1.40]; the lower bound
+    # here has room to tighten. The band is reset from the regenerated
+    # sim data (README, "How the thresholds were set").
 
   # Rolling-baseline rule. Unlike the bands above whose expected value
   # comes from dim_stores or a profile config, this rule learns its
