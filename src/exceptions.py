@@ -53,6 +53,15 @@ class ReconciliationError(SimIngestError):
     """
 
 
+class DataQualityError(SimIngestError):
+    """Raised when parsed sim records break a data quality rule.
+
+    Always carries ``rule`` (the rule name from :mod:`src.sim_validate`)
+    and ``path`` (the offending or expected file) in its context, so the
+    log line names both.
+    """
+
+
 class DetectionError(Exception):
     """Base class for every exception-detection failure.
 

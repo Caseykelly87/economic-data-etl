@@ -15,6 +15,15 @@ Rules
     number of records loaded from that file. Catches files the walker
     skipped (for example a misnamed date folder) and rows the parser
     dropped.
+``date_matches_folder``
+    Each row's ``date_key`` must equal the date encoded in its
+    ``daily/YYYY/MM/DD/`` folder, and the folder must be a real date.
+``unique_store_day``
+    A ``(date, store_id)`` pair appears at most once in the store
+    summaries.
+``no_date_gaps``
+    Each store has a store summary row for every date between its first
+    and last date.
 Duplicate department rows and missing departments are not rejected
 here. The sim injects both on purpose, and detection reports them as
 ``department_coverage`` flags.
@@ -22,11 +31,12 @@ here. The sim injects both on purpose, and detection reports them as
 
 from __future__ import annotations
 
-from collections import Counter
+from collections import Counter, defaultdict
+from datetime import date, timedelta
 from pathlib import Path
 from typing import Iterable, Sequence
 
-from src.exceptions import ReconciliationError
+from src.exceptions import DataQualityError, ReconciliationError
 from src.schemas import DepartmentSalesRecord, StoreSummaryRecord
 
 STORE_SUMMARY_FILENAME = "store_summary.csv"
@@ -38,6 +48,9 @@ def validate_store_summaries(
 ) -> None:
     """Run every store-grain rule. Raises on the first violation."""
     check_row_counts(records, root, STORE_SUMMARY_FILENAME)
+    check_dates_match_folders(records)
+    check_unique_store_days(records)
+    check_no_date_gaps(records, root)
 
 
 def validate_department_sales(
@@ -45,6 +58,7 @@ def validate_department_sales(
 ) -> None:
     """Run every department-grain rule. Raises on the first violation."""
     check_row_counts(records, root, DEPARTMENT_SALES_FILENAME)
+    check_dates_match_folders(records)
 
 
 def count_data_lines(csv_path: Path) -> int:
@@ -78,3 +92,84 @@ def check_row_counts(
                 source_data_lines=expected,
                 rows_loaded=actual,
             )
+
+
+def folder_date(source_path: str) -> date | None:
+    """Return the date encoded in ``.../daily/YYYY/MM/DD/<file>``, or None."""
+    parts = Path(source_path).parts
+    if len(parts) < 4:
+        return None
+    yyyy, mm, dd = parts[-4], parts[-3], parts[-2]
+    try:
+        return date(int(yyyy), int(mm), int(dd))
+    except ValueError:
+        return None
+
+
+def check_dates_match_folders(
+    records: Iterable[StoreSummaryRecord | DepartmentSalesRecord],
+) -> None:
+    """Rule ``date_matches_folder``."""
+    for r in records:
+        expected = folder_date(r.source_path)
+        if expected is None:
+            raise DataQualityError(
+                "folder name is not a valid YYYY/MM/DD date",
+                rule="date_matches_folder",
+                path=r.source_path,
+            )
+        if r.date != expected:
+            raise DataQualityError(
+                "row date does not match the date of its folder",
+                rule="date_matches_folder",
+                path=r.source_path,
+                row_date=r.date.isoformat(),
+                folder_date=expected.isoformat(),
+                store_id=r.store_id,
+            )
+
+
+def check_unique_store_days(records: Iterable[StoreSummaryRecord]) -> None:
+    """Rule ``unique_store_day``."""
+    seen: dict[tuple[date, int], str] = {}
+    for r in records:
+        key = (r.date, r.store_id)
+        if key in seen:
+            raise DataQualityError(
+                "store-day appears more than once in the store summaries",
+                rule="unique_store_day",
+                path=r.source_path,
+                first_seen_in=seen[key],
+                date=r.date.isoformat(),
+                store_id=r.store_id,
+            )
+        seen[key] = r.source_path
+
+
+def check_no_date_gaps(records: Iterable[StoreSummaryRecord], root: Path) -> None:
+    """Rule ``no_date_gaps``."""
+    dates_by_store: dict[int, set[date]] = defaultdict(set)
+    for r in records:
+        dates_by_store[r.store_id].add(r.date)
+
+    daily_root = Path(root) / "daily"
+    for store_id in sorted(dates_by_store):
+        dates = dates_by_store[store_id]
+        first, last = min(dates), max(dates)
+        expected_days = (last - first).days + 1
+        if len(dates) == expected_days:
+            continue
+        d = first
+        while d in dates:
+            d += timedelta(days=1)
+        missing_path = (
+            daily_root / f"{d:%Y}" / f"{d:%m}" / f"{d:%d}" / STORE_SUMMARY_FILENAME
+        )
+        raise DataQualityError(
+            "store has no store summary row for a date inside its range",
+            rule="no_date_gaps",
+            path=str(missing_path),
+            store_id=store_id,
+            missing_date=d.isoformat(),
+            missing_days=expected_days - len(dates),
+        )

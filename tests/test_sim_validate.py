@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 
 from src import sim_cli, sim_ingest, sim_validate
-from src.exceptions import ReconciliationError
+from src.exceptions import DataQualityError, ReconciliationError
 
 
 @pytest.fixture
@@ -95,6 +95,101 @@ def test_rows_lost_by_the_parser_fail_row_count(sim_tree):
     assert excinfo.value.context["path"] == target
     assert excinfo.value.context["source_data_lines"] == 8
     assert excinfo.value.context["rows_loaded"] == 7
+
+
+# ---------------------------------------------------------------------------
+# date_matches_folder
+# ---------------------------------------------------------------------------
+
+
+def test_row_dated_differently_from_its_folder_fails(sim_tree, tmp_path, capsys):
+    _replace_in_file(_summary(sim_tree, "16"), "2024-06-16,3,", "2024-06-19,3,")
+    _assert_failed_cleanly(
+        sim_tree, tmp_path / "out", capsys,
+        "date_matches_folder", str(Path("06") / "16" / "store_summary.csv"),
+    )
+
+
+def test_department_row_dated_differently_from_its_folder_fails(sim_tree):
+    _replace_in_file(_departments(sim_tree, "15"), "2024-06-15,1,1,", "2024-06-14,1,1,")
+    records = list(sim_ingest.load_department_sales(sim_tree))
+    with pytest.raises(DataQualityError) as excinfo:
+        sim_validate.validate_department_sales(records, sim_tree)
+    assert excinfo.value.context["rule"] == "date_matches_folder"
+    assert excinfo.value.context["path"] == str(_departments(sim_tree, "15"))
+
+
+def test_folder_that_is_not_a_real_date_fails(sim_tree, tmp_path, capsys):
+    bad = sim_tree / "daily" / "2024" / "02" / "30"
+    bad.mkdir(parents=True)
+    (bad / "store_summary.csv").write_text(
+        "date_key,store_id,net_sales_total,transactions_total,labor_cost_pct\n",
+        encoding="utf-8",
+    )
+    (bad / "department_sales.csv").write_text(
+        "date_key,store_id,department_id,net_sales,transactions,units_sold,"
+        "gross_margin_pct\n",
+        encoding="utf-8",
+    )
+    # An empty file in a bad folder has no rows to misdate, so add one.
+    with (bad / "store_summary.csv").open("a", encoding="utf-8") as f:
+        f.write("2024-03-01,1,1000.00,10,0.10\n")
+    _assert_failed_cleanly(
+        sim_tree, tmp_path / "out", capsys,
+        "date_matches_folder", str(Path("02") / "30"),
+    )
+
+
+# ---------------------------------------------------------------------------
+# unique_store_day
+# ---------------------------------------------------------------------------
+
+
+def test_duplicate_store_day_fails(sim_tree, tmp_path, capsys):
+    path = _summary(sim_tree, "16")
+    lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
+    path.write_text("".join(lines + [lines[2]]), encoding="utf-8")
+    _assert_failed_cleanly(
+        sim_tree, tmp_path / "out", capsys,
+        "unique_store_day", str(Path("06") / "16" / "store_summary.csv"),
+    )
+
+
+def test_duplicate_department_rows_are_left_for_detection(sim_tree, tmp_path):
+    # The sim injects duplicate department rows on purpose; detection
+    # reports them, so ingest must accept them.
+    path = _departments(sim_tree, "16")
+    lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
+    path.write_text("".join(lines + [lines[1]]), encoding="utf-8")
+    assert _run_cli(sim_tree, tmp_path / "out") == 0
+
+
+# ---------------------------------------------------------------------------
+# no_date_gaps
+# ---------------------------------------------------------------------------
+
+
+def test_store_missing_a_day_inside_its_range_fails(sim_tree, tmp_path, capsys):
+    _drop_line(_summary(sim_tree, "16"), "2024-06-16,5,")
+    # Keep the department file consistent so only the gap rule can fire.
+    dept = _departments(sim_tree, "16")
+    lines = dept.read_text(encoding="utf-8").splitlines(keepends=True)
+    dept.write_text(
+        "".join(line for line in lines if not line.startswith("2024-06-16,5,")),
+        encoding="utf-8",
+    )
+    assert _run_cli(sim_tree, tmp_path / "out") == 1
+    logged = capsys.readouterr().out
+    assert "no_date_gaps" in logged
+    assert "2024-06-16" in logged
+    assert str(Path("06") / "16" / "store_summary.csv") in logged
+
+
+def test_store_that_starts_later_is_not_a_gap(sim_tree, tmp_path):
+    # A store whose first row is on the second day has no gap: the rule
+    # only looks between a store's own first and last dates.
+    _drop_line(_summary(sim_tree, "15"), "2024-06-15,8,")
+    assert _run_cli(sim_tree, tmp_path / "out") == 0
 
 
 # ---------------------------------------------------------------------------
