@@ -1,19 +1,19 @@
-"""Build canonical parquet fixtures from a sim engine output tree.
+"""Build the canonical files from a sim engine output tree.
 
-This developer-facing script orchestrates the existing sim_cli and
-detect_cli modules to produce store_daily_metrics.parquet,
-department_daily_metrics.parquet, and anomaly_flags.parquet from a
-sim engine output directory. Used to regenerate the committed
-canonical fixtures at data/processed/canonical/ when the underlying
-sim engine output changes.
+Runs three steps as subprocesses: ``sim_cli`` (store, department and
+dim_stores parquets), ``detect_cli`` (``anomaly_flags.parquet``) and
+``scripts/evaluate_detection.py`` (``detection_quality.json``). It
+regenerates ``data/processed/canonical/`` and is the command the
+platform's ETL container runs.
 
-It also invokes evaluate_detection.py to write detection_quality.json
-alongside the parquets, capturing recall, FPR, per-anomaly-type
-recall, and the phase 2 contract verdict in a form downstream
-consumers (API endpoint, portal page) can read directly.
-
-NOT collected by pytest (lives in scripts/, not tests/). Intended
-for manual developer invocation.
+Every step writes into a hidden staging folder inside ``--output-dir``.
+Only when all steps have succeeded are the files moved over the
+existing ones with ``os.replace``. A failing step leaves the existing
+files exactly as they were and removes the staging folder, so the
+output folder never holds a mix of old and new files from one failed
+run. The staging folder sits inside the output folder so the move
+stays on one filesystem, which also holds when the output folder is a
+mounted volume.
 
 Usage
 -----
@@ -24,10 +24,11 @@ Usage
 Exit codes
 ----------
 0
-    All parquets written successfully. The detection_quality.json
-    artifact is written when a sim engine anomaly_log.csv tree is
-    present; a failing contract verdict is logged as a warning but
-    does not fail the build.
+    All files written. detection_quality.json is written when the sim
+    tree holds daily anomaly_log.csv files; otherwise any existing
+    detection_quality.json is removed, because it would describe other
+    data. A broken regression floor is logged as a warning and does not
+    fail the build.
 nonzero
     The wrapped sim_cli or detect_cli failed, or evaluate_detection
     failed in a way that prevented the JSON artifact from being
@@ -38,10 +39,21 @@ from __future__ import annotations
 
 import argparse
 import logging
+import os
+import shutil
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
+
+PARQUET_FILES = (
+    "store_daily_metrics.parquet",
+    "department_daily_metrics.parquet",
+    "dim_stores.parquet",
+    "anomaly_flags.parquet",
+)
+DETECTION_QUALITY_FILE = "detection_quality.json"
+STAGING_PREFIX = ".staging-"
 
 logging.basicConfig(
     level=logging.INFO,
@@ -71,7 +83,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--output-dir",
         type=Path,
         required=True,
-        help="Directory to write store_daily_metrics.parquet and anomaly_flags.parquet into.",
+        help="Directory to write the four parquets and detection_quality.json into.",
     )
     parser.add_argument(
         "--rules-path",
@@ -98,91 +110,85 @@ def _validate_input_root(sim_output_root: Path) -> None:
 
 
 def run(sim_output_root: Path, output_dir: Path, rules_path: Path) -> None:
-    """Orchestrate sim_cli followed by detect_cli."""
+    """Build every file in a staging folder, then move them into place."""
     _validate_input_root(sim_output_root)
     output_dir.mkdir(parents=True, exist_ok=True)
+    staging = Path(tempfile.mkdtemp(prefix=STAGING_PREFIX, dir=output_dir))
+    try:
+        detection_quality = _build(sim_output_root, staging, rules_path)
+        _publish(staging, output_dir, detection_quality)
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
 
-    log.info(
-        "Step 1/2: invoking sim_cli to produce store_daily_metrics.parquet, "
-        "department_daily_metrics.parquet, and dim_stores.parquet"
-    )
-    sim_result = subprocess.run(
-        [
-            sys.executable, "-m", "src.sim_cli",
-            "--input-root", str(sim_output_root),
-            "--output-dir", str(output_dir),
-        ],
-        capture_output=True,
-        text=True,
-    )
-    if sim_result.returncode != 0:
-        log.error("sim_cli failed (exit %d)", sim_result.returncode)
-        log.error("sim_cli stderr:\n%s", sim_result.stderr)
-        sys.exit(sim_result.returncode)
-    log.info("sim_cli output:\n%s", sim_result.stdout.strip())
 
-    metrics_path = output_dir / "store_daily_metrics.parquet"
-    if not metrics_path.is_file():
-        log.error("sim_cli reported success but %s does not exist", metrics_path)
-        sys.exit(3)
+def _build(sim_output_root: Path, staging: Path, rules_path: Path) -> bool:
+    """Run the three steps into ``staging``. Returns whether
+    detection_quality.json was produced. Exits non-zero on failure."""
+    log.info("Step 1/3: sim_cli (store, department and dim_stores parquets)")
+    _run_step("sim_cli", [
+        sys.executable, "-m", "src.sim_cli",
+        "--input-root", str(sim_output_root),
+        "--output-dir", str(staging),
+    ])
+    metrics_path = staging / "store_daily_metrics.parquet"
+    department_metrics_path = staging / "department_daily_metrics.parquet"
+    for path in (metrics_path, department_metrics_path, staging / "dim_stores.parquet"):
+        _require_file(path, "sim_cli")
 
-    department_metrics_path = output_dir / "department_daily_metrics.parquet"
-    if not department_metrics_path.is_file():
-        log.error(
-            "sim_cli reported success but %s does not exist",
-            department_metrics_path,
-        )
-        sys.exit(3)
+    log.info("Step 2/3: detect_cli (anomaly_flags.parquet)")
+    _run_step("detect_cli", [
+        sys.executable, "-m", "src.detect_cli",
+        "--metrics-path", str(metrics_path),
+        "--department-metrics-path", str(department_metrics_path),
+        "--sim-output-root", str(sim_output_root),
+        "--rules-path", str(rules_path),
+        "--output-dir", str(staging),
+    ])
+    flags_path = staging / "anomaly_flags.parquet"
+    _require_file(flags_path, "detect_cli")
 
-    dim_stores_path = output_dir / "dim_stores.parquet"
-    if not dim_stores_path.is_file():
-        log.error(
-            "sim_cli reported success but %s does not exist",
-            dim_stores_path,
-        )
-        sys.exit(3)
-
-    log.info("Step 2/2: invoking detect_cli to produce anomaly_flags.parquet")
-    detect_result = subprocess.run(
-        [
-            sys.executable, "-m", "src.detect_cli",
-            "--metrics-path", str(metrics_path),
-            "--department-metrics-path", str(department_metrics_path),
-            "--sim-output-root", str(sim_output_root),
-            "--rules-path", str(rules_path),
-            "--output-dir", str(output_dir),
-        ],
-        capture_output=True,
-        text=True,
-    )
-    if detect_result.returncode != 0:
-        log.error("detect_cli failed (exit %d)", detect_result.returncode)
-        log.error("detect_cli stderr:\n%s", detect_result.stderr)
-        sys.exit(detect_result.returncode)
-    log.info("detect_cli output:\n%s", detect_result.stdout.strip())
-
-    flags_path = output_dir / "anomaly_flags.parquet"
-    if not flags_path.is_file():
-        log.error("detect_cli reported success but %s does not exist", flags_path)
-        sys.exit(3)
-
-    log.info(
-        "Step 3/3: invoking evaluate_detection to produce detection_quality.json"
-    )
-    detection_quality_path = _run_evaluate_detection(
+    log.info("Step 3/3: evaluate_detection (detection_quality.json)")
+    produced = _run_evaluate_detection(
         sim_output_root=sim_output_root,
         metrics_path=metrics_path,
         flags_path=flags_path,
-        output_dir=output_dir,
+        output_dir=staging,
     )
+    return produced is not None
 
-    log.info("Canonical fixtures written:")
-    log.info("  %s", metrics_path)
-    log.info("  %s", department_metrics_path)
-    log.info("  %s", dim_stores_path)
-    log.info("  %s", flags_path)
-    if detection_quality_path is not None:
-        log.info("  %s", detection_quality_path)
+
+def _publish(staging: Path, output_dir: Path, detection_quality: bool) -> None:
+    """Move the staged files over the existing ones."""
+    for name in PARQUET_FILES:
+        os.replace(staging / name, output_dir / name)
+        log.info("Wrote %s", output_dir / name)
+    target = output_dir / DETECTION_QUALITY_FILE
+    if detection_quality:
+        os.replace(staging / DETECTION_QUALITY_FILE, target)
+        log.info("Wrote %s", target)
+    elif target.exists():
+        target.unlink()
+        log.warning(
+            "Removed %s: this sim tree has no anomaly logs, so the old file "
+            "would describe different data.",
+            target,
+        )
+
+
+def _run_step(name: str, command: list[str]) -> None:
+    result = subprocess.run(command, capture_output=True, text=True)
+    if result.returncode != 0:
+        log.error("%s failed (exit %d); existing files left unchanged", name,
+                  result.returncode)
+        log.error("%s output:\n%s%s", name, result.stdout, result.stderr)
+        sys.exit(result.returncode)
+    log.info("%s output:\n%s", name, result.stdout.strip())
+
+
+def _require_file(path: Path, step: str) -> None:
+    if not path.is_file():
+        log.error("%s reported success but %s does not exist", step, path)
+        sys.exit(3)
 
 
 def _run_evaluate_detection(
@@ -216,7 +222,7 @@ def _run_evaluate_detection(
         len(daily_logs),
     )
 
-    detection_quality_path = output_dir / "detection_quality.json"
+    detection_quality_path = output_dir / DETECTION_QUALITY_FILE
     repo_root = Path(__file__).resolve().parent.parent
     evaluate_script = repo_root / "scripts" / "evaluate_detection.py"
 
@@ -247,14 +253,12 @@ def _run_evaluate_detection(
 
     log.info("evaluate_detection output:\n%s", eval_result.stdout.strip())
 
-    # Contract verdict failure is exit code 1 with the JSON still written.
-    # Surface as a warning; the artifact is information for downstream
-    # consumers, not a gate on the canonical build.
+    # A broken regression floor is exit code 1 with the JSON still
+    # written. It is reported, not treated as a build failure.
     if eval_result.returncode != 0:
         log.warning(
-            "Detection contract verdict: FAIL (evaluate_detection exit %d). "
-            "detection_quality.json was written; downstream consumers will "
-            "render the failing verdict.",
+            "Detection regression floor broken (evaluate_detection exit %d); "
+            "detection_quality.json was written with the figures.",
             eval_result.returncode,
         )
 

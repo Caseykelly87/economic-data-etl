@@ -147,6 +147,73 @@ class TestBuildCanonicalFixtures:
         assert result.returncode != 0
 
 
+class TestAtomicPublish:
+    """The output folder only ever holds files from one complete run."""
+
+    @staticmethod
+    def _build(
+        out: Path, rules_path: Path | None = None, sim_root: Path = HAPPY_FIXTURE,
+    ) -> subprocess.CompletedProcess:
+        cmd = [sys.executable, str(SCRIPT), "--sim-output-root", str(sim_root),
+               "--output-dir", str(out)]
+        if rules_path is not None:
+            cmd += ["--rules-path", str(rules_path)]
+        return subprocess.run(cmd, capture_output=True, text=True, cwd=str(REPO_ROOT))
+
+    @staticmethod
+    def _snapshot(out: Path) -> dict[str, bytes]:
+        return {p.name: p.read_bytes() for p in out.iterdir()}
+
+    def test_failed_step_leaves_existing_files_unchanged(self, tmp_path: Path):
+        out = tmp_path / "canonical"
+        assert self._build(out).returncode == 0
+        (out / "detection_quality.json").write_text("{}", encoding="utf-8")
+        before = self._snapshot(out)
+
+        # A changed sim tree, so sim_cli produces different bytes into
+        # staging; then detect_cli fails on a broken rules file.
+        import shutil
+
+        changed = tmp_path / "changed_sim"
+        shutil.copytree(HAPPY_FIXTURE, changed)
+        summary = changed / "daily" / "2024" / "06" / "15" / "store_summary.csv"
+        summary.write_text(
+            summary.read_text(encoding="utf-8").replace(",87400.00,", ",87401.00,"),
+            encoding="utf-8",
+        )
+        bad_rules = tmp_path / "bad.yaml"
+        bad_rules.write_text("severity: {}\n", encoding="utf-8")
+        result = self._build(out, rules_path=bad_rules, sim_root=changed)
+
+        assert result.returncode != 0
+        assert "detect_cli failed" in result.stderr
+        assert self._snapshot(out) == before
+        assert not any(p.name.startswith(".staging-") for p in out.iterdir())
+
+    def test_success_leaves_only_the_canonical_files(self, tmp_path: Path):
+        out = tmp_path / "canonical"
+        assert self._build(out).returncode == 0
+        assert sorted(p.name for p in out.iterdir()) == [
+            "anomaly_flags.parquet",
+            "department_daily_metrics.parquet",
+            "dim_stores.parquet",
+            "store_daily_metrics.parquet",
+        ]
+
+    def test_stale_detection_quality_is_removed_when_tree_has_no_logs(
+        self, tmp_path: Path,
+    ):
+        # The happy fixture has no anomaly logs, so a detection_quality.json
+        # left from another dataset would sit beside parquets it does not
+        # describe.
+        out = tmp_path / "canonical"
+        out.mkdir()
+        (out / "detection_quality.json").write_text("{}", encoding="utf-8")
+        result = self._build(out)
+        assert result.returncode == 0
+        assert not (out / "detection_quality.json").exists()
+
+
 class TestDetectionQualityJsonShape:
     """Pin the detection_quality.json shape contract.
 

@@ -39,6 +39,7 @@ from pathlib import Path
 import pandas as pd
 import structlog
 
+from src.atomic_io import write_parquet_atomic
 from src.detect_rules import DEPARTMENT_RULE_IDS, load_rules_config, run_all_rules
 from src.exceptions import (
     DetectionError,
@@ -233,9 +234,7 @@ def run(
 
     log.info("detection_complete", flag_count=len(flags))
 
-    output_dir.mkdir(parents=True, exist_ok=True)
-    output_path = output_dir / OUTPUT_FILENAME
-    flags.to_parquet(output_path, engine="pyarrow", index=False)
+    output_path = write_parquet_atomic(flags, Path(output_dir) / OUTPUT_FILENAME)
     log.info(
         "anomaly_flags_written",
         output_path=str(output_path),

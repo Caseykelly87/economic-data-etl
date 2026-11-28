@@ -23,3 +23,6 @@ data/*
 data/processed/*
 !data/processed/canonical/
 !data/processed/canonical/*.parquet
+# Staging folder build_canonical_fixtures.py uses while it runs; it is
+# removed on exit and never committed.
+data/processed/canonical/.staging-*/
