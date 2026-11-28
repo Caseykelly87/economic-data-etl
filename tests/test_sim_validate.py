@@ -193,6 +193,43 @@ def test_store_that_starts_later_is_not_a_gap(sim_tree, tmp_path):
 
 
 # ---------------------------------------------------------------------------
+# non_negative_sales_and_counts
+# ---------------------------------------------------------------------------
+
+
+def test_negative_store_sales_fails(sim_tree, tmp_path, capsys):
+    _replace_in_file(_summary(sim_tree, "15"), ",87400.00,", ",-87400.00,")
+    _assert_failed_cleanly(
+        sim_tree, tmp_path / "out", capsys,
+        "non_negative_sales_and_counts", str(Path("06") / "15" / "store_summary.csv"),
+    )
+
+
+def test_missing_store_sales_value_fails(sim_tree, tmp_path, capsys):
+    _replace_in_file(_summary(sim_tree, "15"), ",87400.00,", ",nan,")
+    _assert_failed_cleanly(
+        sim_tree, tmp_path / "out", capsys,
+        "non_negative_sales_and_counts", "store_summary.csv",
+    )
+
+
+def test_negative_department_units_fail(sim_tree, tmp_path, capsys):
+    _replace_in_file(_departments(sim_tree, "17"), ",210,525,", ",210,-525,")
+    _assert_failed_cleanly(
+        sim_tree, tmp_path / "out", capsys,
+        "non_negative_sales_and_counts", str(Path("06") / "17" / "department_sales.csv"),
+    )
+
+
+def test_negative_department_net_sales_is_left_for_detection(sim_tree, tmp_path):
+    # An injected integrity breach can push a small department's net
+    # sales below zero. That is a detection finding, not an ingest error.
+    _replace_in_file(_departments(sim_tree, "17"), ",10500.00,0.00,10500.00,",
+                     ",10500.00,0.00,-10.00,")
+    assert _run_cli(sim_tree, tmp_path / "out") == 0
+
+
+# ---------------------------------------------------------------------------
 # Failure leaves earlier outputs untouched
 # ---------------------------------------------------------------------------
 

@@ -24,6 +24,13 @@ Rules
 ``no_date_gaps``
     Each store has a store summary row for every date between its first
     and last date.
+``non_negative_sales_and_counts``
+    Store ``net_sales_total`` and ``transactions_total``, and department
+    ``transactions`` and ``units_sold``, are present and not negative.
+    Department ``net_sales`` is deliberately not checked: the sim's
+    integrity-breach injection can push a small department below zero,
+    and detection has to see that row rather than have ingest reject it.
+
 Duplicate department rows and missing departments are not rejected
 here. The sim injects both on purpose, and detection reports them as
 ``department_coverage`` flags.
@@ -51,6 +58,7 @@ def validate_store_summaries(
     check_dates_match_folders(records)
     check_unique_store_days(records)
     check_no_date_gaps(records, root)
+    check_non_negative(records, ("net_sales_total", "transactions_total"))
 
 
 def validate_department_sales(
@@ -59,6 +67,7 @@ def validate_department_sales(
     """Run every department-grain rule. Raises on the first violation."""
     check_row_counts(records, root, DEPARTMENT_SALES_FILENAME)
     check_dates_match_folders(records)
+    check_non_negative(records, ("transactions", "units_sold"))
 
 
 def count_data_lines(csv_path: Path) -> int:
@@ -173,3 +182,27 @@ def check_no_date_gaps(records: Iterable[StoreSummaryRecord], root: Path) -> Non
             missing_date=d.isoformat(),
             missing_days=expected_days - len(dates),
         )
+
+
+def check_non_negative(
+    records: Iterable[StoreSummaryRecord | DepartmentSalesRecord],
+    fields: Sequence[str],
+) -> None:
+    """Rule ``non_negative_sales_and_counts``.
+
+    ``not (value >= 0)`` is used so a NaN parsed from a ``nan`` cell
+    fails the rule too.
+    """
+    for r in records:
+        for field in fields:
+            value = getattr(r, field)
+            if not value >= 0:
+                raise DataQualityError(
+                    "value is negative or missing",
+                    rule="non_negative_sales_and_counts",
+                    path=r.source_path,
+                    column=field,
+                    value=value,
+                    date=r.date.isoformat(),
+                    store_id=r.store_id,
+                )
