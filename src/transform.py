@@ -104,7 +104,7 @@ def build_dim_series(
 
 def combine_fact_tables(
     fred_frames: list,
-    bls_frame: pd.DataFrame,
+    bls_frame: pd.DataFrame | None,
     extra_frames: list = None,
 ) -> pd.DataFrame:
     """
@@ -114,7 +114,8 @@ def combine_fact_tables(
     Parameters
     ----------
     fred_frames  : list of DataFrames, one per FRED series (output of parse_fred_observations)
-    bls_frame    : single DataFrame for all BLS series (output of parse_bls_batch)
+    bls_frame    : single DataFrame for all BLS series (output of parse_bls_batch),
+                   or None when BLS was not fetched
     extra_frames : optional list of additional source DataFrames (e.g. ERS)
 
     Returns
@@ -122,7 +123,13 @@ def combine_fact_tables(
     DataFrame with columns: series_id, series_name, date (datetime64), value (float64), source
     Sorted oldest-first by date.
     """
-    all_frames = fred_frames + [bls_frame] + (extra_frames or [])
+    columns = ["series_id", "series_name", "date", "value", "source"]
+    all_frames = [
+        f for f in fred_frames + [bls_frame] + (extra_frames or [])
+        if f is not None and not f.empty
+    ]
+    if not all_frames:
+        return pd.DataFrame(columns=columns)
     return (
         pd.concat(all_frames, ignore_index=True)
         .sort_values("date")

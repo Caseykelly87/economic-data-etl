@@ -15,10 +15,9 @@ from src.config import (
     bootstrap_paths,
 )
 
-# Macro pipeline uses stdlib logging rather than structlog. The grocery
-# pipeline (sim_ingest.py, sim_transform.py, detect_*.py) uses structlog
-# directly; the asymmetry is intentional. Configure_logging() below wires
-# the structlog stdlib bridge so both pipelines share a single renderer.
+# The macro pipeline logs through stdlib logging; the grocery pipeline
+# uses structlog directly. configure_logging() below wires the structlog
+# stdlib bridge so both render the same way.
 from src.extract import fetch_bls_data, fetch_ers_price_outlook, fetch_fred_data
 from src.load import (
     ensure_tables_exist,
@@ -39,7 +38,80 @@ from src.transform import (
 configure_logging()
 
 
+def _log_source_failure(source: str, label: str, exc: Exception) -> None:
+    logging.error(
+        f"{source} failed for {label}: {exc}",
+        extra={
+            "source": source.lower(),
+            "series": label,
+            "status": "failed",
+            "error": str(exc),
+            "error_type": type(exc).__name__,
+        },
+    )
+
+
+def _fail(stage: str, exc: Exception) -> None:
+    logging.error(
+        f"Pipeline failed during {stage}: {exc}",
+        extra={
+            "source": "pipeline",
+            "stage": stage,
+            "status": "failed",
+            "error": str(exc),
+            "error_type": type(exc).__name__,
+        },
+    )
+    sys.exit(1)
+
+
+def extract_and_transform(fred_watermarks: dict[str, str]):
+    """Fetch and parse every source; one failure does not stop the others.
+
+    Returns ``(frames, failures)``: the parsed long-format frames that
+    succeeded, and ``(source, label)`` pairs for each that did not. An
+    ERS file that parses to zero rows counts as a failure, because a
+    format change upstream shows up exactly that way.
+    """
+    frames = []
+    failures: list[tuple[str, str]] = []
+
+    for name, series_id in FRED_SERIES.items():
+        try:
+            data = fetch_fred_data(
+                series_id, observation_start=fred_watermarks.get(series_id),
+            )
+            frames.append(parse_fred_observations(data, series_id, name))
+        except Exception as e:
+            failures.append(("FRED", f"{name} ({series_id})"))
+            _log_source_failure("FRED", f"{name} ({series_id})", e)
+
+    try:
+        bls_data = fetch_bls_data(BLS_SERIES, BLS_START_YEAR, datetime.now().year)
+        frames.append(parse_bls_batch(bls_data, BLS_SERIES))
+    except Exception as e:
+        failures.append(("BLS", "batch"))
+        _log_source_failure("BLS", "batch", e)
+
+    try:
+        ers_frame = parse_ers_csv(fetch_ers_price_outlook(), ERS_CATEGORY_MAP, ERS_START_YEAR)
+        if ers_frame.empty:
+            raise ValueError("ERS price outlook parsed to zero rows")
+        frames.append(ers_frame)
+    except Exception as e:
+        failures.append(("ERS", "price outlook"))
+        _log_source_failure("ERS", "price outlook", e)
+
+    return frames, failures
+
+
 def run_pipeline():
+    """Extract, load and build the marts; exit 1 if anything failed.
+
+    Sources that succeed are loaded even when another source fails, and
+    the run then exits 1 with every failure listed, so a scheduler sees
+    the failure and the healthy series are still current.
+    """
     logging.info(
         "Starting Economic Data ETL Pipeline",
         extra={"source": "pipeline", "stage": "startup"},
@@ -54,127 +126,33 @@ def run_pipeline():
         ensure_tables_exist(engine)
         fred_watermarks = latest_observation_dates(engine, "FRED")
     except Exception as e:
-        logging.error(
-            f"Pipeline failed opening the database: {e}",
-            extra={
-                "source": "pipeline",
-                "stage": "startup",
-                "status": "failed",
-                "error": str(e),
-                "error_type": type(e).__name__,
-            },
-        )
-        sys.exit(1)
+        _fail("startup", e)
 
-    # ------------------------------------------------------------------
-    # Phase 1: Extract — fetch from APIs and persist raw JSON snapshots
-    # ------------------------------------------------------------------
-    try:
-        fred_data = {}
-        fred_failures: list[tuple[str, str, Exception]] = []
-        for name, series_id in FRED_SERIES.items():
-            try:
-                fred_data[name] = fetch_fred_data(
-                    series_id, observation_start=fred_watermarks.get(series_id),
-                )
-            except Exception as e:
-                fred_failures.append((name, series_id, e))
-                logging.error(
-                    f"FRED fetch failed for {name} ({series_id}): {e}",
-                    extra={
-                        "source": "fred",
-                        "series_name": name,
-                        "series_id": series_id,
-                        "status": "failed",
-                        "error": str(e),
-                        "error_type": type(e).__name__,
-                    },
-                )
-        if fred_failures:
-            failed_names = [name for name, _, _ in fred_failures]
-            raise RuntimeError(
-                f"FRED extraction failed for {len(fred_failures)} series: {failed_names}"
-            )
-
-        bls_data    = fetch_bls_data(BLS_SERIES, BLS_START_YEAR, datetime.now().year)
-        ers_data    = fetch_ers_price_outlook()
-
-    except Exception as e:
-        logging.error(
-            f"Pipeline failed during extraction: {e}",
-            extra={
-                "source": "pipeline",
-                "stage": "extract",
-                "status": "failed",
-                "error": str(e),
-                "error_type": type(e).__name__,
-            },
-        )
-        sys.exit(1)
-
+    frames, failures = extract_and_transform(fred_watermarks)
     logging.info(
-        "Extraction complete.",
-        extra={"source": "pipeline", "stage": "extract", "status": "completed"},
+        "Extract and transform complete.",
+        extra={
+            "source": "pipeline",
+            "stage": "extract",
+            "frames": len(frames),
+            "failures": len(failures),
+        },
     )
+    if not frames:
+        _fail("extract", RuntimeError("every source failed; nothing to load"))
 
-    # ------------------------------------------------------------------
-    # Phase 2: Transform — normalize raw dicts into tidy DataFrames
-    # ------------------------------------------------------------------
     try:
-        fred_frames = [
-            parse_fred_observations(fred_data[name], series_id, name)
-            for name, series_id in FRED_SERIES.items()
-            if fred_data.get(name) is not None
-        ]
-
-        bls_frame    = parse_bls_batch(bls_data, BLS_SERIES)
-        ers_frame = parse_ers_csv(ers_data, ERS_CATEGORY_MAP, ERS_START_YEAR)
-
-        fact_df = combine_fact_tables(fred_frames, bls_frame, extra_frames=[ers_frame])
-        dim_df  = build_dim_series(FRED_SERIES, BLS_SERIES, ers_series=ERS_SERIES)
-
-    except Exception as e:
-        logging.error(
-            f"Pipeline failed during transform: {e}",
-            extra={
-                "source": "pipeline",
-                "stage": "transform",
-                "status": "failed",
-                "error": str(e),
-                "error_type": type(e).__name__,
-            },
-        )
-        sys.exit(1)
-
-    logging.info(
-        "Transform complete.",
-        extra={"source": "pipeline", "stage": "transform", "status": "completed"},
-    )
-
-    # ------------------------------------------------------------------
-    # Phase 3: Load — upsert into raw, then build staging and the marts
-    # ------------------------------------------------------------------
-    try:
+        fact_df = combine_fact_tables(frames, None)
+        dim_df = build_dim_series(FRED_SERIES, BLS_SERIES, ers_series=ERS_SERIES)
         obs_stats = upsert_observations(fact_df, engine)
         dim_stats = upsert_dim_series(dim_df, engine)
         mart_stats = build_marts(engine)
-
     except Exception as e:
-        logging.error(
-            f"Pipeline failed during load: {e}",
-            extra={
-                "source": "pipeline",
-                "stage": "load",
-                "status": "failed",
-                "error": str(e),
-                "error_type": type(e).__name__,
-            },
-        )
-        sys.exit(1)
+        _fail("load", e)
 
     logging.info(
-        f"Pipeline complete — observations: {obs_stats}, "
-        f"dim_series: {dim_stats}, marts: {mart_stats}",
+        f"Load complete: observations {obs_stats}, "
+        f"dim_series {dim_stats}, marts {mart_stats}",
         extra={
             "source": "pipeline",
             "stage": "load",
@@ -184,6 +162,19 @@ def run_pipeline():
             "mart_stats": str(mart_stats),
         },
     )
+
+    if failures:
+        labels = [f"{source} {label}" for source, label in failures]
+        logging.error(
+            f"Pipeline finished with {len(failures)} failed source(s): {labels}",
+            extra={
+                "source": "pipeline",
+                "stage": "summary",
+                "status": "failed",
+                "failed_sources": labels,
+            },
+        )
+        sys.exit(1)
 
 
 if __name__ == "__main__":

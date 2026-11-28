@@ -1,257 +1,211 @@
+"""Pipeline-level tests for src.main.run_pipeline.
+
+Network fetches are stubbed; transforms, the upsert and the marts run
+for real against an in-memory SQLite database, so the assertions are
+about what ends up loaded, not about which mocks were called.
+"""
+
 import logging
 from datetime import datetime
-from unittest.mock import call, patch
+from unittest.mock import patch
 
 import pandas as pd
 import pytest
+from sqlalchemy import text
 
 from src import main
-from src.config import BLS_SERIES, BLS_START_YEAR, ERS_SERIES, FRED_SERIES
+from src.config import BLS_SERIES, BLS_START_YEAR, FRED_SERIES
 
-# ---------------------------------------------------------------------------
-# Neutral return values reused across all tests
-# ---------------------------------------------------------------------------
 
-_FRED_DATA  = {"observations": [{"date": "2024-01-01", "value": "5.0"}]}
-_BLS_DATA   = {
+def _fred_payload(value: str = "5.0") -> dict:
+    return {"observations": [
+        {"date": "2024-01-01", "value": value},
+        {"date": "2024-02-01", "value": value},
+    ]}
+
+
+_BLS_PAYLOAD = {
     "status": "REQUEST_SUCCEEDED",
-    "Results": {"series": [{"seriesID": "CUUR0000SA0", "data": []}]},
+    "Results": {"series": [{
+        "seriesID": "CUUR0000SA0",
+        "data": [
+            {"year": "2024", "period": "M02", "value": "313.5"},
+            {"year": "2024", "period": "M01", "value": "312.0"},
+        ],
+    }]},
 }
-_ERS_DATA   = {"rows": []}
-_EMPTY_DF   = pd.DataFrame(columns=["series_id", "series_name", "date", "value", "source"])
-_LOAD_STATS = {"inserted": 0, "updated": 0, "unchanged": 0}
+
+_ERS_PAYLOAD = {"rows": [
+    {"Category": "All food", "Year": "2025", "Forecast_Midpoint": "2.4"},
+    {"Category": "Food at home", "Year": "2025", "Forecast_Midpoint": "2.0"},
+]}
 
 
 @pytest.fixture
-def pipeline_mocks():
-    """
-    Neutral stubs for every I/O-touching function in run_pipeline.
-
-    Prevents real API calls, file writes, and database access during unit
-    tests. Each test receives the mock dict and may set side_effect or
-    assert_called on individual mocks.
-    """
-    with patch("src.main.fetch_fred_data",        return_value=_FRED_DATA)  as mock_fred,       \
-         patch("src.main.fetch_bls_data",          return_value=_BLS_DATA)   as mock_bls,        \
-         patch("src.main.fetch_ers_price_outlook", return_value=_ERS_DATA)   as mock_ers,        \
-         patch("src.main.parse_fred_observations", return_value=_EMPTY_DF)   as mock_parse_fred, \
-         patch("src.main.parse_bls_batch",         return_value=_EMPTY_DF)   as mock_parse_bls,  \
-         patch("src.main.parse_ers_csv",           return_value=_EMPTY_DF)   as mock_parse_ers,  \
-         patch("src.main.combine_fact_tables",     return_value=_EMPTY_DF)   as mock_combine,    \
-         patch("src.main.build_dim_series",        return_value=_EMPTY_DF)   as mock_dim,        \
-         patch("src.main.ensure_tables_exist")                               as mock_ensure,     \
-         patch("src.main.latest_observation_dates", return_value={})        as mock_watermarks, \
-         patch("src.main.upsert_observations",     return_value=_LOAD_STATS) as mock_upsert_obs, \
-         patch("src.main.upsert_dim_series",       return_value={"inserted": 0, "unchanged": 0}) \
-                                                                              as mock_upsert_dim, \
-         patch("src.main.build_marts", return_value={"staging": 0}) as mock_build_marts, \
-         patch("src.main.create_engine")                                      as mock_engine:
-        yield {
-            "fetch_fred":    mock_fred,
-            "fetch_bls":     mock_bls,
-            "fetch_ers":     mock_ers,
-            "parse_fred":    mock_parse_fred,
-            "parse_bls":     mock_parse_bls,
-            "parse_ers":     mock_parse_ers,
-            "combine":       mock_combine,
-            "build_dim":     mock_dim,
-            "ensure_tables": mock_ensure,
-            "watermarks":    mock_watermarks,
-            "upsert_obs":    mock_upsert_obs,
-            "upsert_dim":    mock_upsert_dim,
-            "build_marts":   mock_build_marts,
-            "create_engine": mock_engine,
-        }
+def pipeline(db_engine):
+    """Stub the three fetchers and point the pipeline at ``db_engine``."""
+    with patch("src.main.fetch_fred_data", return_value=_fred_payload()) as fred, \
+         patch("src.main.fetch_bls_data", return_value=_BLS_PAYLOAD) as bls, \
+         patch("src.main.fetch_ers_price_outlook", return_value=_ERS_PAYLOAD) as ers, \
+         patch("src.main.create_engine", return_value=db_engine), \
+         patch("src.main.bootstrap_paths"):
+        yield {"fred": fred, "bls": bls, "ers": ers, "engine": db_engine}
 
 
+def _loaded_sources(engine) -> dict[str, int]:
+    with engine.connect() as conn:
+        rows = conn.execute(text(
+            "SELECT source, COUNT(*) FROM raw.fact_economic_observations GROUP BY source"
+        )).fetchall()
+    return {source: count for source, count in rows}
+
+
+def _loaded_series(engine) -> set[str]:
+    with engine.connect() as conn:
+        rows = conn.execute(text(
+            "SELECT DISTINCT series_id FROM raw.fact_economic_observations"
+        )).fetchall()
+    return {r[0] for r in rows}
 
 
 # ==========================================================
-# Extract Phase Tests
+# Success
 # ==========================================================
 
-def test_run_pipeline_passes_the_loaded_watermark_to_each_fred_fetch(pipeline_mocks):
-    """The watermark comes from the database: a series already loaded is
-    fetched from its latest date, a series not yet loaded in full."""
-    pipeline_mocks["watermarks"].return_value = {"UNRATE": "2026-04-01"}
+def test_all_sources_load_and_the_run_exits_cleanly(pipeline):
     main.run_pipeline()
 
-    expected_calls = [
-        call(sid, observation_start="2026-04-01" if sid == "UNRATE" else None)
-        for sid in FRED_SERIES.values()
-    ]
-    pipeline_mocks["fetch_fred"].assert_has_calls(expected_calls, any_order=False)
-    assert pipeline_mocks["fetch_fred"].call_count == len(FRED_SERIES)
+    assert _loaded_sources(pipeline["engine"]) == {
+        "FRED": 2 * len(FRED_SERIES), "BLS": 2, "ERS": 2,
+    }
+    with pipeline["engine"].connect() as conn:
+        summary = conn.execute(text(
+            "SELECT COUNT(*) FROM public_analytics.mart_economic_summary"
+        )).scalar()
+    assert summary == len(FRED_SERIES) + 1 + 2
 
 
-def test_run_pipeline_calls_bls_with_correct_args(pipeline_mocks):
-    """run_pipeline must call fetch_bls_data with BLS_SERIES and the configured year range."""
+def test_bls_is_asked_for_the_configured_year_range(pipeline):
     main.run_pipeline()
-
-    pipeline_mocks["fetch_bls"].assert_called_once_with(
-        BLS_SERIES, BLS_START_YEAR, datetime.now().year
+    pipeline["bls"].assert_called_once_with(
+        BLS_SERIES, BLS_START_YEAR, datetime.now().year,
     )
 
 
-def test_run_pipeline_exits_nonzero_on_fred_error(pipeline_mocks, caplog):
-    """A FRED extraction error must be logged and exit the process with code 1."""
-    pipeline_mocks["fetch_fred"].side_effect = Exception("API down")
-
-    with caplog.at_level(logging.ERROR):
-        with pytest.raises(SystemExit) as exc_info:
-            main.run_pipeline()
-
-    assert exc_info.value.code == 1
-    assert "Pipeline failed" in caplog.text
-    pipeline_mocks["fetch_bls"].assert_not_called()  # BLS must not run when FRED fails
-
-
-def test_run_pipeline_exits_nonzero_on_bls_error(pipeline_mocks, caplog):
-    """A BLS extraction error must be logged and exit the process with code 1."""
-    pipeline_mocks["fetch_bls"].side_effect = RuntimeError("BLS down")
-
-    with caplog.at_level(logging.ERROR):
-        with pytest.raises(SystemExit) as exc_info:
-            main.run_pipeline()
-
-    assert exc_info.value.code == 1
-    assert "Pipeline failed" in caplog.text
-
-def test_run_pipeline_fred_per_series_isolation(pipeline_mocks, caplog):
-    """One failing FRED series must not stop the rest of the loop.
-
-    Structural: pins the contract that every series is attempted even when
-    an earlier one raises, and that the phase still ultimately fails so the
-    operator does not silently lose data.
-    """
-    # First call raises, remaining calls succeed with the neutral _FRED_DATA stub.
-    pipeline_mocks["fetch_fred"].side_effect = [Exception("series 1 down")] + [
-        _FRED_DATA
-    ] * (len(FRED_SERIES) - 1)
-
-    with caplog.at_level(logging.ERROR):
-        with pytest.raises(SystemExit) as exc_info:
-            main.run_pipeline()
-
-    assert exc_info.value.code == 1
-    assert pipeline_mocks["fetch_fred"].call_count == len(FRED_SERIES)
-    assert "FRED fetch failed" in caplog.text
-    # BLS must not run when any FRED series failed.
-    pipeline_mocks["fetch_bls"].assert_not_called()
-
-
-def test_run_pipeline_calls_fetch_ers_price_outlook(pipeline_mocks):
-    """fetch_ers_price_outlook must be called once during extraction."""
+def test_fred_watermark_comes_from_the_loaded_data(pipeline):
+    """First run: nothing loaded, so no watermark. Second run: each
+    series is fetched from the latest date the first run loaded."""
     main.run_pipeline()
+    first_starts = {c.kwargs["observation_start"] for c in pipeline["fred"].call_args_list}
+    assert first_starts == {None}
 
-    pipeline_mocks["fetch_ers"].assert_called_once()
-
-
-def test_run_pipeline_calls_parse_ers_csv(pipeline_mocks):
-    """parse_ers_csv must be called once during transform."""
+    pipeline["fred"].reset_mock()
     main.run_pipeline()
-
-    pipeline_mocks["parse_ers"].assert_called_once()
-
+    second_starts = {c.kwargs["observation_start"] for c in pipeline["fred"].call_args_list}
+    assert second_starts == {"2024-02-01"}
 
 
 # ==========================================================
-# Transform Phase Tests
+# One source failing
 # ==========================================================
 
-def test_run_pipeline_calls_parse_fred_for_each_series(pipeline_mocks):
-    """parse_fred_observations must be called once per FRED series with its data and IDs."""
-    main.run_pipeline()
+def test_one_failing_fred_series_still_loads_everything_else_then_exits_1(
+    pipeline, caplog,
+):
+    failing_id = FRED_SERIES["UNRATE"]
 
-    assert pipeline_mocks["parse_fred"].call_count == len(FRED_SERIES)
-    for name, series_id in FRED_SERIES.items():
-        pipeline_mocks["parse_fred"].assert_any_call(_FRED_DATA, series_id, name)
+    def fetch(series_id, observation_start=None):
+        if series_id == failing_id:
+            raise RuntimeError("FRED 503")
+        return _fred_payload()
 
-
-def test_run_pipeline_calls_parse_bls_once(pipeline_mocks):
-    """parse_bls_batch must be called once with the full BLS response and series map."""
-    main.run_pipeline()
-
-    pipeline_mocks["parse_bls"].assert_called_once_with(_BLS_DATA, BLS_SERIES)
-
-
-def test_run_pipeline_calls_combine_fact_tables(pipeline_mocks):
-    """combine_fact_tables must be called to merge FRED and BLS DataFrames."""
-    main.run_pipeline()
-
-    pipeline_mocks["combine"].assert_called_once()
-
-
-def test_run_pipeline_calls_build_dim_series(pipeline_mocks):
-    """build_dim_series must be called with all four series maps from config."""
-    main.run_pipeline()
-
-    pipeline_mocks["build_dim"].assert_called_once_with(
-        FRED_SERIES, BLS_SERIES,
-        ers_series=ERS_SERIES,
-    )
-
-
-
-def test_run_pipeline_exits_nonzero_on_transform_error(pipeline_mocks, caplog):
-    """A transform error must be logged, exit code 1, and skip the load phase."""
-    pipeline_mocks["parse_fred"].side_effect = KeyError("observations")
+    pipeline["fred"].side_effect = fetch
 
     with caplog.at_level(logging.ERROR):
-        with pytest.raises(SystemExit) as exc_info:
+        with pytest.raises(SystemExit) as excinfo:
             main.run_pipeline()
 
-    assert exc_info.value.code == 1
-    assert "Pipeline failed" in caplog.text
-    pipeline_mocks["upsert_obs"].assert_not_called()
+    assert excinfo.value.code == 1
+    loaded = _loaded_series(pipeline["engine"])
+    assert failing_id not in loaded
+    assert set(FRED_SERIES.values()) - {failing_id} <= loaded
+    assert "CUUR0000SA0" in loaded              # BLS still ran
+    assert "ERS_FORECAST_ALL_FOOD" in loaded    # ERS still ran
+    assert "FRED UNRATE (UNRATE)" in caplog.text
+    assert "1 failed source" in caplog.text
 
 
-# ==========================================================
-# Load Phase Tests
-# ==========================================================
-
-def test_run_pipeline_calls_ensure_tables_exist(pipeline_mocks):
-    """ensure_tables_exist must be called before any upsert operations."""
-    main.run_pipeline()
-
-    pipeline_mocks["ensure_tables"].assert_called_once()
-
-
-def test_run_pipeline_calls_upsert_observations(pipeline_mocks):
-    """upsert_observations must be called with the combined fact DataFrame."""
-    main.run_pipeline()
-
-    pipeline_mocks["upsert_obs"].assert_called_once()
-
-
-def test_run_pipeline_calls_upsert_dim_series(pipeline_mocks):
-    """upsert_dim_series must be called with the dimension DataFrame."""
-    main.run_pipeline()
-
-    pipeline_mocks["upsert_dim"].assert_called_once()
-
-
-def test_run_pipeline_builds_marts_after_upserts(pipeline_mocks):
-    """build_marts must run as the final load step, after the raw upserts.
-
-    Structural: pins the deliberate raw → staging → marts ordering — the
-    marts derive from raw, so they must be built after raw is populated, not
-    before or in place of it.
-    """
-    main.run_pipeline()
-
-    pipeline_mocks["build_marts"].assert_called_once()
-    pipeline_mocks["upsert_obs"].assert_called_once()
-    pipeline_mocks["upsert_dim"].assert_called_once()
-
-
-def test_run_pipeline_exits_nonzero_on_load_error(pipeline_mocks, caplog):
-    """A load error must be logged and exit the process with code 1."""
-    pipeline_mocks["ensure_tables"].side_effect = Exception("DB unavailable")
+def test_bls_failure_still_loads_fred_and_ers_then_exits_1(pipeline, caplog):
+    pipeline["bls"].side_effect = RuntimeError("BLS API Error")
 
     with caplog.at_level(logging.ERROR):
-        with pytest.raises(SystemExit) as exc_info:
+        with pytest.raises(SystemExit) as excinfo:
             main.run_pipeline()
 
-    assert exc_info.value.code == 1
-    assert "Pipeline failed" in caplog.text
+    assert excinfo.value.code == 1
+    assert _loaded_sources(pipeline["engine"]) == {"FRED": 2 * len(FRED_SERIES), "ERS": 2}
+    assert "BLS batch" in caplog.text
+
+
+def test_ers_parsing_to_zero_rows_counts_as_a_failure(pipeline, caplog):
+    """A format change upstream makes the ERS parse return nothing; that
+    must not pass as a successful run."""
+    pipeline["ers"].return_value = {"rows": [{"Unexpected": "layout"}]}
+
+    with caplog.at_level(logging.ERROR):
+        with pytest.raises(SystemExit) as excinfo:
+            main.run_pipeline()
+
+    assert excinfo.value.code == 1
+    assert "ERS" not in _loaded_sources(pipeline["engine"])
+    assert "zero rows" in caplog.text
+
+
+def test_every_source_failing_loads_nothing_and_exits_1(pipeline):
+    pipeline["fred"].side_effect = RuntimeError("down")
+    pipeline["bls"].side_effect = RuntimeError("down")
+    pipeline["ers"].side_effect = RuntimeError("down")
+
+    with pytest.raises(SystemExit) as excinfo:
+        main.run_pipeline()
+
+    assert excinfo.value.code == 1
+    assert _loaded_sources(pipeline["engine"]) == {}
+
+
+# ==========================================================
+# Database failures
+# ==========================================================
+
+def test_unreachable_database_exits_1_before_any_fetch(pipeline, caplog):
+    with patch("src.main.ensure_tables_exist", side_effect=Exception("DB unavailable")):
+        with caplog.at_level(logging.ERROR):
+            with pytest.raises(SystemExit) as excinfo:
+                main.run_pipeline()
+
+    assert excinfo.value.code == 1
+    assert "Pipeline failed during startup" in caplog.text
+    pipeline["fred"].assert_not_called()
+
+
+def test_load_error_exits_1(pipeline, caplog):
+    with patch("src.main.upsert_observations", side_effect=Exception("disk full")):
+        with caplog.at_level(logging.ERROR):
+            with pytest.raises(SystemExit) as excinfo:
+                main.run_pipeline()
+
+    assert excinfo.value.code == 1
+    assert "Pipeline failed during load" in caplog.text
+
+
+def test_marts_reflect_the_upserted_rows(pipeline):
+    """build_marts reads raw after the upsert, so the inflation mart holds
+    the BLS headline CPI rows loaded in the same run."""
+    main.run_pipeline()
+    with pipeline["engine"].connect() as conn:
+        df = pd.read_sql(
+            "SELECT series_id, value FROM public_analytics.mart_inflation "
+            "WHERE series_id = 'CUUR0000SA0' ORDER BY observation_date",
+            conn,
+        )
+    assert df["value"].tolist() == [312.0, 313.5]
