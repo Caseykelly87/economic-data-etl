@@ -375,3 +375,18 @@ def test_combine_fact_tables_with_extra_frames(raw_fred_json, raw_bls_json):
     assert len(result) == len(fred_df) + len(bls_df) + len(extra_df)
     assert "ERS" in result["source"].values
 
+
+
+def test_parse_bls_skips_the_m13_annual_average():
+    """BLS appends an M13 annual average to some series. It is not a
+    month, and parsing it as one would crash on month=13."""
+    data = {"Results": {"series": [{
+        "seriesID": "CUUR0000SA0",
+        "data": [
+            {"year": "2024", "period": "M13", "value": "313.0"},
+            {"year": "2024", "period": "M12", "value": "315.6"},
+        ],
+    }]}}
+    df = transform.parse_bls_batch(data, {"CPI_URBAN": "CUUR0000SA0"})
+    assert df["date"].tolist() == [pd.Timestamp("2024-12-01")]
+    assert df["value"].tolist() == [315.6]

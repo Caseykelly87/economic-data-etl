@@ -30,13 +30,21 @@ def parse_fred_observations(data: dict, series_id: str, series_name: str) -> pd.
     return df[["series_id", "series_name", "date", "value", "source"]]
 
 
+def _is_monthly_period(period: str) -> bool:
+    """True for BLS monthly periods M01..M12. M13 is the annual average
+    BLS adds to some series; it is not a month and is skipped."""
+    return len(period) == 3 and period[0] == "M" and period[1:].isdigit() \
+        and 1 <= int(period[1:]) <= 12
+
+
 def parse_bls_batch(data: dict, series_map: dict) -> pd.DataFrame:
     """
     Parse a raw BLS API batch response dict into a normalised DataFrame.
 
     BLS returns observations most-recent-first; output is sorted oldest-first.
     The period field (e.g. "M01") is combined with year to produce a date
-    representing the first day of that month.
+    representing the first day of that month. Non-monthly periods (the
+    M13 annual average, quarterly or semiannual codes) are skipped.
 
     Parameters
     ----------
@@ -63,6 +71,7 @@ def parse_bls_batch(data: dict, series_map: dict) -> pd.DataFrame:
                 "source": "BLS",
             }
             for obs in series["data"]
+            if _is_monthly_period(obs["period"])
         ]
         frames.append(pd.DataFrame(rows))
 
