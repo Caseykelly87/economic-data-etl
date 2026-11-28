@@ -1,11 +1,11 @@
 """Structlog configuration for the ETL pipeline.
 
 Single entry point: configure_logging(). Called once at startup from
-the cli entry points (main.py and sim_cli.py, detect_cli.py if
-present). The configuration applies to both structlog loggers
-(created via structlog.get_logger()) and the stdlib logging loggers
-(created via logging.getLogger()); they share the same renderer and
-level filter through structlog's stdlib bridge.
+the CLI entry points (main.py, sim_cli.py and detect_cli.py). The
+configuration applies to both structlog loggers (created via
+structlog.get_logger()) and the stdlib logging loggers (created via
+logging.getLogger()): they share the same renderer and level filter
+through structlog's stdlib bridge.
 
 Output format
 -------------
