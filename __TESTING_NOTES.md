@@ -44,15 +44,23 @@ SHA-256 comparison of repeat runs for determinism.
 - `test_detect_rules.py`: each rule's firing and skip conditions with
   hand-derived values, severity scoring, the same-weekday `yoy_comp`
   lookup, config validation (missing rule, missing threshold key,
-  unknown profile) and stores whose profile has no band.
+  unknown profile, a missing margin band), stores whose profile has no
+  band, and promoted department rows judged against the promotion band
+  by department and date range.
 - `test_detect_cli.py`, `test_detect_integration.py`: the anomalous
   fixture fires its expected `(date, store_id, rule_id)` set, the happy
   fixture fires nothing, repeat runs are byte-identical, and detection
-  refuses to run without department metrics unless the opt-out is given.
+  refuses to run without department metrics unless the opt-out is given,
+  or with department metrics but no promotions file.
 - `test_build_canonical_fixtures.py`: the end-to-end build, the
-  detection_quality.json keys the API reads, per-rule true and false
-  positive counting on hand-built inputs, the report text, and that a
-  failing step leaves the existing canonical files byte-identical.
+  detection_quality.json keys the API reads, scored rules judged only
+  on their target anomaly types, value-rule flags counted but never
+  scored, the report text, and that a failing step leaves the existing
+  canonical files byte-identical.
+- `test_derive_thresholds.py`: the band-setting method on hand-built
+  data: injected days excluded, the yoy pair needing both days clean,
+  profile bands, and separate margin bands for promoted and regular
+  rows.
 
 **Macro pipeline**
 
@@ -72,13 +80,15 @@ SHA-256 comparison of repeat runs for determinism.
 ## Contract tests
 
 - `test_sim_engine_contract.py` runs the ETL over a verbatim capture of
-  sim output for 2024-07-01 (`tests/fixtures/sim_engine_contract/`) and
+  sim output for 2024-07-01 (`tests/fixtures/sim_engine_contract/`,
+  which also holds the seed-42 `promotions.csv`) and
   asserts exact values, the cross-grain sum and zero flags on a normal
   day. A failure after recapturing means the sim's output changed.
 - `test_detect_structural_contract.py` runs the department rules over
-  the committed canonical parquets and pins their flag counts, and pins
-  the per-rule counts of the committed `anomaly_flags.parquet`. Those
-  constants change whenever the canonical files are regenerated.
+  the committed canonical parquets and pins their flag counts, pins the
+  per-rule counts of the committed `anomaly_flags.parquet`, and requires
+  a fresh detection run over the committed metrics to equal that file.
+  Those constants change whenever the canonical files are regenerated.
 - `test_realism_series_contract.py` pins the BLS series names the sim's
   realism layer queries.
 

@@ -18,7 +18,8 @@ macro warehouse tables and the error and logging conventions.
 | `src/schemas.py` | Column contracts, typed records, `RULE_IDS`, `SEVERITY_LEVELS`, `KNOWN_PROFILES`. |
 | `src/exceptions.py` | `SimIngestError` and `DetectionError` families. |
 | `scripts/build_canonical_fixtures.py` | Runs `sim_cli`, `detect_cli` and the evaluation into a staging folder, then publishes all files. |
-| `scripts/evaluate_detection.py` | Scores flags against the sim's `anomaly_log.csv`. The only code that reads that file. |
+| `scripts/evaluate_detection.py` | Scores the department rules against the sim's `anomaly_log.csv` and counts the value rules' flags as unlabelled outliers. |
+| `scripts/derive_thresholds.py` | Derives every band in the rules YAML from the clean store-days. With the evaluation, the only code that reads the anomaly log. |
 | `src/extract.py` | FRED, BLS and ERS clients: retry with backoff, key redaction, change-detected raw snapshots. |
 | `src/transform.py` | Raw payloads to the long format `series_id, series_name, date, value, source`. |
 | `src/load.py` | Schemas and raw tables (SQLite `ATTACH` per schema, or Postgres schemas), upsert, the FRED watermark query. |
@@ -45,9 +46,10 @@ macro warehouse tables and the error and logging conventions.
 6. Only now are the three parquets written, each through a temp file.
 7. `detect_cli` validates the rules YAML (every rule present, every
    threshold key present, profiles known), checks the parquet columns,
-   checks every store's profile has a band, joins `base_daily_revenue`
-   and `trade_area_profile`, runs the rules and writes the flags sorted
-   by `(date, store_id, rule_id)`.
+   checks every store's profile has a band, reads `promotions.csv` and
+   marks each department row promoted or regular, joins
+   `base_daily_revenue` and `trade_area_profile`, runs the rules and
+   writes the flags sorted by `(date, store_id, rule_id)`.
 8. `build_canonical_fixtures.py` concatenates every
    `daily/*/*/*/anomaly_log.csv`, runs the evaluation and, if every step
    passed, moves the staged files into the output folder.
@@ -57,8 +59,9 @@ macro warehouse tables and the error and logging conventions.
 ```
 {root}/daily/{YYYY}/{MM}/{DD}/store_summary.csv
 {root}/daily/{YYYY}/{MM}/{DD}/department_sales.csv
-{root}/daily/{YYYY}/{MM}/{DD}/anomaly_log.csv      read only by the evaluation
+{root}/daily/{YYYY}/{MM}/{DD}/anomaly_log.csv      read only by the evaluation and threshold scripts
 {root}/dimensions/dim_stores.csv
+{root}/promotions/promotions.csv                   read by detect_cli for gross_margin_band
 ```
 
 | File | Columns the ETL requires | Extra columns |
@@ -67,6 +70,7 @@ macro warehouse tables and the error and logging conventions.
 | `department_sales.csv` | `date_key, store_id, department_id, net_sales, transactions, units_sold, gross_margin_pct` | ignored |
 | `dim_stores.csv` | `store_id, store_name, address, city, zip, county_fips, trade_area_profile, sqft, open_date, base_daily_revenue` | ignored |
 | `anomaly_log.csv` | `date_key, store_id, anomaly_type` | `department_id, description` unused |
+| `promotions.csv` | `department_id, start_date, end_date` (chain-wide, end inclusive) | ignored |
 
 `trade_area_profile` must be one of `suburban-family`, `urban-dense`,
 `value-market`. Only `labor_cost_pct` may be blank.
@@ -82,7 +86,7 @@ the API repository's `app/fixtures/`.
 | `department_daily_metrics.parquet` | `date`, `store_id`, `department_id` (int64), `net_sales`, `transactions` (int64), `units_sold` (int64), `gross_margin_pct` (float64, a fraction) |
 | `dim_stores.parquet` | `store_id`, `store_name`, `address`, `city`, `zip` (int64), `county_fips` (int64), `trade_area_profile`, `sqft` (int64), `open_date` (string `YYYY-MM-DD`), `base_daily_revenue` (float64) |
 | `anomaly_flags.parquet` | `date`, `store_id`, `rule_id`, `actual_value`, `expected_low`, `expected_high`, `distance_from_band`, `severity_score` (float64), `severity_level` (`info`, `warning`, `critical`) |
-| `detection_quality.json` | `global`, `by_anomaly_type`, `false_positive_rate`, `false_positives`, `negative_universe`, `flag_rate`, `total_flags`, `total_metric_rows`, `by_rule`, `scope` |
+| `detection_quality.json` | `global`, `by_anomaly_type`, `false_positive_rate`, `false_positives`, `negative_universe`, `flag_rate`, `total_flags`, `total_metric_rows`, `scored_rules`, `unscored_rules`, `unlabelled_outlier_store_days`, `scope`. `global` and the false-positive keys cover the three scored department rules only. |
 
 `(date, store_id, department_id)` is not unique in the department
 parquet: the sim's `duplicate_row` anomaly repeats a row exactly, and
@@ -100,7 +104,7 @@ through from the sim unchanged (`store_name` included).
 | `yoy_comp` | store-day | sales over sales 364 days earlier (same weekday) outside `[ratio_lower, ratio_upper]` | `ratio_lower, ratio_upper` |
 | `revenue_zscore_28d` | store-day | `|z|` of sales against the prior 28 rows for the store is at least the threshold | `window_days, min_history_days, zscore_threshold` |
 | `department_coverage` | department to store-day | row count is not `expected_row_count`, or a `department_id` repeats | `expected_row_count, detect_duplicates, severity_level` |
-| `gross_margin_band` | department to store-day | any department margin outside `center ± half_width`; reports the worst | `center, half_width` |
+| `gross_margin_band` | department to store-day | any department margin outside its band, `promotion` when the department has a promotion running that day, `regular` otherwise; reports the worst | `regular.{center, half_width}`, `promotion.{center, half_width}` |
 | `department_reconciliation` | both | department `net_sales` sum differs from `total_sales` by more than `tolerance` | `tolerance, severity_level` |
 
 Severity for the band rules and `gross_margin_band`: score =
@@ -144,7 +148,8 @@ landing page. The catalogs are in `src/config.py`.
 - `DetectionError`: `DetectionConfigError` (YAML structure, missing
   rule or key, unknown profile), `DetectionInputError` (missing or
   broken parquet, orphan store, store profile without a band, missing
-  department metrics without the opt-out).
+  department metrics without the opt-out, department rules without
+  promotions, a missing or malformed promotions.csv).
 
 Each CLI catches its base class once, logs it and exits 1.
 
