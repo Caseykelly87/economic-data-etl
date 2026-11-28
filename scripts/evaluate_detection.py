@@ -1,35 +1,52 @@
-"""Detection-quality evaluation script — NOT part of the ETL package.
+"""Score anomaly flags against the sim engine's injection log.
 
-This script measures phase 2 detection recall and false-positive rate
-against the sim engine's ``anomaly_log.csv`` ground-truth file. It is
-the only piece of code in this repository permitted to read that log.
+This script is not part of the ETL package and is the only code in the
+repository that reads ``anomaly_log.csv``. Nothing under ``src/``
+imports it, so detection runs on operational data alone.
 
-Why isolated:
-- The ETL itself must not have any knowledge of the injection log.
-  Detection is supposed to operate purely on operational data; if the
-  generator's diary leaks into the package, recall numbers measure
-  pattern-matching, not real detection.
-- The package must remain importable and runnable without this script
-  existing or being on PYTHONPATH. Nothing under ``src/`` may import
-  from here.
+What it measures, and what it does not
+--------------------------------------
+* The sim injects four anomaly types, all structural or margin
+  problems at department grain: ``integrity_breach``,
+  ``missing_department``, ``margin_outlier`` and ``duplicate_row``.
+  Each has a department rule written for it. The sim injects no
+  store-day value anomalies (revenue, traffic, ticket or labor
+  swings). A store-day value rule can only score a true positive by
+  landing on an injected store-day, in practice a missing department,
+  which lowers the store's sales total. Its other flags count as false
+  positives.
+* Thresholds were set by people who knew the injected sizes (the
+  smallest integrity breach, the injected margins). The figures are a
+  regression check on this sim, not an accuracy estimate for real data.
+* Matching is per store-day: an injected store-day counts as matched
+  when any rule flags it, whether or not it is the rule written for
+  that anomaly type. ``by_rule`` reports each rule separately so the
+  difference is visible.
+
+Report keys
+-----------
+* ``global``: injected store-days, how many were flagged, recall.
+* ``by_anomaly_type``: the same per injected type.
+* ``false_positive_rate``: of store-days with no injected anomaly, the
+  share that received any flag (``false_positives`` over
+  ``negative_universe``).
+* ``by_rule``: per rule, store-days flagged, true positives (flagged and
+  injected), false positives (flagged and not injected), precision, and
+  true positives per anomaly type.
+* ``scope``: the anomaly types present in the log and the rules whose
+  flags were all false positives.
+* ``flag_rate``: flag rows over metric rows (advisory).
+
+Exit code: 0 when the regression floor holds (global recall >= 0.35
+and false-positive rate <= 0.10), 1 otherwise. The JSON is written in
+both cases.
 
 How to run::
 
-    .venv/Scripts/python.exe scripts/evaluate_detection.py \\
-        --flags-path data/processed/anomaly_flags.parquet \\
-        --anomaly-log-path /path/to/sim/output/anomaly_log.csv \\
-        --metrics-path data/processed/store_daily_metrics.parquet
-
-Reports:
-    * Global recall: of injected (date, store_id) pairs, fraction with
-      at least one flag.
-    * Per-anomaly-type recall: same, grouped by anomaly_type.
-    * False-positive rate: of unflagged (date, store_id) pairs, fraction
-      that nonetheless received a flag.
-    * Flag rate: total flag rows / total metrics rows (advisory).
-
-Pass/fail verdict: phase 2 contract is global recall >= 0.35 AND
-false-positive rate <= 0.10. Exits 0 on PASS, 1 on FAIL.
+    python scripts/evaluate_detection.py \\
+        --flags-path data/processed/canonical/anomaly_flags.parquet \\
+        --anomaly-log-path /path/to/anomaly_log.csv \\
+        --metrics-path data/processed/canonical/store_daily_metrics.parquet
 """
 
 from __future__ import annotations
@@ -42,6 +59,9 @@ from typing import Any
 
 import pandas as pd
 
+# Regression floor. Far below what the rules reach on the sim's
+# structural anomalies; it exists to catch a broken rule, not to grade
+# detection quality.
 CONTRACT_GLOBAL_RECALL = 0.35
 CONTRACT_FPR = 0.10
 
@@ -50,8 +70,9 @@ def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="evaluate_detection",
         description=(
-            "Measure detection recall and false-positive rate against "
-            "the sim engine's anomaly_log.csv ground truth."
+            "Score anomaly flags against the sim engine's anomaly_log.csv: "
+            "recall per injected type, false-positive rate, and true and "
+            "false positives per rule."
         ),
     )
     p.add_argument("--flags-path", type=Path, required=True,
@@ -110,11 +131,34 @@ def compute_metrics(
                 "recall": len(type_matched) / len(type_pairs) if type_pairs else 0.0,
             }
 
-    unflagged_universe = metric_cells - injected_pairs
-    fps = unflagged_universe & flagged
-    fpr = len(fps) / len(unflagged_universe) if unflagged_universe else 0.0
+    negative_universe = metric_cells - injected_pairs
+    fps = negative_universe & flagged
+    fpr = len(fps) / len(negative_universe) if negative_universe else 0.0
 
     flag_rate = len(flags) / len(metrics) if len(metrics) else 0.0
+
+    pair_types: dict[tuple[Any, int], set[str]] = {}
+    if "anomaly_type" in log_rows.columns:
+        for d, sid, atype in zip(
+            log_rows["date"], log_rows["store_id"], log_rows["anomaly_type"]
+        ):
+            pair_types.setdefault((d, sid), set()).add(str(atype))
+
+    by_rule: dict[str, dict] = {}
+    for rule_id, grp in flags.groupby("rule_id", sort=True):
+        rule_pairs = _store_day_set(grp)
+        tp_pairs = rule_pairs & injected_pairs
+        tp_by_type: dict[str, int] = {}
+        for pair in tp_pairs:
+            for atype in pair_types.get(pair, ()):
+                tp_by_type[atype] = tp_by_type.get(atype, 0) + 1
+        by_rule[str(rule_id)] = {
+            "flagged_store_days": len(rule_pairs),
+            "true_positives": len(tp_pairs),
+            "false_positives": len(rule_pairs - injected_pairs),
+            "precision": len(tp_pairs) / len(rule_pairs) if rule_pairs else 0.0,
+            "true_positives_by_anomaly_type": dict(sorted(tp_by_type.items())),
+        }
 
     return {
         "global": {
@@ -125,52 +169,79 @@ def compute_metrics(
         "by_anomaly_type": by_type,
         "false_positive_rate": fpr,
         "false_positives": len(fps),
-        "negative_universe": len(unflagged_universe),
+        "negative_universe": len(negative_universe),
         "flag_rate": flag_rate,
         "total_flags": len(flags),
         "total_metric_rows": len(metrics),
+        "by_rule": by_rule,
+        "scope": {
+            "matching": "store_day",
+            "injected_anomaly_types": sorted(by_type),
+            "rules_with_only_false_positives": sorted(
+                r for r, stats in by_rule.items() if stats["true_positives"] == 0
+            ),
+        },
     }
+
+
+def floor_holds(report: dict) -> bool:
+    return (
+        report["global"]["recall"] >= CONTRACT_GLOBAL_RECALL
+        and report["false_positive_rate"] <= CONTRACT_FPR
+    )
 
 
 def render_report(report: dict) -> str:
     lines: list[str] = []
     g = report["global"]
-    lines.append("=" * 60)
-    lines.append("Detection quality evaluation")
-    lines.append("=" * 60)
+    types = ", ".join(report["scope"]["injected_anomaly_types"]) or "none"
+    lines.append("=" * 72)
+    lines.append("Detection scored against the sim's injection log")
+    lines.append(f"Injected anomaly types measured: {types}")
+    lines.append("No store-day value anomalies are injected; a value rule scores a")
+    lines.append("true positive only when it lands on an injected store-day.")
+    lines.append("=" * 72)
     lines.append(
-        f"Global recall:  {g['recall']:.3f}  "
-        f"({g['matched_pairs']} / {g['injected_pairs']} injected pairs)"
+        f"Recall, any rule:  {g['recall']:.3f}  "
+        f"({g['matched_pairs']} / {g['injected_pairs']} injected store-days)"
     )
     lines.append(
-        f"FPR:            {report['false_positive_rate']:.3f}  "
-        f"({report['false_positives']} / {report['negative_universe']} negatives)"
+        f"False-positive rate: {report['false_positive_rate']:.4f}  "
+        f"({report['false_positives']} / {report['negative_universe']} "
+        "non-injected store-days)"
     )
     lines.append(
-        f"Flag rate:      {report['flag_rate']:.3f}  "
+        f"Flag rate:         {report['flag_rate']:.3f}  "
         f"({report['total_flags']} flags / {report['total_metric_rows']} metric rows)"
     )
     if report["by_anomaly_type"]:
         lines.append("")
-        lines.append("Per-anomaly-type recall:")
+        lines.append("Recall per injected type:")
         for atype, stats in sorted(report["by_anomaly_type"].items()):
             lines.append(
-                f"  {atype:<24} recall={stats['recall']:.3f}  "
+                f"  {atype:<24} {stats['recall']:.3f}  "
                 f"({stats['matched']} / {stats['injected']})"
             )
+    if report["by_rule"]:
+        lines.append("")
+        lines.append(f"  {'rule':<28}{'flagged':>8}{'TP':>6}{'FP':>6}{'precision':>11}")
+        for rule_id, stats in report["by_rule"].items():
+            lines.append(
+                f"  {rule_id:<28}{stats['flagged_store_days']:>8}"
+                f"{stats['true_positives']:>6}{stats['false_positives']:>6}"
+                f"{stats['precision']:>11.3f}"
+            )
+    only_fp = report["scope"]["rules_with_only_false_positives"]
+    if only_fp:
+        lines.append("")
+        lines.append("Rules whose flags were all false positives: " + ", ".join(only_fp))
     lines.append("")
-    pass_recall = g["recall"] >= CONTRACT_GLOBAL_RECALL
-    pass_fpr = report["false_positive_rate"] <= CONTRACT_FPR
-    verdict = "PASS" if (pass_recall and pass_fpr) else "FAIL"
+    status = "holds" if floor_holds(report) else "BROKEN"
     lines.append(
-        f"Contract: global_recall >= {CONTRACT_GLOBAL_RECALL} "
-        f"AND fpr <= {CONTRACT_FPR}  -->  {verdict}"
+        f"Regression floor (recall >= {CONTRACT_GLOBAL_RECALL}, "
+        f"false-positive rate <= {CONTRACT_FPR}): {status}"
     )
-    if not pass_recall:
-        lines.append(f"  - global recall {g['recall']:.3f} < {CONTRACT_GLOBAL_RECALL}")
-    if not pass_fpr:
-        lines.append(f"  - fpr {report['false_positive_rate']:.3f} > {CONTRACT_FPR}")
-    lines.append("=" * 60)
+    lines.append("=" * 72)
     return "\n".join(lines)
 
 
@@ -187,9 +258,7 @@ def main(argv: list[str] | None = None) -> int:
         args.output_path.write_text(json.dumps(report, default=str, indent=2),
                                     encoding="utf-8")
 
-    pass_recall = report["global"]["recall"] >= CONTRACT_GLOBAL_RECALL
-    pass_fpr = report["false_positive_rate"] <= CONTRACT_FPR
-    return 0 if (pass_recall and pass_fpr) else 1
+    return 0 if floor_holds(report) else 1
 
 
 if __name__ == "__main__":

@@ -214,6 +214,7 @@ class TestDetectionQualityJsonShape:
             "false_positives", "negative_universe", "flag_rate",
             "total_flags", "total_metric_rows",
         }
+        expected_top_level |= {"by_rule", "scope"}
         assert expected_top_level.issubset(report.keys()), (
             f"missing top-level keys: {expected_top_level - set(report.keys())}"
         )
@@ -244,3 +245,75 @@ class TestDetectionQualityJsonShape:
         assert "global" in report and "recall" in report["global"]
         assert "false_positive_rate" in report
         assert isinstance(report["by_anomaly_type"], dict)
+
+
+class TestEvaluateDetectionScoring:
+    """Business rules for the scoring itself, on hand-built inputs."""
+
+    @staticmethod
+    def _score(flag_rows, metric_pairs, log_rows):
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location("evaluate_detection", EVALUATE_SCRIPT)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        from datetime import date
+
+        flags = pd.DataFrame(
+            [{"date": date.fromisoformat(d), "store_id": s, "rule_id": r}
+             for d, s, r in flag_rows],
+            columns=["date", "store_id", "rule_id"],
+        )
+        metrics = pd.DataFrame(
+            [{"date": date.fromisoformat(d), "store_id": s} for d, s in metric_pairs]
+        )
+        log = pd.DataFrame(
+            [{"date": date.fromisoformat(d), "store_id": s, "anomaly_type": t}
+             for d, s, t in log_rows]
+        )
+        log["store_id"] = log["store_id"].astype("Int64")
+        return module, module.compute_metrics(flags, metrics, log)
+
+    def test_per_rule_true_and_false_positives(self):
+        days = [("2024-01-01", 1), ("2024-01-01", 2), ("2024-01-02", 1), ("2024-01-02", 2)]
+        _, report = self._score(
+            flag_rows=[
+                ("2024-01-01", 1, "department_coverage"),   # injected: TP
+                ("2024-01-01", 1, "revenue_zscore_28d"),    # same day: TP for it too
+                ("2024-01-02", 2, "revenue_zscore_28d"),    # not injected: FP
+                ("2024-01-02", 1, "transactions_band"),     # not injected: FP
+            ],
+            metric_pairs=days,
+            log_rows=[("2024-01-01", 1, "missing_department"),
+                      ("2024-01-01", 2, "integrity_breach")],
+        )
+        by_rule = report["by_rule"]
+        assert by_rule["department_coverage"]["true_positives"] == 1
+        assert by_rule["department_coverage"]["false_positives"] == 0
+        assert by_rule["revenue_zscore_28d"]["true_positives"] == 1
+        assert by_rule["revenue_zscore_28d"]["false_positives"] == 1
+        assert by_rule["revenue_zscore_28d"]["precision"] == 0.5
+        assert by_rule["revenue_zscore_28d"]["true_positives_by_anomaly_type"] == {
+            "missing_department": 1,
+        }
+        assert report["scope"]["rules_with_only_false_positives"] == ["transactions_band"]
+        # One of two injected store-days was flagged by some rule.
+        assert report["global"]["recall"] == 0.5
+        # Two non-injected store-days, both flagged.
+        assert report["negative_universe"] == 2
+        assert report["false_positives"] == 2
+        assert report["scope"]["injected_anomaly_types"] == [
+            "integrity_breach", "missing_department",
+        ]
+
+    def test_report_text_states_scope_and_makes_no_pass_claim(self):
+        module, report = self._score(
+            flag_rows=[("2024-01-01", 1, "department_coverage")],
+            metric_pairs=[("2024-01-01", 1), ("2024-01-02", 1)],
+            log_rows=[("2024-01-01", 1, "missing_department")],
+        )
+        text = module.render_report(report)
+        assert "Injected anomaly types measured: missing_department" in text
+        assert "PASS" not in text
+        assert "Regression floor" in text
+        assert "\u2014" not in text and "\u2013" not in text
