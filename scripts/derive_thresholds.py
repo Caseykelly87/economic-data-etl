@@ -1,0 +1,215 @@
+"""Derive every band threshold in config/detection_rules.yaml from data.
+
+One method for all band rules:
+
+1. Take the store-days the sim did not inject an anomaly into (any row of
+   the sim's ``anomaly_log.csv`` marks its store-day as injected). For
+   ``yoy_comp`` the store-day a year earlier must be clean too.
+2. Compute the statistic the rule tests, at the grain the rule flags
+   (one value per store-day), per store profile where the rule is per
+   profile.
+3. Take the lower and upper tail percentiles (``--tail``, default 0.1% on
+   each side, so about 0.2% of clean store-days fall outside each band).
+4. Set the rule's parameters to the smallest band of the rule's own shape
+   that contains that range, rounding outward.
+
+Statistics per rule:
+
+* ``revenue_band``: total_sales / base_daily_revenue. Band centered on 1.
+* ``labor_pct_band``: labor_cost_pct per profile. Center and half-width free.
+* ``avg_ticket_band``: avg_basket_size per profile. Center and band_pct free.
+* ``transactions_band``: transaction_count / (base_daily_revenue / profile
+  ticket center), using the ticket centers derived above. Band centered on 1.
+* ``yoy_comp``: total_sales / total_sales 364 days earlier. Bounds free.
+* ``revenue_zscore_28d``: |z| as the rule computes it; the threshold is the
+  (1 - 2 x tail) percentile, the same two-sided tail mass.
+* ``gross_margin_band``: per store-day, the lowest and the highest
+  department gross_margin_pct; the lower bound comes from the lows and the
+  upper bound from the highs. Promotion rows are included, so routine
+  promotions sit inside the band.
+
+Like ``evaluate_detection.py``, this script reads the sim's anomaly log
+and nothing in ``src/`` imports it.
+
+Usage::
+
+    python scripts/derive_thresholds.py \\
+        --metrics-dir data/processed/canonical \\
+        --sim-output-root /path/to/sim/output
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import sys
+from datetime import timedelta
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(REPO_ROOT))
+
+from src.detect_rules import YOY_LAG_DAYS, load_rules_config  # noqa: E402
+
+DEFAULT_TAIL = 0.001
+
+
+def _floor(x: float, digits: int) -> float:
+    f = 10 ** digits
+    return math.floor(x * f + 1e-9) / f
+
+
+def _ceil(x: float, digits: int) -> float:
+    f = 10 ** digits
+    return math.ceil(x * f - 1e-9) / f
+
+
+def _q(series: pd.Series, p: float) -> float:
+    return float(np.quantile(series.to_numpy(dtype=float), p))
+
+
+def load_injected_store_days(sim_output_root: Path) -> set[tuple]:
+    pairs: set[tuple] = set()
+    for path in sorted(Path(sim_output_root).glob("daily/*/*/*/anomaly_log.csv")):
+        log = pd.read_csv(path)
+        for d, s in zip(log["date_key"], log["store_id"]):
+            pairs.add((pd.Timestamp(d).date(), int(s)))
+    return pairs
+
+
+def derive(
+    metrics: pd.DataFrame,
+    department: pd.DataFrame,
+    dim_stores: pd.DataFrame,
+    injected: set[tuple],
+    rules_config: dict,
+    tail: float = DEFAULT_TAIL,
+) -> dict:
+    """Return the derived parameters per rule, plus the percentiles used."""
+    lo_p, hi_p = tail, 1.0 - tail
+    m = metrics.merge(
+        dim_stores[["store_id", "base_daily_revenue", "trade_area_profile"]],
+        on="store_id",
+    )
+    m["injected"] = [(d, int(s)) in injected for d, s in zip(m["date"], m["store_id"])]
+    clean = m[~m["injected"]]
+    open_clean = clean[clean["total_sales"] > 0]
+    out: dict = {"tail": tail, "clean_store_days": int(len(clean))}
+
+    # revenue_band
+    r = open_clean["total_sales"] / open_clean["base_daily_revenue"]
+    lo, hi = _q(r, lo_p), _q(r, hi_p)
+    out["revenue_band"] = {
+        "band_pct": _ceil(max(1 - lo, hi - 1), 3), "observed": [lo, hi],
+    }
+
+    # labor_pct_band and avg_ticket_band, per profile
+    labor, ticket = {}, {}
+    for profile, grp in sorted(open_clean.groupby("trade_area_profile")):
+        x = grp["labor_cost_pct"].dropna()
+        lo, hi = _q(x, lo_p), _q(x, hi_p)
+        center = round((lo + hi) / 2, 4)
+        labor[profile] = {
+            "center": center,
+            "half_width_pp": _ceil(max(center - lo, hi - center), 4),
+            "observed": [lo, hi],
+        }
+        x = grp["avg_basket_size"].dropna()
+        lo, hi = _q(x, lo_p), _q(x, hi_p)
+        center = round((lo + hi) / 2, 2)
+        ticket[profile] = {
+            "center": center,
+            "band_pct": _ceil(max(center - lo, hi - center) / center, 3),
+            "observed": [lo, hi],
+        }
+    out["labor_pct_band"] = labor
+    out["avg_ticket_band"] = ticket
+
+    # transactions_band, against the derived ticket centers
+    centers = open_clean["trade_area_profile"].map(
+        {p: v["center"] for p, v in ticket.items()}
+    )
+    r = open_clean["transaction_count"] / (open_clean["base_daily_revenue"] / centers)
+    lo, hi = _q(r, lo_p), _q(r, hi_p)
+    out["transactions_band"] = {
+        "band_pct": _ceil(max(1 - lo, hi - 1), 3), "observed": [lo, hi],
+    }
+
+    # yoy_comp: both days clean
+    sales = {(d, int(s)): v for d, s, v in zip(m["date"], m["store_id"], m["total_sales"])}
+    ratios = []
+    for d, s, v in zip(clean["date"], clean["store_id"], clean["total_sales"]):
+        prior_key = (d - timedelta(days=YOY_LAG_DAYS), int(s))
+        prior = sales.get(prior_key)
+        if prior and prior_key not in injected:
+            ratios.append(v / prior)
+    r = pd.Series(ratios)
+    lo, hi = _q(r, lo_p), _q(r, hi_p)
+    out["yoy_comp"] = {
+        "ratio_lower": _floor(lo, 3), "ratio_upper": _ceil(hi, 3),
+        "observed": [lo, hi], "pairs": int(len(r)),
+    }
+
+    # revenue_zscore_28d: |z| as the rule computes it, on clean current days
+    zcfg = rules_config["rules"]["revenue_zscore_28d"]
+    window = int(zcfg.get("window_days", 28))
+    min_hist = int(zcfg.get("min_history_days", 14))
+    df = m.sort_values(["store_id", "date"]).reset_index(drop=True)
+    by_store = df.groupby("store_id", sort=False)["total_sales"]
+    mean = by_store.transform(lambda s: s.shift(1).rolling(window, min_periods=min_hist).mean())
+    std = by_store.transform(
+        lambda s: s.shift(1).rolling(window, min_periods=min_hist).std(ddof=1)
+    )
+    valid = mean.notna() & std.notna() & (std > 0) & ~df["injected"]
+    z = ((df.loc[valid, "total_sales"] - mean[valid]) / std[valid]).abs()
+    out["revenue_zscore_28d"] = {
+        "zscore_threshold": _ceil(_q(z, 1.0 - 2 * tail), 2), "evaluated": int(len(z)),
+    }
+
+    # gross_margin_band: store-day lows and highs
+    dept = department.copy()
+    dept["injected"] = [
+        (d, int(s)) in injected for d, s in zip(dept["date"], dept["store_id"])
+    ]
+    g = dept[~dept["injected"]].groupby(["date", "store_id"])["gross_margin_pct"]
+    lo, hi = _q(g.min(), lo_p), _q(g.max(), hi_p)
+    low, high = _floor(lo, 3), _ceil(hi, 3)
+    out["gross_margin_band"] = {
+        "center": round((low + high) / 2, 4),
+        "half_width": round((high - low) / 2, 4),
+        "band": [low, high],
+        "observed": [lo, hi],
+    }
+    return out
+
+
+def main(argv: list[str] | None = None) -> int:
+    p = argparse.ArgumentParser(prog="derive_thresholds", description=__doc__.split("\n")[0])
+    p.add_argument("--metrics-dir", type=Path, required=True,
+                   help="Folder with store_daily_metrics, department_daily_metrics "
+                        "and dim_stores parquets.")
+    p.add_argument("--sim-output-root", type=Path, required=True,
+                   help="Sim output tree; its daily anomaly logs mark injected store-days.")
+    p.add_argument("--rules-path", type=Path, default=REPO_ROOT / "config" / "detection_rules.yaml")
+    p.add_argument("--tail", type=float, default=DEFAULT_TAIL,
+                   help="Tail mass on each side (default 0.001).")
+    args = p.parse_args(argv)
+
+    result = derive(
+        pd.read_parquet(args.metrics_dir / "store_daily_metrics.parquet"),
+        pd.read_parquet(args.metrics_dir / "department_daily_metrics.parquet"),
+        pd.read_parquet(args.metrics_dir / "dim_stores.parquet"),
+        load_injected_store_days(args.sim_output_root),
+        load_rules_config(args.rules_path),
+        tail=args.tail,
+    )
+    print(json.dumps(result, indent=2, default=float))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
