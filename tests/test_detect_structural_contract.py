@@ -42,31 +42,30 @@ PROMOTIONS_PATH = (
 # duplicated). Read directly off department_daily_metrics.parquet by the
 # tests below; restated here as the contract figures. The canonical is
 # the two-full-year window (2024-01-01 through 2025-12-31, 731 days).
-EXPECTED_MISSING = 83
-EXPECTED_DUPLICATE = 27
-EXPECTED_STRUCTURAL = EXPECTED_MISSING + EXPECTED_DUPLICATE  # 110
+EXPECTED_MISSING = 88
+EXPECTED_DUPLICATE = 29
+EXPECTED_STRUCTURAL = EXPECTED_MISSING + EXPECTED_DUPLICATE  # 117
 
 # The two department-grain rules that fire on the canonical alongside
 # department_coverage. gross_margin_band flags store-days with a margin
-# outlier department; department_reconciliation flags store-days whose
-# department net_sales do not sum to the store total (which catches both
-# the injected integrity breaches and, as a side effect, the
-# duplicated-department store-days, hence a count above the 114 injected
-# integrity breaches).
-EXPECTED_MARGIN = 48
-EXPECTED_RECONCILIATION = 141
+# outside its derived regular or promotion band; department_reconciliation
+# flags store-days whose department net_sales do not sum to the store
+# total (the 111 injected integrity breaches plus, as a side effect, the
+# 29 duplicated-department store-days).
+EXPECTED_MARGIN = 67
+EXPECTED_RECONCILIATION = 140
 
-# Non-structural flag counts in the committed canonical: the value bands
-# that still fire after their widths were widened to the natural-variance
-# envelope, plus the rolling-baseline z-score rule. revenue_band,
-# labor_pct_band, and avg_ticket_band fire zero on the canonical and are
-# omitted. The totals here are the canonical figures the file pins: any
-# regeneration that shifts them needs a matching update here (and
-# downstream in README + __TESTING_NOTES.md).
+# Store-day value-rule flag counts in the committed canonical. Their
+# bands are derived at 0.1% tails per side (scripts/derive_thresholds.py),
+# so each fires on a handful of ordinary store-days. Any regeneration
+# that shifts these needs a matching update here and in the README.
 EXPECTED_BAND_FLAGS = {
-    "transactions_band": 22,
-    "yoy_comp": 2,
-    "revenue_zscore_28d": 20,
+    "revenue_band": 6,
+    "labor_pct_band": 64,
+    "avg_ticket_band": 10,
+    "transactions_band": 6,
+    "yoy_comp": 18,
+    "revenue_zscore_28d": 19,
 }
 
 
@@ -145,4 +144,16 @@ def test_committed_anomaly_flags_carries_structural_findings():
         + EXPECTED_MARGIN
         + EXPECTED_RECONCILIATION
         + sum(EXPECTED_BAND_FLAGS.values())
+    )
+
+
+def test_committed_flags_match_a_fresh_detection_run():
+    """The committed anomaly_flags.parquet is exactly what the current
+    rules and config produce from the committed metrics, so a threshold
+    or rule change cannot ship without regenerating the canonical files."""
+    committed = pd.read_parquet(CANONICAL / "anomaly_flags.parquet")
+    fresh = _run_detection()
+    pd.testing.assert_frame_equal(
+        committed.reset_index(drop=True), fresh.reset_index(drop=True),
+        check_dtype=False,
     )
