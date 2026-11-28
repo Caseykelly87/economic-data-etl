@@ -251,3 +251,7 @@ stubbed, and the warehouse tests run real SQL on in-memory SQLite.
 Postgres-only paths (`CREATE SCHEMA`, the date cast in staging) are
 not covered. See [__TESTING_NOTES.md](__TESTING_NOTES.md) for how the
 suite is organised.
+
+## How this was built
+
+I built this project with AI coding assistance. I set the direction, made the design decisions and am responsible for the result.
