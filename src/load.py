@@ -28,7 +28,7 @@ _wired_engines: WeakSet[Engine] = WeakSet()
 def _sqlite_schema_target(engine_url, schema: str) -> str:
     """Resolve the file (or :memory:) to attach for a warehouse schema.
 
-    In-memory engines attach another `:memory:` database — the schema lives
+    In-memory engines attach another `:memory:` database; the schema lives
     for the engine's lifetime, which matches the test fixture pattern.
     File-based engines attach a sibling file named `<stem>_<schema>.db` next
     to the main database, so persistence semantics match the main file. The
@@ -44,10 +44,10 @@ def _sqlite_schema_target(engine_url, schema: str) -> str:
 def _wire_sqlite_schema_attach(engine: Engine) -> None:
     """Register a connect listener that ATTACHes the warehouse schemas.
 
-    SQLite has no native schemas — `raw.<table>` is interpreted as a table
+    SQLite has no native schemas; `raw.<table>` is interpreted as a table
     in an attached database named `raw`. The listener fires on every new
     pooled connection so callers see all three schemas regardless of pool
-    churn. Idempotent — tracked via the module-level _wired_engines WeakSet
+    churn. Idempotent: tracked via the module-level _wired_engines WeakSet
     so repeated calls on the same engine instance are no-ops without
     attaching an arbitrary attribute to the third-party Engine class.
     """
@@ -75,7 +75,7 @@ def ensure_schemas(engine) -> None:
     SQLite: attaches a sibling (or in-memory) database per schema, giving the
     same ``<schema>.<table>`` SQL syntax across dialects.
 
-    Idempotent — safe to call repeatedly on the same engine. Both
+    Idempotent: safe to call repeatedly on the same engine. Both
     ``ensure_tables_exist`` (raw landing) and ``marts.build_marts`` (staging
     and marts) call this, so either entry point leaves the schemas usable.
     """
@@ -123,7 +123,7 @@ def ensure_tables_exist(engine) -> None:
     then creates the raw landing tables. The staging and mart tables are
     created and populated by ``marts.build_marts`` as a later pipeline stage.
 
-    Idempotent — safe to call repeatedly on the same engine.
+    Idempotent: safe to call repeatedly on the same engine.
     """
     ensure_schemas(engine)
 
@@ -269,7 +269,7 @@ def upsert_dim_series(df: pd.DataFrame, engine) -> dict:
     Upsert a dimension DataFrame into raw.dim_series.
 
     Primary key: series_id. Existing rows are never overwritten.
-    Existing dim rows are never overwritten — series metadata is stable.
+    Existing dim rows are never overwritten; series metadata is stable.
 
     Returns
     -------

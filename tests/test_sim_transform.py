@@ -1,4 +1,4 @@
-"""Tests for src.sim_transform — pure pandas normalization to target schema.
+"""Tests for src.sim_transform: pure pandas normalization to target schema.
 
 These tests construct all inputs in-memory (no filesystem access) to
 prove the transform has zero source-format dependencies.
@@ -226,7 +226,7 @@ def test_build_accepts_all_known_store_ids():
 
 
 # ==========================================================
-# Boundary isolation — transform has no filesystem dependencies
+# Boundary isolation: transform has no filesystem dependencies
 # ==========================================================
 
 

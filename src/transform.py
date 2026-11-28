@@ -5,7 +5,7 @@ def parse_fred_observations(data: dict, series_id: str, series_name: str) -> pd.
     """
     Parse a raw FRED API response dict into a normalised DataFrame.
 
-    FRED encodes missing values as the string "." — these are coerced to NaN.
+    FRED encodes missing values as the string "."; these are coerced to NaN.
     Extra FRED metadata fields (realtime_start, realtime_end, etc.) are excluded.
 
     Parameters
@@ -157,7 +157,7 @@ def parse_ers_csv(data: dict, category_map: dict, start_year: int) -> pd.DataFra
 
     Parameters
     ----------
-    data         : dict with a 'rows' key — list of row dicts as produced by
+    data         : dict with a 'rows' key: list of row dicts as produced by
                    fetch_ers_price_outlook
     category_map : dict mapping raw CSV category strings to series_id strings
                    (e.g. ERS_CATEGORY_MAP from config)

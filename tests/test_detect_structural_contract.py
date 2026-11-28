@@ -2,7 +2,7 @@
 
 These pin the rule against the committed canonical parquets. The
 department-grain canonical carries a known set of store-days whose
-department row counts deviate from the ten-department baseline — some
+department row counts deviate from the ten-department baseline: some
 with a department missing, some with a department duplicated, injected
 upstream by the simulation engine. The rule must fire on exactly those
 store-days, and the committed anomaly_flags.parquet must carry those
@@ -53,7 +53,7 @@ EXPECTED_RECONCILIATION = 141
 # that still fire after their widths were widened to the natural-variance
 # envelope, plus the rolling-baseline z-score rule. revenue_band,
 # labor_pct_band, and avg_ticket_band fire zero on the canonical and are
-# omitted. The totals here are the canonical figures the file pins — any
+# omitted. The totals here are the canonical figures the file pins: any
 # regeneration that shifts them needs a matching update here (and
 # downstream in README + __TESTING_NOTES.md).
 EXPECTED_BAND_FLAGS = {

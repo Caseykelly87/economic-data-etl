@@ -59,7 +59,7 @@ def mock_bls_response():
 def raw_fred_json():
     """
     Realistic FRED API response including extra metadata fields and one
-    missing value represented as "." — a FRED-specific quirk that must
+    missing value represented as ".", a FRED-specific quirk that must
     become NaN, not cause a parse error.
     """
     return {
@@ -126,7 +126,7 @@ def db_engine():
     """
     Isolated SQLite in-memory engine, fresh for every test.
     StaticPool ensures all connections within one engine see the same
-    in-memory database — required for SQLite :memory: to work correctly
+    in-memory database; required for SQLite :memory: to work correctly
     with SQLAlchemy's connection pool.
     """
     from sqlalchemy import create_engine
@@ -233,12 +233,12 @@ def sim_anomalous_root(request):
 
 # ==========================================================
 # Exception Detection Fixtures
-# In-memory and on-disk inputs for the phase 2 rules engine.
+# In-memory and on-disk inputs for the detection rules.
 # ==========================================================
 
 @pytest.fixture
 def detection_rules_config(request):
-    """Loaded dict from config/detection_rules.yaml — the full rules tree."""
+    """Loaded dict from config/detection_rules.yaml, the full rules tree."""
     import yaml
 
     path = Path(request.config.rootdir) / "config" / "detection_rules.yaml"
@@ -250,7 +250,7 @@ def detection_rules_config(request):
 def sample_dim_stores_df():
     """Eight-store dim_stores DataFrame matching the canonical seed config.
 
-    Carries store_id, base_daily_revenue, and trade_area_profile —
+    Carries store_id, base_daily_revenue, and trade_area_profile,
     every field the detection rules dereference. Other columns from
     the on-disk dim_stores.csv are omitted as irrelevant to the rules.
     """

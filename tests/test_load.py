@@ -36,7 +36,7 @@ def test_ensure_tables_is_idempotent(db_engine, sample_observations_df):
 
 
 # ==========================================================
-# upsert_observations — initial insert behaviour
+# upsert_observations: initial insert behaviour
 # Function under test: load.upsert_observations(df, engine) -> dict
 # ==========================================================
 
@@ -87,7 +87,7 @@ def test_upsert_observations_nan_persisted_as_null(db_engine, sample_observation
 
 
 # ==========================================================
-# upsert_observations — upsert / idempotency behaviour
+# upsert_observations: upsert / idempotency behaviour
 # ==========================================================
 
 def test_upsert_observations_no_duplicates_on_identical_rerun(db_engine, sample_observations_df):

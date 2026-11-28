@@ -59,7 +59,7 @@ BLS_SERIES = {
 
     # Food-category CPI indexes (monthly, U.S. city average, NSA). These
     # carry the ERS_ prefix because the sim engine's realism layer queries
-    # raw.fact_economic_observations by these exact series_names — the
+    # raw.fact_economic_observations by these exact series_names; the
     # names predate the switch to BLS as the source and are kept stable
     # across the platform. The layer's multiplier math needs monthly index
     # levels; the annual ERS forecast series below (ERS_FORECAST_*) are the
@@ -115,7 +115,7 @@ DATA_METADATA_DIR = BASE_DIR / "data" / "metadata"
 # --- ERS Food Price Outlook Configuration ---
 # Mapping from ERS CSV category strings to internal series IDs (used by
 # transform). These are annual year-over-year forecast percentages, not
-# index levels — the FORECAST_ segment keeps them apart from the monthly
+# index levels; the FORECAST_ segment keeps them apart from the monthly
 # ERS_* CPI series in BLS_SERIES above, which the sim engine's realism
 # layer consumes. Before the split, the forecasts sat under the plain
 # ERS_* names and the realism layer's DB mode read annual percentages
@@ -139,7 +139,7 @@ def bootstrap_paths() -> None:
     """Create the data directories the pipeline writes to.
 
     Called explicitly by the pipeline entry point. Importing this
-    module no longer creates directories — that simplifies test setup
+    module no longer creates directories; that simplifies test setup
     and avoids side-effecting any consumer that imports FRED_SERIES,
     BLS_SERIES, or DATABASE_URL but doesn't run the pipeline.
     """

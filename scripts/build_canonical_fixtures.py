@@ -203,7 +203,7 @@ def _run_evaluate_detection(
     Returns the JSON path on success (including the contract-fail case,
     which is logged as a warning but not treated as a build error).
     Returns None when the sim output tree contains no daily anomaly_log
-    files — typical of the minimal test fixtures, which inject no
+    files, typical of the minimal test fixtures, which inject no
     anomalies and therefore have nothing to measure recall against.
     Exits non-zero only when evaluate_detection itself fails to produce
     the JSON artifact.

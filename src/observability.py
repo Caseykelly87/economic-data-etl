@@ -4,7 +4,7 @@ Single entry point: configure_logging(). Called once at startup from
 the cli entry points (main.py and sim_cli.py, detect_cli.py if
 present). The configuration applies to both structlog loggers
 (created via structlog.get_logger()) and the stdlib logging loggers
-(created via logging.getLogger()) — they share the same renderer and
+(created via logging.getLogger()); they share the same renderer and
 level filter through structlog's stdlib bridge.
 
 Output format
@@ -67,7 +67,7 @@ def _add_logger_name_safe(logger, method_name, event_dict):
 def configure_logging() -> None:
     """Configure structlog and the stdlib logging bridge.
 
-    Called once at startup. Idempotent — calling twice is safe.
+    Called once at startup. Idempotent: calling twice is safe.
     """
     try:
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")

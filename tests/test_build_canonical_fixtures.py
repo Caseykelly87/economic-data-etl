@@ -100,7 +100,7 @@ class TestBuildCanonicalFixtures:
         df = pd.read_parquet(tmp_path / "store_daily_metrics.parquet")
         # The happy fixture has 24 rows (3 dates x 8 stores)
         assert len(df) == 24
-        # Column count and key columns confirmed by Phase 2 schema
+        # Key columns of the store_daily_metrics schema
         assert "date" in df.columns
         assert "store_id" in df.columns
         assert "total_sales" in df.columns

@@ -36,7 +36,7 @@ def test_cli_writes_parquet_on_happy_path(tmp_path, sim_happy_root):
 
 def test_cli_parquet_has_target_schema_and_values(tmp_path, sim_happy_root):
     """The written parquet must carry the target schema *and* the correct
-    transformed values for a known store-day — not just the right shape.
+    transformed values for a known store-day, not just the right shape.
 
     Store 1 on 2024-06-15 in the happy fixture's store_summary.csv has
     net_sales_total 87400.00, transactions_total 2300, labor_cost_pct
@@ -194,7 +194,7 @@ class TestDimStoresArtifact:
         self, tmp_path, sim_happy_root
     ):
         """--no-departments skips department_daily_metrics.parquet but still
-        writes dim_stores.parquet — the artifact is unrelated to the
+        writes dim_stores.parquet; the artifact is unrelated to the
         department grain and is always produced."""
         exit_code = sim_cli.main(
             [

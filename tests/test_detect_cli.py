@@ -143,7 +143,7 @@ def test_cli_anomalous_fixture_fires_expected_rules(
 
     See tests/fixtures/sim_engine/anomalous/README.md for the per-row
     rationale; the asserts below pin the expected (date, store_id,
-    rule_id) triples without locking severity bucket — severity is
+    rule_id) triples without locking severity bucket; severity is
     re-tested at unit grain in test_detect_rules.py.
     """
     metrics_path = _ingest(sim_anomalous_root, tmp_path / "metrics")
@@ -390,7 +390,7 @@ def _write_zscore_metrics(
 def test_cli_writes_zscore_flag_for_synthetic_anomaly(tmp_path, rules_path):
     """A 60-day metrics parquet whose last day sits ~3.5 stddevs above
     the rolling baseline produces a `revenue_zscore_28d` flag in the
-    written anomaly_flags.parquet — covers the path from CLI args
+    written anomaly_flags.parquet. Covers the path from CLI args
     through detect_rules through the parquet writer for the new rule.
     """
     metrics_path, dim_path = _write_zscore_metrics(tmp_path)

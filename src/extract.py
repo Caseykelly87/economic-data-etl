@@ -14,7 +14,7 @@ import requests
 # Macro pipeline uses stdlib logging rather than structlog. The grocery
 # pipeline (sim_ingest.py, sim_transform.py, detect_*.py) uses structlog
 # directly; the asymmetry is intentional. The macro side was the first
-# to ship and its log surface is mature — observability.py's structlog
+# to ship and its log surface is mature; observability.py's structlog
 # stdlib bridge renders these stdlib calls through the same pipeline.
 from src.config import (
     BLS_API_KEY,
@@ -88,7 +88,7 @@ def fetch_with_retry(func):
     """Retry decorator with exponential backoff for transient network errors.
 
     Retries on connection errors, timeouts, and 5xx HTTP errors. Fast-fails
-    on 4xx HTTP errors — those are client errors (bad credentials, malformed
+    on 4xx HTTP errors; those are client errors (bad credentials, malformed
     requests, missing endpoints) that will not succeed on retry; retrying
     just wastes time and adds upstream load.
     """
@@ -335,7 +335,7 @@ def get_dynamic_ers_url() -> str:
         )
 
     logging.warning(
-        f"Using ERS fallback URL — update _ERS_FALLBACK_URL if this 404s: {_ERS_FALLBACK_URL}",
+        f"Using ERS fallback URL; update _ERS_FALLBACK_URL if this 404s: {_ERS_FALLBACK_URL}",
         extra={"source": "ers", "fallback_url": _ERS_FALLBACK_URL, "status": "using_fallback"},
     )
     return _ERS_FALLBACK_URL

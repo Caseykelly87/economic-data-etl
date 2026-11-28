@@ -10,7 +10,7 @@
 #
 # Per-profile bands key off dim_stores.trade_area_profile. The three
 # profiles below are the canonical set from the live sim engine seed
-# config — every store_id in dim_stores must be one of these profiles.
+# config; every store_id in dim_stores must be one of these profiles.
 
 rules:
   revenue_band:
@@ -42,7 +42,7 @@ rules:
     band_pct: 0.45
     # expected count = dim_stores.base_daily_revenue / avg_ticket_band.center_for_profile.
     # Natural transaction_count / expected over the negatives spans
-    # roughly [0.78, 1.61] — the same wide envelope as revenue. The high
+    # roughly [0.78, 1.61], the same wide envelope as revenue. The high
     # tail would justify a wider band, but the lower edge is deliberately
     # held at 0.55 (±0.45) so a store-day whose transactions collapse to
     # about half of normal still fires; a symmetric band can't both clear
@@ -65,7 +65,7 @@ rules:
   # comes from dim_stores or a profile config, this rule learns its
   # expected value from the prior `window_days` observations for each
   # store. min_history_days counts PRIOR observations (current row
-  # excluded) — a store's earliest evaluable day is its
+  # excluded); a store's earliest evaluable day is its
   # (min_history_days + 1)th observation. Rows whose rolling stddev is
   # zero or NaN are silently skipped (z-score is undefined when recent
   # history is constant). Severity bucketing reads |z| directly:

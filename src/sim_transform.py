@@ -33,7 +33,7 @@ def build_store_daily_metrics(
     listing the offending ids so operators can pinpoint the divergence.
 
     ``avg_basket_size`` is computed as ``total_sales / transactions_total``
-    with ``NaN`` (not an exception) when ``transactions_total == 0`` —
+    with ``NaN`` (not an exception) when ``transactions_total == 0``:
     zero-transaction store-days are a legitimate business state (holiday
     closure, opening day before register open) and must not abort ingest.
 

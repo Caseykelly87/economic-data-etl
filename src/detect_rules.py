@@ -1,6 +1,6 @@
 """Pure-pandas exception detection rules for store-day metrics.
 
-This module owns the logic of phase 2: it consumes a normalized
+This module owns the detection logic: it consumes a normalized
 ``store_daily_metrics`` DataFrame plus a ``dim_stores`` DataFrame and
 returns an ``anomaly_flags`` DataFrame. It performs no IO outside of
 :func:`load_rules_config`, which reads the YAML config; everything else
@@ -9,10 +9,10 @@ is pandas + numpy + the schema/exception contracts.
 Five statistical-band rules evaluate at store-day grain against the
 ``store_daily_metrics`` frame:
 
-* ``revenue_band`` — total_sales vs ``base_daily_revenue`` ± ``band_pct``
-* ``labor_pct_band`` — labor_cost_pct vs profile center ± ``half_width_pp``
-* ``avg_ticket_band`` — avg_basket_size vs profile center ± ``band_pct``
-* ``transactions_band`` — transaction_count vs ``base_daily_revenue / avg_ticket_center``
+* ``revenue_band``: total_sales vs ``base_daily_revenue`` ± ``band_pct``
+* ``labor_pct_band``: labor_cost_pct vs profile center ± ``half_width_pp``
+* ``avg_ticket_band``: avg_basket_size vs profile center ± ``band_pct``
+* ``transactions_band``: transaction_count vs ``base_daily_revenue / avg_ticket_center``
   ± ``band_pct``
 * ``yoy_comp``: current sales over sales on the same weekday a year
   earlier (T-364) outside ``[ratio_lower, ratio_upper]``
@@ -21,7 +21,7 @@ One rolling-baseline rule evaluates at store-day grain against the
 ``store_daily_metrics`` frame, comparing each day's ``total_sales``
 against a learned per-store baseline instead of a configured band:
 
-* ``revenue_zscore_28d`` — z-score of ``total_sales`` against the
+* ``revenue_zscore_28d``: z-score of ``total_sales`` against the
   trailing 28-day rolling mean and stddev for the store
 
 Three rules evaluate per store-day against the department-grain
@@ -30,13 +30,13 @@ and the cross-grain sales total live only at department grain, so these
 rules bridge to store-day grain by grouping the department frame on
 ``(date, store_id)`` rather than reading the store-day band frame:
 
-* ``department_coverage`` — department row count not equal to
+* ``department_coverage``: department row count not equal to
   ``expected_row_count``, or a ``department_id`` repeated within a
   store-day
-* ``gross_margin_band`` — any department's ``gross_margin_pct`` outside
+* ``gross_margin_band``: any department's ``gross_margin_pct`` outside
   ``center ± half_width``; one flag per store-day carrying the single
   most extreme department
-* ``department_reconciliation`` — the sum of a store-day's department
+* ``department_reconciliation``: the sum of a store-day's department
   ``net_sales`` differs from the store-grain ``total_sales`` by more
   than ``tolerance`` dollars
 
@@ -45,7 +45,7 @@ Severity bucketing for the band rules: ``info`` if score ≤ ``info_max``,
 distance past the nearer band edge expressed in band-half-widths. The
 ``gross_margin_band`` rule reuses this ladder. The
 ``revenue_zscore_28d`` rule uses its own bucketing on ``|z|`` itself
-(``info`` 2.5–3, ``warning`` 3–4, ``critical`` ≥ 4). The
+(``info`` 2.5 to 3, ``warning`` 3 to 4, ``critical`` ≥ 4). The
 ``department_coverage`` and ``department_reconciliation`` structural
 rules do not produce a graded score; each emits the fixed severity
 declared in its config.
@@ -452,7 +452,7 @@ def _revenue_zscore_28d(
     For each store-day, the trailing rolling mean and stddev of
     ``total_sales`` are computed over the prior ``window_days``
     observations for that store (the current row is excluded from its
-    own window — the same shape as ``yoy_comp`` comparing against an
+    own window, the same shape as ``yoy_comp`` comparing against an
     independent T-365 row). A store-day fires when the resulting
     ``|z|`` is at least ``zscore_threshold``.
 
@@ -461,7 +461,7 @@ def _revenue_zscore_28d(
     earliest evaluable day is its 15th observation; rows with fewer
     than 14 prior observations are silently skipped, the same way
     ``yoy_comp`` silently skips dates without a T-365 row. Rows whose
-    rolling stddev is zero or NaN are also skipped — z-score is
+    rolling stddev is zero or NaN are also skipped: z-score is
     undefined when the recent history is constant.
 
     Flag fields mirror the band-rule shape for portability:
@@ -469,7 +469,7 @@ def _revenue_zscore_28d(
     (the point-estimate baseline this rule learned), ``actual_value``
     is the observed ``total_sales``, ``distance_from_band`` is
     ``|actual - rolling_mean|`` in dollars, and ``severity_score`` is
-    ``|z|`` — a unitless distance in stddev-multiples rather than a
+    ``|z|``, a unitless distance in stddev-multiples rather than a
     distance in band-half-widths.
     """
     window = int(rule_cfg.get("window_days", 28))
@@ -544,8 +544,8 @@ def _department_coverage(
 
     Unlike the band rules this evaluates the department-grain frame, one
     group per ``(date, store_id)``. A store-day fires when its department
-    row count is not ``expected_row_count`` or — when ``detect_duplicates``
-    is set — when a ``department_id`` is repeated within the store-day.
+    row count is not ``expected_row_count`` or, when ``detect_duplicates``
+    is set, when a ``department_id`` is repeated within the store-day.
 
     One flag is emitted per offending store-day. ``actual_value`` carries
     the observed row count, which keeps the missing-department case (count
@@ -590,8 +590,8 @@ def _gross_margin_band(
     """Flag store-days carrying a department gross-margin outlier.
 
     Gross margin exists only at department grain, so this rule evaluates
-    the department-grain frame one group per ``(date, store_id)`` — the
-    same grain-bridging shape as :func:`_department_coverage` — rather than
+    the department-grain frame one group per ``(date, store_id)``, the
+    same grain-bridging shape as :func:`_department_coverage`, rather than
     the store-day band frame. A store-day fires when any of its departments
     has a ``gross_margin_pct`` outside ``center ± half_width``.
 
@@ -661,7 +661,7 @@ def _department_reconciliation(
     Tolerance choice: the smallest injected integrity breach shifts a
     department's ``net_sales`` by about $50, while legitimate residual is
     sub-cent rounding from aggregating two-decimal currency values. A $1.00
-    default sits well inside that gap — wide enough to absorb rounding,
+    default sits well inside that gap: wide enough to absorb rounding,
     tight enough that no injected mismatch slips through.
 
     Structural like :func:`_department_coverage`: the violation is binary,

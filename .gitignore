@@ -13,7 +13,7 @@ tmp/
 __tmp__/
 
 # Local data artifacts are ignored, with one exception: the canonical
-# pipeline fixtures under data/processed/canonical/ ARE committed —
+# pipeline fixtures under data/processed/canonical/ ARE committed:
 # they are the authoritative downstream input for the api repository's
 # demo mode. Re-inclusion requires walking the path one segment at a
 # time because git cannot un-ignore a file inside a fully-ignored

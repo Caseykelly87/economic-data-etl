@@ -1,4 +1,4 @@
-"""Tests for src.detect_rules — pure-pandas exception detection rules.
+"""Tests for src.detect_rules: pure-pandas exception detection rules.
 
 Every rule is exercised in isolation with synthetic in-memory frames so
 band edges, severity buckets, and skip behaviors are pinned without
@@ -56,7 +56,7 @@ def _single_store_dim(store_id: int, base: float, profile: str) -> pd.DataFrame:
 
 def _dept_row(d: date, store_id: int, dept_id: int) -> dict:
     """One department_daily_metrics row. Values past the first three
-    columns are filler — the structural rule reads only date, store_id,
+    columns are filler; the structural rule reads only date, store_id,
     and department_id."""
     return {
         "date": d,
@@ -177,7 +177,7 @@ def test_store_whose_profile_has_no_band_stops_detection(
 
 
 # ==============================================================================
-# run_all_rules — orchestrator-level invariants
+# run_all_rules: orchestrator-level invariants
 # ==============================================================================
 
 
@@ -296,7 +296,7 @@ def test_revenue_band_far_outside_critical_severity(
     # base 95000, band ±0.60 → upper edge 152000, half_width 57000. score > 2
     # needs distance > 114000, i.e. total_sales > 266000. Use 270000.
     # (With the wide band the lower edge sits at 38000, so even total_sales
-    # of 0 lands at score 0.67 — only a high-side excursion reaches critical.)
+    # of 0 lands at score 0.67; only a high-side excursion reaches critical.)
     rows = [_metric_row(date(2024, 6, 15), 1, 270000.0, 7105, 0.105)]
     result = detect_rules.run_all_rules(
         _metrics_df(rows), sample_dim_stores_df, detection_rules_config
@@ -533,7 +533,7 @@ def test_department_coverage_ten_distinct_departments_no_flag(
 def test_department_coverage_missing_department_fires_warning(
     sample_metrics_df, sample_dim_stores_df, detection_rules_config
 ):
-    """Nine rows — department 10 absent — fires one warning flag."""
+    """Nine rows, department 10 absent, fires one warning flag."""
     rows = [_dept_row(date(2024, 6, 15), 1, dept_id) for dept_id in range(1, 10)]
     result = detect_rules.run_all_rules(
         sample_metrics_df, sample_dim_stores_df, detection_rules_config,
@@ -553,7 +553,7 @@ def test_department_coverage_missing_department_fires_warning(
 def test_department_coverage_duplicate_department_fires_warning(
     sample_metrics_df, sample_dim_stores_df, detection_rules_config
 ):
-    """Eleven rows — department 3 repeated — fires one warning flag."""
+    """Eleven rows, department 3 repeated, fires one warning flag."""
     rows = _ten_departments(date(2024, 6, 15), 1)
     rows.append(_dept_row(date(2024, 6, 15), 1, 3))
     result = detect_rules.run_all_rules(
@@ -641,9 +641,9 @@ def test_department_coverage_flags_only_offending_store_days(
     d1, d2 = date(2024, 6, 15), date(2024, 6, 16)
     rows: list[dict] = []
     rows += _ten_departments(d1, 1)                              # clean
-    rows += [_dept_row(d1, 2, dept) for dept in range(1, 10)]    # 9 — missing
+    rows += [_dept_row(d1, 2, dept) for dept in range(1, 10)]    # 9: missing
     rows += _ten_departments(d2, 1)
-    rows.append(_dept_row(d2, 1, 5))                             # 11 — duplicate
+    rows.append(_dept_row(d2, 1, 5))                             # 11: duplicate
     rows += _ten_departments(d2, 2)                              # clean
     result = detect_rules.run_all_rules(
         sample_metrics_df, sample_dim_stores_df, detection_rules_config,
@@ -678,8 +678,8 @@ def test_department_coverage_output_matches_anomaly_flag_schema(
 def test_gross_margin_band_high_outlier_fires_warning(
     sample_metrics_df, sample_dim_stores_df, detection_rules_config
 ):
-    """A department at a 0.95 gross margin — the injected high-margin shape
-    — fires one warning flag for its store-day.
+    """A department at a 0.95 gross margin, the injected high-margin shape,
+    fires one warning flag for its store-day.
 
     Business-correctness: the band is center 0.385 ± 0.235, so the upper
     edge is 0.62. distance = 0.95 - 0.62 = 0.33 and severity_score =
@@ -707,8 +707,8 @@ def test_gross_margin_band_high_outlier_fires_warning(
 def test_gross_margin_band_negative_margin_fires(
     sample_metrics_df, sample_dim_stores_df, detection_rules_config
 ):
-    """A department at a negative gross margin — the injected
-    COGS-exceeds-sales shape — fires below the band's lower edge.
+    """A department at a negative gross margin, the injected
+    COGS-exceeds-sales shape, fires below the band's lower edge.
 
     Business-correctness: lower edge 0.385 - 0.235 = 0.15. A -0.20 margin
     sits 0.35 below it; the flag's actual_value and the lower-edge
@@ -736,7 +736,7 @@ def test_gross_margin_band_inside_band_no_flag(
     edges, leaves the store-day clean.
 
     Business-correctness: 0.20 and 0.55 are inside the band, so no margin
-    flag is emitted — confirming the rule does not fire on natural margin
+    flag is emitted, confirming the rule does not fire on natural margin
     variance.
     """
     rows = _ten_departments(date(2024, 6, 15), 1)
@@ -774,7 +774,7 @@ def test_gross_margin_band_one_flag_per_store_day_picks_worst(
 def test_gross_margin_band_skipped_without_department_frame(
     sample_metrics_df, sample_dim_stores_df, detection_rules_config
 ):
-    """With no department frame supplied the rule contributes nothing —
+    """With no department frame supplied the rule contributes nothing,
     margin lives only at department grain.
 
     Ceremony: confirms the skip path raises nothing and emits no flag, the
@@ -830,7 +830,7 @@ def test_department_reconciliation_mismatch_beyond_tolerance_fires(
     flag with the residual carried as the distance.
 
     Business-correctness: adding 100.0 to one department makes the
-    department sum 87500.0 against a store total of 87400.0 — a residual of
+    department sum 87500.0 against a store total of 87400.0, a residual of
     100.0, well past the $1.00 tolerance. actual_value carries the
     department sum, expected_low/high the store total, and severity is the
     structural fixed warning.
@@ -994,7 +994,7 @@ def _alternating_with_target(
     The whole series alternates ``center - half`` / ``center + half`` so
     every interior rolling window is the same (mean=center, std stable),
     and the resulting per-row |z| for non-final days stays under the
-    rule's 2.5 trigger threshold — only the final day fires.
+    rule's 2.5 trigger threshold; only the final day fires.
     Returns the sales list along with the expected mean and stddev for
     the final day's window so the test can hand-check the flag's
     `expected_low`, `expected_high`, and `severity_score`.
@@ -1077,7 +1077,7 @@ class TestRevenueZscore28d:
 
     def test_zero_stddev_history_skipped(self, detection_rules_config):
         """A flat 28-day history followed by a different value on day
-        29 fires nothing — z-score is undefined when the prior stddev
+        29 fires nothing; z-score is undefined when the prior stddev
         is zero, and the rule guards against the divide-by-zero rather
         than emitting an infinite-severity flag.
         """
@@ -1094,7 +1094,7 @@ class TestRevenueZscore28d:
     def test_per_store_independent_baselines(self, detection_rules_config):
         """Two stores with independently anomalous final days each fire
         one flag, and each flag's expected baseline matches that
-        store's own rolling history — not the other's.
+        store's own rolling history, not the other's.
 
         Business-correctness: per-store rolling mean and stddev are
         recomputed in the test from each store's own prior window, so

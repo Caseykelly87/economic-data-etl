@@ -197,7 +197,7 @@ RULE_IDS: tuple[str, ...] = (
 
 The first five are statistical-band rules evaluated at store-day grain.
 ``revenue_zscore_28d`` is a rolling-baseline rule evaluated at
-store-day grain — its expected value is learned from the prior 28
+store-day grain; its expected value is learned from the prior 28
 observations for the store rather than configured.
 
 The last three read the department-grain metrics frame, grouping it on

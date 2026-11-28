@@ -28,8 +28,8 @@ output/
   dimensions/dim_stores.csv 8 stores, full column set
 ```
 
-`2024-07-01` was chosen because its `anomaly_log.csv` is empty — a normal
-store-day with no injected anomalies — so the detection contract test can
+`2024-07-01` was chosen because its `anomaly_log.csv` is empty (a normal
+store-day with no injected anomalies), so the detection contract test can
 assert that ordinary sim engine output produces zero anomaly flags.
 
 ## Regeneration
@@ -45,5 +45,5 @@ output/dimensions/dim_stores.csv
 ```
 
 A failure in `test_sim_engine_contract.py` after regeneration means the sim
-engine's output changed in a way the ETL must account for — that is the
+engine's output changed in a way the ETL must account for; that is the
 signal the contract test exists to surface.

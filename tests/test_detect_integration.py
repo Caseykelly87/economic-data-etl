@@ -136,7 +136,7 @@ def test_flags_parquet_sorted_by_date_store_rule(
 
 
 # ==============================================================================
-# Rolling z-score rule — full orchestrator over a 60-day synthetic frame
+# Rolling z-score rule: full orchestrator over a 60-day synthetic frame
 # ==============================================================================
 
 

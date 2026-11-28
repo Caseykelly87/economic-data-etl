@@ -1,4 +1,4 @@
-"""Tests for src.sim_ingest — sim engine source adapter.
+"""Tests for src.sim_ingest: sim engine source adapter.
 
 Exercises the tree walker, CSV parsing, typed record shape, and failure
 modes against the on-disk fixtures under tests/fixtures/sim_engine/.
@@ -17,7 +17,7 @@ from src.exceptions import ReconciliationError, SchemaValidationError
 from src.schemas import StoreSummaryRecord
 
 # ==========================================================
-# load_store_summaries — happy path
+# load_store_summaries: happy path
 # ==========================================================
 
 
@@ -79,7 +79,7 @@ def test_load_store_summaries_covers_all_eight_stores(sim_happy_root):
 
 
 def test_load_store_summaries_values_nonzero(sim_happy_root):
-    """Spot-check a known row — store 1 on 2024-06-15 has net_sales_total 87400.00."""
+    """Spot-check a known row: store 1 on 2024-06-15 has net_sales_total 87400.00."""
     records = list(sim_ingest.load_store_summaries(sim_happy_root))
     match = [
         r for r in records
@@ -91,7 +91,7 @@ def test_load_store_summaries_values_nonzero(sim_happy_root):
 
 
 # ==========================================================
-# load_store_summaries — failure modes
+# load_store_summaries: failure modes
 # ==========================================================
 
 

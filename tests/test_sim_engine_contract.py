@@ -1,8 +1,8 @@
 """Upstream contract tests: real sim engine output -> ETL canonical values.
 
-Unlike the hand-authored fixtures under ``tests/fixtures/sim_engine/`` —
-which carry deliberately clean round numbers so the detection-rule tests
-can assert predictable outcomes — the fixture under
+Unlike the hand-authored fixtures under ``tests/fixtures/sim_engine/``
+(which carry deliberately clean round numbers so the detection-rule tests
+can assert predictable outcomes), the fixture under
 ``tests/fixtures/sim_engine_contract/`` is a verbatim capture of the
 simulation engine's realism-applied output for 2024-07-01 (8 stores, 10
 departments each). See that directory's README for provenance.
@@ -76,7 +76,7 @@ def test_store_day_transform_produces_expected_values():
 def test_department_transform_and_cross_grain_reconciliation():
     """The department transform yields the exact per-department values from
     the source CSV, and the sum of a store's department net_sales equals
-    that store's net_sales_total in store_summary.csv — the two grains must
+    that store's net_sales_total in store_summary.csv; the two grains must
     reconcile.
 
     Source rows (department_sales.csv):
@@ -119,7 +119,7 @@ def test_department_transform_and_cross_grain_reconciliation():
 
 
 def test_detection_produces_no_flags_on_normal_sim_day():
-    """2024-07-01 is a normal store-day in the captured output — its
+    """2024-07-01 is a normal store-day in the captured output; its
     anomaly_log is empty. Every store's revenue, labor, basket and
     transaction values fall inside the static detection bands, so the rules
     engine must emit zero flags: the ETL must not false-positive on

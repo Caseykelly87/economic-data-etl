@@ -2,8 +2,8 @@
 
 This module owns every piece of source-format knowledge: where files live,
 how the directory tree is laid out, how CSV rows are parsed, and how type
-coercion is applied. Its public surface is intentionally narrow — two
-functions returning typed records or a DataFrame — so that a future
+coercion is applied. Its public surface is intentionally narrow, two
+functions returning typed records or a DataFrame, so that a future
 alternate-transport adapter (e.g. a Google Sheets reader) can be swapped
 in without any change to downstream ``sim_transform`` or ``sim_cli``.
 """

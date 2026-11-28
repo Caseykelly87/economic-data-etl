@@ -33,7 +33,7 @@ _RAW_ROWS = [
     # gdp
     ("GDPC1", "GDP_REAL", "2023-10-01", 22000.0, "FRED"),
     ("GDPC1", "GDP_REAL", "2024-01-01", 22100.0, "FRED"),
-    # unmapped (no domain mart) — must still reach the summary
+    # unmapped (no domain mart): must still reach the summary
     ("FEDFUNDS", "MONEY_COST", "2024-01-01", 5.33, "FRED"),
     ("FEDFUNDS", "MONEY_COST", "2024-02-01", 5.33, "FRED"),
     ("ERS_ALL_FOOD", "ERS_ALL_FOOD", "2024-01-01", 2.1, "ERS"),
@@ -96,12 +96,12 @@ def test_ensure_tables_exist_attaches_all_schemas(db_engine):
 
 
 # ==========================================================
-# Transform correctness — domain routing
+# Transform correctness: domain routing
 # ==========================================================
 
 def test_each_domain_mart_holds_exactly_its_series(raw_loaded_engine):
     """business-correctness: each domain mart contains exactly the series_ids
-    mapped to its domain in _RAW_ROWS — no more, no fewer."""
+    mapped to its domain in _RAW_ROWS, no more, no fewer."""
     marts.build_marts(raw_loaded_engine)
     for table, expected_ids in _DOMAIN_SERIES.items():
         rows = _rows(raw_loaded_engine, f"public_analytics.{table}")
@@ -119,7 +119,7 @@ def test_domain_mart_row_count_matches_raw(raw_loaded_engine):
 
 def test_cpi_lands_in_inflation_not_labor_or_gdp(raw_loaded_engine):
     """business-correctness: a CPI series routes to inflation and appears in
-    no other domain mart — the routing is mutually exclusive."""
+    no other domain mart, the routing is mutually exclusive."""
     marts.build_marts(raw_loaded_engine)
     assert "CPIAUCSL" in set(
         _rows(raw_loaded_engine, "public_analytics.mart_inflation")["series_id"]
@@ -142,7 +142,7 @@ def test_unmapped_series_in_no_domain_mart(raw_loaded_engine):
 
 
 def test_domain_marts_partition_without_overlap(raw_loaded_engine):
-    """business-correctness: no series_id appears in two domain marts — the
+    """business-correctness: no series_id appears in two domain marts; the
     domains partition the series they cover."""
     marts.build_marts(raw_loaded_engine)
     seen: set[str] = set()
@@ -158,7 +158,7 @@ def test_domain_marts_partition_without_overlap(raw_loaded_engine):
 
 def test_summary_holds_every_ingested_series(raw_loaded_engine):
     """business-correctness: mart_economic_summary carries one row for every
-    distinct raw series_id — the serving layer loses no series, including the
+    distinct raw series_id; the serving layer loses no series, including the
     ones that map to no domain mart."""
     marts.build_marts(raw_loaded_engine)
     summary = _rows(raw_loaded_engine, "public_analytics.mart_economic_summary")
@@ -202,7 +202,7 @@ def test_observation_date_preserved_not_corrupted(raw_loaded_engine):
 # ==========================================================
 
 def test_build_marts_is_idempotent(raw_loaded_engine):
-    """business-correctness: a second build produces identical marts — no
+    """business-correctness: a second build produces identical marts; no
     duplicate-key error and no row duplication (full-refresh semantics)."""
     first = marts.build_marts(raw_loaded_engine)
     second = marts.build_marts(raw_loaded_engine)
@@ -216,7 +216,7 @@ def test_build_marts_is_idempotent(raw_loaded_engine):
 
 def test_build_marts_reflects_revised_raw_value(raw_loaded_engine):
     """business-correctness: rebuilding after a raw value changes refreshes
-    the mart — the marts are derived state, not a one-time copy."""
+    the mart; the marts are derived state, not a one-time copy."""
     marts.build_marts(raw_loaded_engine)
     with raw_loaded_engine.connect() as conn:
         conn.execute(text(
@@ -253,7 +253,7 @@ def test_domain_mart_columns_and_pk_match_api_contract(raw_loaded_engine):
 def test_summary_columns_and_pk_match_api_contract(raw_loaded_engine):
     """structural: mart_economic_summary exposes the latest-value rollup
     columns and the single series_id PK the API's MartEconomicSummary model
-    declares — a different shape from the domain marts, matched exactly."""
+    declares, a different shape from the domain marts, matched exactly."""
     marts.build_marts(raw_loaded_engine)
     insp = inspect(raw_loaded_engine)
     cols = {c["name"] for c in
