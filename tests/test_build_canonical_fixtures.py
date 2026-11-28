@@ -281,7 +281,9 @@ class TestDetectionQualityJsonShape:
             "false_positives", "negative_universe", "flag_rate",
             "total_flags", "total_metric_rows",
         }
-        expected_top_level |= {"by_rule", "scope"}
+        expected_top_level |= {
+            "scored_rules", "unscored_rules", "unlabelled_outlier_store_days", "scope",
+        }
         assert expected_top_level.issubset(report.keys()), (
             f"missing top-level keys: {expected_top_level - set(report.keys())}"
         )
@@ -341,46 +343,68 @@ class TestEvaluateDetectionScoring:
         log["store_id"] = log["store_id"].astype("Int64")
         return module, module.compute_metrics(flags, metrics, log)
 
-    def test_per_rule_true_and_false_positives(self):
+    def test_scored_rules_are_judged_only_on_their_target_types(self):
         days = [("2024-01-01", 1), ("2024-01-01", 2), ("2024-01-02", 1), ("2024-01-02", 2)]
         _, report = self._score(
             flag_rows=[
-                ("2024-01-01", 1, "department_coverage"),   # injected: TP
-                ("2024-01-01", 1, "revenue_zscore_28d"),    # same day: TP for it too
-                ("2024-01-02", 2, "revenue_zscore_28d"),    # not injected: FP
-                ("2024-01-02", 1, "transactions_band"),     # not injected: FP
+                ("2024-01-01", 1, "department_coverage"),        # target type: TP
+                ("2024-01-01", 2, "department_reconciliation"),  # target type: TP
+                ("2024-01-01", 1, "department_reconciliation"),  # injected, other type
+                ("2024-01-02", 2, "gross_margin_band"),          # clean: FP
             ],
             metric_pairs=days,
             log_rows=[("2024-01-01", 1, "missing_department"),
                       ("2024-01-01", 2, "integrity_breach")],
         )
-        by_rule = report["by_rule"]
-        assert by_rule["department_coverage"]["true_positives"] == 1
-        assert by_rule["department_coverage"]["false_positives"] == 0
-        assert by_rule["revenue_zscore_28d"]["true_positives"] == 1
-        assert by_rule["revenue_zscore_28d"]["false_positives"] == 1
-        assert by_rule["revenue_zscore_28d"]["precision"] == 0.5
-        assert by_rule["revenue_zscore_28d"]["true_positives_by_anomaly_type"] == {
-            "missing_department": 1,
-        }
-        assert report["scope"]["rules_with_only_false_positives"] == ["transactions_band"]
-        # One of two injected store-days was flagged by some rule.
-        assert report["global"]["recall"] == 0.5
-        # Two non-injected store-days, both flagged.
+        coverage = report["scored_rules"]["department_coverage"]
+        assert coverage["target_store_days"] == 1
+        assert coverage["true_positives"] == 1
+        assert coverage["recall"] == 1.0
+        recon = report["scored_rules"]["department_reconciliation"]
+        assert recon["true_positives"] == 1
+        assert recon["other_injected_store_days"] == 1
+        assert recon["false_positives"] == 0
+        margin = report["scored_rules"]["gross_margin_band"]
+        assert margin["target_store_days"] == 0
+        assert margin["false_positives"] == 1
+        assert report["global"]["recall"] == 1.0
+        assert report["false_positives"] == 1
         assert report["negative_universe"] == 2
-        assert report["false_positives"] == 2
-        assert report["scope"]["injected_anomaly_types"] == [
-            "integrity_breach", "missing_department",
+
+    def test_value_rule_flags_are_counted_but_never_scored(self):
+        """A value rule landing on an injected day must not raise the
+        scored recall, and its clean-day flags must not raise the scored
+        false-positive rate; they are reported as unlabelled outliers."""
+        _, report = self._score(
+            flag_rows=[
+                ("2024-01-01", 1, "revenue_zscore_28d"),   # injected day
+                ("2024-01-02", 1, "transactions_band"),    # clean day
+            ],
+            metric_pairs=[("2024-01-01", 1), ("2024-01-02", 1)],
+            log_rows=[("2024-01-01", 1, "missing_department")],
+        )
+        assert report["global"]["recall"] == 0.0
+        assert report["false_positive_rate"] == 0.0
+        z = report["unscored_rules"]["revenue_zscore_28d"]
+        assert (z["flagged_store_days"], z["on_injected_store_days"]) == (1, 1)
+        t = report["unscored_rules"]["transactions_band"]
+        assert (t["flagged_store_days"], t["on_clean_store_days"]) == (1, 1)
+        assert report["unscored_rules"]["revenue_band"]["flagged_store_days"] == 0
+        assert report["unlabelled_outlier_store_days"] == 1
+        assert report["scope"]["unscored_rule_ids"] == [
+            "revenue_band", "labor_pct_band", "avg_ticket_band",
+            "transactions_band", "yoy_comp", "revenue_zscore_28d",
         ]
 
-    def test_report_text_states_scope_and_makes_no_pass_claim(self):
+    def test_report_text_separates_the_groups_and_scopes_the_floor(self):
         module, report = self._score(
             flag_rows=[("2024-01-01", 1, "department_coverage")],
             metric_pairs=[("2024-01-01", 1), ("2024-01-02", 1)],
             log_rows=[("2024-01-01", 1, "missing_department")],
         )
         text = module.render_report(report)
-        assert "Injected anomaly types measured: missing_department" in text
+        assert "Rules scored against injected anomalies:" in text
+        assert "Rules with nothing to score against" in text
+        assert "Regression floor, scored rules only" in text
         assert "PASS" not in text
-        assert "Regression floor" in text
         assert "\u2014" not in text and "\u2013" not in text
