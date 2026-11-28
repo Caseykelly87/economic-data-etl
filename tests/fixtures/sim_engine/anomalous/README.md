@@ -10,8 +10,8 @@ baseline factor (`base_daily_revenue * 0.92`).
 | store_id | profile          | injection                              | rules expected to fire                |
 |----------|------------------|----------------------------------------|---------------------------------------|
 | 1        | suburban-family  | net_sales 28000 (≈30% of 95K base)     | revenue_band, transactions_band       |
-| 4        | urban-dense      | labor_cost_pct 0.22 (band 0.065 to 0.165) | labor_pct_band                        |
-| 7        | value-market     | transactions 860 (≈half of normal)     | transactions_band, avg_ticket_band    |
+| 4        | urban-dense      | labor_cost_pct 0.22 (far above band)   | labor_pct_band                        |
+| 7        | value-market     | transactions 600 (≈a third of normal)  | transactions_band, avg_ticket_band    |
 
 ## Why store 1 fires two rules
 
@@ -24,8 +24,8 @@ one band.
 
 ## Why store 7 fires two rules
 
-Halving transactions while keeping net sales at the normal level forces
-the average basket size to roughly double. The transactions band
+Cutting transactions to a third while keeping net sales at the normal level
+roughly triples the average basket size. The transactions band
 catches the count anomaly; the basket band catches the implied per-txn
 inflation. Again, two flags from one root-cause anomaly is the correct
 shape: distinct symptoms of the same underlying problem.
