@@ -14,8 +14,8 @@ band outcomes. They mirror the sim engine's directory layout and CSV schema
 but are not engine output.
 
 This fixture is the opposite: the numbers are the realism-applied output the
-sim engine actually produces (`net_sales_total 86429.35`, `labor_cost_pct
-0.1148`). It exists so at least one test exercises the ETL against genuine
+sim engine actually produces (`net_sales_total 87629.16`, `labor_cost_pct
+0.1065`). It exists so at least one test exercises the ETL against genuine
 upstream data rather than scaffolding.
 
 ## Contents
@@ -34,9 +34,10 @@ assert that ordinary sim engine output produces zero anomaly flags.
 
 ## Regeneration
 
-The sim engine produces byte-identical output for a given `(seed, date)`
-input (verified by its own determinism test). To refresh this fixture, copy
-the three files from a sim engine `output/` tree:
+Captured from the sim engine at commit 59ca982 with its default backfill
+(seed 42, 2024-01-01 to 2025-12-31, bundled realism fixture). The engine
+produces byte-identical output for a given seed and date. To refresh this
+fixture, copy the three files from a sim engine `output/` tree:
 
 ```
 output/daily/2024/07/01/store_summary.csv
