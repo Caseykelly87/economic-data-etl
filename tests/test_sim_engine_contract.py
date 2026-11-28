@@ -40,9 +40,9 @@ def test_store_day_transform_produces_expected_values():
     CSV, with avg_basket_size equal to total_sales / transaction_count.
 
     Source rows (store_summary.csv):
-        2024-07-01,1,92863.48,87629.16,2350,9331.63,0.1065
-        2024-07-01,2,104329.87,98523.85,2622,10718.93,0.1088
-        2024-07-01,8,52557.53,49581.26,1545,6178.34,0.1246
+        2024-07-01,1,92863.48,87629.16,2307,9331.63,0.1065
+        2024-07-01,2,104329.87,98523.85,2579,10718.93,0.1088
+        2024-07-01,8,52557.53,49581.26,1521,6178.34,0.1246
     """
     records = list(sim_ingest.load_store_summaries(CONTRACT_ROOT))
     dim_stores = sim_ingest.load_dim_stores(CONTRACT_ROOT)
@@ -55,16 +55,16 @@ def test_store_day_transform_produces_expected_values():
     by_store = metrics.set_index("store_id")
 
     assert by_store.loc[1, "total_sales"] == pytest.approx(87629.16)
-    assert by_store.loc[1, "transaction_count"] == 2350
+    assert by_store.loc[1, "transaction_count"] == 2307
     assert by_store.loc[1, "labor_cost_pct"] == pytest.approx(0.1065)
-    assert by_store.loc[1, "avg_basket_size"] == pytest.approx(87629.16 / 2350)
+    assert by_store.loc[1, "avg_basket_size"] == pytest.approx(87629.16 / 2307)
 
     assert by_store.loc[2, "total_sales"] == pytest.approx(98523.85)
-    assert by_store.loc[2, "transaction_count"] == 2622
-    assert by_store.loc[2, "avg_basket_size"] == pytest.approx(98523.85 / 2622)
+    assert by_store.loc[2, "transaction_count"] == 2579
+    assert by_store.loc[2, "avg_basket_size"] == pytest.approx(98523.85 / 2579)
 
     assert by_store.loc[8, "total_sales"] == pytest.approx(49581.26)
-    assert by_store.loc[8, "transaction_count"] == 1545
+    assert by_store.loc[8, "transaction_count"] == 1521
     assert by_store.loc[8, "labor_cost_pct"] == pytest.approx(0.1246)
 
 
@@ -80,8 +80,8 @@ def test_department_transform_and_cross_grain_reconciliation():
     reconcile.
 
     Source rows (department_sales.csv):
-        2024-07-01,1,1,13033.9,0.0,13033.9,...,0.48,368,1236,...
-        2024-07-01,7,7,14532.79,0.0,14532.79,...,0.2659,466,1948,...
+        2024-07-01,1,1,13033.9,0.0,13033.9,...,0.48,361,1212,...
+        2024-07-01,7,7,14532.79,0.0,14532.79,...,0.2659,458,1915,...
     """
     dept_records = list(sim_ingest.load_department_sales(CONTRACT_ROOT))
     store_records = list(sim_ingest.load_store_summaries(CONTRACT_ROOT))
@@ -95,14 +95,14 @@ def test_department_transform_and_cross_grain_reconciliation():
 
     s1d1 = dept[(dept["store_id"] == 1) & (dept["department_id"] == 1)].iloc[0]
     assert s1d1["net_sales"] == pytest.approx(13033.90)
-    assert s1d1["transactions"] == 368
-    assert s1d1["units_sold"] == 1236
+    assert s1d1["transactions"] == 361
+    assert s1d1["units_sold"] == 1212
     assert s1d1["gross_margin_pct"] == pytest.approx(0.48)
 
     s7d7 = dept[(dept["store_id"] == 7) & (dept["department_id"] == 7)].iloc[0]
     assert s7d7["net_sales"] == pytest.approx(14532.79)
-    assert s7d7["transactions"] == 466
-    assert s7d7["units_sold"] == 1948
+    assert s7d7["transactions"] == 458
+    assert s7d7["units_sold"] == 1915
 
     # Cross-grain invariant: per store, the department net_sales must sum to
     # the store_summary net_sales_total. The sim engine derives the store
