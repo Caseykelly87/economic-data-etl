@@ -58,7 +58,7 @@ from __future__ import annotations
 
 from datetime import date, timedelta
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Iterator, cast
 
 import numpy as np
 import pandas as pd
@@ -342,7 +342,7 @@ def _revenue_band(
     flags: list[dict] = []
     ratio_lower = float(rule_cfg["ratio_lower"])
     ratio_upper = float(rule_cfg["ratio_upper"])
-    for row in enriched.itertuples(index=False):
+    for row in _rows(enriched):
         expected = float(row.base_daily_revenue)
         low = expected * ratio_lower
         high = expected * ratio_upper
@@ -364,7 +364,7 @@ def _labor_pct_band(
 ) -> list[dict]:
     flags: list[dict] = []
     bands = rule_cfg["bands_by_profile"]
-    for row in enriched.itertuples(index=False):
+    for row in _rows(enriched):
         if float(row.total_sales) == 0:
             continue
         actual = row.labor_cost_pct
@@ -393,7 +393,7 @@ def _avg_ticket_band(
 ) -> list[dict]:
     flags: list[dict] = []
     bands = rule_cfg["bands_by_profile"]
-    for row in enriched.itertuples(index=False):
+    for row in _rows(enriched):
         if float(row.total_sales) == 0:
             continue
         actual = row.avg_basket_size
@@ -424,7 +424,7 @@ def _transactions_band(
     ratio_lower = float(rule_cfg["ratio_lower"])
     ratio_upper = float(rule_cfg["ratio_upper"])
     centers = avg_ticket_centers or {}
-    for row in enriched.itertuples(index=False):
+    for row in _rows(enriched):
         if float(row.total_sales) == 0:
             continue
         center_ticket = centers.get(row.trade_area_profile)
@@ -455,9 +455,9 @@ def _yoy_comp(
     half_width = (ratio_upper - ratio_lower) / 2.0
     # Build (store_id, date) -> total_sales lookup.
     lookup: dict[tuple[int, date], float] = {}
-    for row in enriched.itertuples(index=False):
+    for row in _rows(enriched):
         lookup[(int(row.store_id), row.date)] = float(row.total_sales)
-    for row in enriched.itertuples(index=False):
+    for row in _rows(enriched):
         prior_key = (int(row.store_id), row.date - timedelta(days=YOY_LAG_DAYS))
         if prior_key not in lookup:
             continue
@@ -594,9 +594,10 @@ def _department_coverage(
     severity_level = str(rule_cfg.get("severity_level", "warning"))
 
     flags: list[dict] = []
-    for (d, store_id), group in department_metrics_df.groupby(
+    for group_key, group in department_metrics_df.groupby(
         ["date", "store_id"], sort=True,
     ):
+        d, store_id = _store_day(group_key)
         row_count = len(group)
         has_duplicate = bool(group["department_id"].duplicated().any())
         count_off = row_count != expected
@@ -628,7 +629,7 @@ def active_promotion_mask(
     if len(department_metrics_df) == 0:
         return np.zeros(0, dtype=bool)
     active: set[tuple[date, int]] = set()
-    for row in promotions_df.itertuples(index=False):
+    for row in _rows(promotions_df):
         d = pd.Timestamp(row.start_date).date()
         end = pd.Timestamp(row.end_date).date()
         while d <= end:
@@ -675,7 +676,8 @@ def _gross_margin_band(
     df["band"] = np.where(promoted, "promotion", "regular")
 
     flags: list[dict] = []
-    for (d, store_id), group in df.groupby(["date", "store_id"], sort=True):
+    for group_key, group in df.groupby(["date", "store_id"], sort=True):
+        d, store_id = _store_day(group_key)
         worst: tuple[float, float, str] | None = None
         for margin, band in zip(group["gross_margin_pct"], group["band"]):
             if margin is None or _isnan(margin):
@@ -739,7 +741,7 @@ def _department_reconciliation(
 
     store_totals: dict[tuple[date, int], float] = {
         (row.date, int(row.store_id)): float(row.total_sales)
-        for row in enriched.itertuples(index=False)
+        for row in _rows(enriched)
     }
 
     dept_sums = department_metrics_df.groupby(
@@ -747,7 +749,8 @@ def _department_reconciliation(
     )["net_sales"].sum()
 
     flags: list[dict] = []
-    for (d, store_id), dept_sum in dept_sums.items():
+    for group_key, dept_sum in dept_sums.items():
+        d, store_id = _store_day(group_key)
         store_total = store_totals.get((d, int(store_id)))
         if store_total is None:
             continue
@@ -795,6 +798,22 @@ def _isnan(v: Any) -> bool:
         return bool(np.isnan(v))
     except (TypeError, ValueError):
         return False
+
+
+def _rows(df: pd.DataFrame) -> Iterator[Any]:
+    """``df.itertuples(index=False)`` with each row typed as ``Any``.
+
+    Attribute access on the rows is by column name, which a type checker
+    cannot see; the input column checks in ``detect_cli`` are what
+    guarantee the columns and their types.
+    """
+    return df.itertuples(index=False)
+
+
+def _store_day(key: object) -> tuple[date, int]:
+    """Unpack a ``groupby(["date", "store_id"])`` key."""
+    d, store_id = cast(tuple[date, Any], key)
+    return d, int(store_id)
 
 
 def _maybe_flag(
