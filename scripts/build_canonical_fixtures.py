@@ -15,11 +15,21 @@ run. The staging folder sits inside the output folder so the move
 stays on one filesystem, which also holds when the output folder is a
 mounted volume.
 
+With ``--holdout-sim-output-root`` and ``--holdout-seed`` it also runs
+``sim_cli`` and ``detect_cli`` on a second sim tree, generated with
+another seed over the same window, inside the staging folder, and passes
+the result to ``evaluate_detection`` so ``detection_quality.json`` gains a
+``holdout`` block. The holdout is scored with the same rules config and
+its files are never published, so the four parquets are the same with or
+without it.
+
 Usage
 -----
     python scripts/build_canonical_fixtures.py \\
         --sim-output-root /path/to/sim/engine/output \\
-        --output-dir data/processed/canonical/
+        --output-dir data/processed/canonical/ \\
+        [--training-seed 42 \\
+         --holdout-sim-output-root /path/to/seed-43/output --holdout-seed 43]
 
 Exit codes
 ----------
@@ -45,6 +55,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from typing import NamedTuple
 
 PARQUET_FILES = (
     "store_daily_metrics.parquet",
@@ -92,7 +103,36 @@ def build_parser() -> argparse.ArgumentParser:
         default=Path("config/detection_rules.yaml"),
         help="Path to the detection rules config (default: config/detection_rules.yaml).",
     )
+    parser.add_argument(
+        "--training-seed",
+        type=int,
+        help="Seed --sim-output-root was generated with. Recorded in the report.",
+    )
+    parser.add_argument(
+        "--holdout-sim-output-root",
+        type=Path,
+        help=(
+            "Optional second sim output tree, same window, another seed. Scored "
+            "with the same rules config; never published."
+        ),
+    )
+    parser.add_argument(
+        "--holdout-seed",
+        type=int,
+        help="Seed the holdout tree was generated with.",
+    )
     return parser
+
+
+def _check_holdout_args(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
+    if args.holdout_sim_output_root is None:
+        if args.holdout_seed is not None:
+            parser.error("--holdout-seed needs --holdout-sim-output-root")
+        return
+    if args.holdout_seed is None or args.training_seed is None:
+        parser.error(
+            "--holdout-sim-output-root needs --holdout-seed and --training-seed"
+        )
 
 
 def _validate_input_root(sim_output_root: Path) -> None:
@@ -114,33 +154,68 @@ def _validate_input_root(sim_output_root: Path) -> None:
         sys.exit(2)
 
 
-def run(sim_output_root: Path, output_dir: Path, rules_path: Path) -> None:
+def run(
+    sim_output_root: Path,
+    output_dir: Path,
+    rules_path: Path,
+    *,
+    training_seed: int | None = None,
+    holdout_root: Path | None = None,
+    holdout_seed: int | None = None,
+) -> None:
     """Build every file in a staging folder, then move them into place."""
     _validate_input_root(sim_output_root)
+    if holdout_root is not None:
+        _validate_input_root(holdout_root)
     output_dir.mkdir(parents=True, exist_ok=True)
     staging = Path(tempfile.mkdtemp(prefix=STAGING_PREFIX, dir=output_dir))
     try:
-        detection_quality = _build(sim_output_root, staging, rules_path)
-        _publish(staging, output_dir, detection_quality)
+        log.info("Step 1/3: sim_cli and detect_cli on the training tree")
+        flags_path, metrics_path = _ingest_and_detect(sim_output_root, staging, rules_path)
+        holdout = None
+        if holdout_root is not None:
+            log.info("Step 2/3: sim_cli and detect_cli on the holdout tree (seed %s)",
+                     holdout_seed)
+            holdout_dir = staging / "holdout"
+            holdout_dir.mkdir()
+            h_flags, h_metrics = _ingest_and_detect(holdout_root, holdout_dir, rules_path)
+            holdout = _Holdout(holdout_root, h_flags, h_metrics, holdout_seed)
+        else:
+            log.info("Step 2/3: no holdout tree given; skipped")
+        log.info("Step 3/3: evaluate_detection (detection_quality.json)")
+        produced = _run_evaluate_detection(
+            sim_output_root=sim_output_root,
+            metrics_path=metrics_path,
+            flags_path=flags_path,
+            output_dir=staging,
+            training_seed=training_seed,
+            holdout=holdout,
+        )
+        _publish(staging, output_dir, produced is not None)
     finally:
         shutil.rmtree(staging, ignore_errors=True)
 
 
-def _build(sim_output_root: Path, staging: Path, rules_path: Path) -> bool:
-    """Run the three steps into ``staging``. Returns whether
-    detection_quality.json was produced. Exits non-zero on failure."""
-    log.info("Step 1/3: sim_cli (store, department and dim_stores parquets)")
+class _Holdout(NamedTuple):
+    sim_output_root: Path
+    flags_path: Path
+    metrics_path: Path
+    seed: int | None
+
+
+def _ingest_and_detect(sim_output_root: Path, out: Path, rules_path: Path) -> tuple[Path, Path]:
+    """Run sim_cli and detect_cli on one sim tree into ``out``. Returns the
+    flags and store metrics paths. Exits non-zero on failure."""
     _run_step("sim_cli", [
         sys.executable, "-m", "src.sim_cli",
         "--input-root", str(sim_output_root),
-        "--output-dir", str(staging),
+        "--output-dir", str(out),
     ])
-    metrics_path = staging / "store_daily_metrics.parquet"
-    department_metrics_path = staging / "department_daily_metrics.parquet"
-    for path in (metrics_path, department_metrics_path, staging / "dim_stores.parquet"):
+    metrics_path = out / "store_daily_metrics.parquet"
+    department_metrics_path = out / "department_daily_metrics.parquet"
+    for path in (metrics_path, department_metrics_path, out / "dim_stores.parquet"):
         _require_file(path, "sim_cli")
 
-    log.info("Step 2/3: detect_cli (anomaly_flags.parquet)")
     _run_step("detect_cli", [
         sys.executable, "-m", "src.detect_cli",
         "--metrics-path", str(metrics_path),
@@ -148,19 +223,11 @@ def _build(sim_output_root: Path, staging: Path, rules_path: Path) -> bool:
         "--promotions-path", str(sim_output_root / "promotions" / "promotions.csv"),
         "--sim-output-root", str(sim_output_root),
         "--rules-path", str(rules_path),
-        "--output-dir", str(staging),
+        "--output-dir", str(out),
     ])
-    flags_path = staging / "anomaly_flags.parquet"
+    flags_path = out / "anomaly_flags.parquet"
     _require_file(flags_path, "detect_cli")
-
-    log.info("Step 3/3: evaluate_detection (detection_quality.json)")
-    produced = _run_evaluate_detection(
-        sim_output_root=sim_output_root,
-        metrics_path=metrics_path,
-        flags_path=flags_path,
-        output_dir=staging,
-    )
-    return produced is not None
+    return flags_path, metrics_path
 
 
 def _publish(staging: Path, output_dir: Path, detection_quality: bool) -> None:
@@ -202,6 +269,8 @@ def _run_evaluate_detection(
     metrics_path: Path,
     flags_path: Path,
     output_dir: Path,
+    training_seed: int | None = None,
+    holdout: _Holdout | None = None,
 ) -> Path | None:
     """Aggregate the sim engine's daily anomaly_log.csv files and run
     evaluate_detection.py, writing detection_quality.json into output_dir.
@@ -235,18 +304,31 @@ def _run_evaluate_detection(
     with tempfile.TemporaryDirectory() as tmpdir:
         aggregated_log = Path(tmpdir) / "anomaly_log.csv"
         _concatenate_csvs(daily_logs, aggregated_log)
+        command = [
+            sys.executable, str(evaluate_script),
+            "--flags-path", str(flags_path),
+            "--metrics-path", str(metrics_path),
+            "--anomaly-log-path", str(aggregated_log),
+            "--output-path", str(detection_quality_path),
+        ]
+        if training_seed is not None:
+            command += ["--training-seed", str(training_seed)]
+        if holdout is not None:
+            holdout_logs = sorted(holdout.sim_output_root.glob("daily/*/*/*/anomaly_log.csv"))
+            if not holdout_logs:
+                log.error("The holdout tree %s has no daily anomaly_log.csv files",
+                          holdout.sim_output_root)
+                sys.exit(2)
+            holdout_log = Path(tmpdir) / "holdout_anomaly_log.csv"
+            _concatenate_csvs(holdout_logs, holdout_log)
+            command += [
+                "--holdout-flags-path", str(holdout.flags_path),
+                "--holdout-metrics-path", str(holdout.metrics_path),
+                "--holdout-anomaly-log-path", str(holdout_log),
+                "--holdout-seed", str(holdout.seed),
+            ]
 
-        eval_result = subprocess.run(
-            [
-                sys.executable, str(evaluate_script),
-                "--flags-path", str(flags_path),
-                "--metrics-path", str(metrics_path),
-                "--anomaly-log-path", str(aggregated_log),
-                "--output-path", str(detection_quality_path),
-            ],
-            capture_output=True,
-            text=True,
-        )
+        eval_result = subprocess.run(command, capture_output=True, text=True)
 
     if not detection_quality_path.is_file():
         log.error(
@@ -292,11 +374,17 @@ def _concatenate_csvs(sources: list[Path], destination: Path) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
-    args = build_parser().parse_args(argv)
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    _check_holdout_args(parser, args)
     run(
         sim_output_root=args.sim_output_root.resolve(),
         output_dir=args.output_dir.resolve(),
         rules_path=args.rules_path.resolve(),
+        training_seed=args.training_seed,
+        holdout_root=(args.holdout_sim_output_root.resolve()
+                      if args.holdout_sim_output_root else None),
+        holdout_seed=args.holdout_seed,
     )
     return 0
 

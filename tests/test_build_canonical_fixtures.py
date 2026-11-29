@@ -556,3 +556,64 @@ class TestHoldoutEvaluation:
         assert not module.floor_holds(report)
         assert "Regression floor on the holdout" in module.render_report(report)
 
+
+
+def _tree_with_log(source: Path, destination: Path, log_line: str) -> Path:
+    """Copy a sim fixture tree and add one anomaly_log.csv day file."""
+    import shutil
+
+    shutil.copytree(source, destination)
+    day = destination / "daily" / "2024" / "06" / "16"
+    (day / "anomaly_log.csv").write_text(
+        "date_key,store_id,department_id,anomaly_type,description\n" + log_line + "\n",
+        encoding="utf-8",
+    )
+    return destination
+
+
+class TestBuildWithHoldout:
+    def _run(self, *args: str) -> subprocess.CompletedProcess:
+        return subprocess.run(
+            [sys.executable, str(SCRIPT), *args],
+            capture_output=True, text=True, cwd=str(REPO_ROOT),
+        )
+
+    def test_holdout_adds_a_block_and_leaves_the_parquets_unchanged(self, tmp_path: Path):
+        training = _tree_with_log(
+            HAPPY_FIXTURE, tmp_path / "train",
+            "2024-06-16,2,3,integrity_breach,net_sales adjusted by +80.00",
+        )
+        holdout = _tree_with_log(
+            HAPPY_FIXTURE, tmp_path / "hold",
+            "2024-06-16,5,1,missing_department,Department 1 row omitted",
+        )
+        plain, with_holdout = tmp_path / "plain", tmp_path / "with_holdout"
+        assert self._run("--sim-output-root", str(training),
+                         "--output-dir", str(plain)).returncode == 0
+        result = self._run(
+            "--sim-output-root", str(training), "--output-dir", str(with_holdout),
+            "--training-seed", "42",
+            "--holdout-sim-output-root", str(holdout), "--holdout-seed", "43",
+        )
+        assert result.returncode in (0,), result.stderr
+        for name in ("store_daily_metrics.parquet", "department_daily_metrics.parquet",
+                     "dim_stores.parquet", "anomaly_flags.parquet"):
+            assert (plain / name).read_bytes() == (with_holdout / name).read_bytes(), name
+        assert sorted(p.name for p in with_holdout.iterdir()) == sorted(
+            p.name for p in plain.iterdir()
+        )
+        report = json.loads((with_holdout / "detection_quality.json").read_text("utf-8"))
+        assert report["holdout"]["seed"] == 43
+        assert report["holdout"]["global"]["injected_pairs"] == 1
+        # Each dataset is scored against its own log only.
+        assert list(report["holdout"]["by_anomaly_type"]) == ["missing_department"]
+        assert list(report["by_anomaly_type"]) == ["integrity_breach"]
+        assert report["global"]["injected_pairs"] == 1
+
+    def test_holdout_root_needs_both_seeds(self, tmp_path: Path):
+        result = self._run(
+            "--sim-output-root", str(HAPPY_FIXTURE), "--output-dir", str(tmp_path / "o"),
+            "--holdout-sim-output-root", str(HAPPY_FIXTURE),
+        )
+        assert result.returncode == 2
+        assert "--holdout-seed" in result.stderr
