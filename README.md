@@ -105,6 +105,7 @@ names the rule and the file. Earlier outputs are left as they were.
 | `date_matches_folder` | Every row's `date_key` equals the date of its `daily/YYYY/MM/DD` folder, and the folder is a real date. |
 | `unique_store_day` | A `(date, store_id)` appears once in the store summaries. |
 | `no_date_gaps` | Every store in `dim_stores` has a row on every date from the earliest to the latest date in the tree. |
+| `department_store_days_match_summary` | The store-days in the department files equal those in the store summaries: no store-day without department rows, no department rows without a store row. |
 | `non_negative_sales_and_counts` | Store sales and transactions, and department transactions and units, are present and not negative. |
 
 Parsing also enforces the required columns, typed cells and that every
@@ -112,7 +113,7 @@ Parsing also enforces the required columns, typed cells and that every
 
 Two things are deliberately not rejected, because the sim injects them
 and detection is measured on finding them: repeated department rows and
-missing departments. Repeated `(date, store_id, department_id)` keys are
+a single missing department on a store-day that has others. Repeated `(date, store_id, department_id)` keys are
 logged as a warning with the files named. Department `net_sales` may be
 negative for the same reason (an injected integrity breach can push a
 small department below zero).

@@ -139,7 +139,7 @@ def build_outputs(
             record_count=len(dept_records),
             grain="store_day_department",
         )
-        validate_department_sales(dept_records, input_root)
+        validate_department_sales(dept_records, input_root, summaries)
         duplicates = find_duplicate_department_keys(dept_records)
         if duplicates:
             log.warning(

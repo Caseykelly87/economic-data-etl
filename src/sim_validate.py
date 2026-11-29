@@ -24,6 +24,13 @@ Rules
 ``no_date_gaps``
     Every store in ``dim_stores`` has a store summary row for every date
     from the earliest to the latest date in the tree.
+``department_store_days_match_summary``
+    The ``(date, store_id)`` store-days in the department files equal
+    those in the store summaries. A store-day with no department rows at
+    all, or department rows for a store-day with no store summary row,
+    is a broken input. One department missing from a store-day that has
+    others is the sim's ``missing_department`` anomaly and is left for
+    detection.
 ``non_negative_sales_and_counts``
     Store ``net_sales_total`` and ``transactions_total``, and department
     ``transactions`` and ``units_sold``, are present and not negative.
@@ -67,11 +74,14 @@ def validate_store_summaries(
 
 
 def validate_department_sales(
-    records: Sequence[DepartmentSalesRecord], root: Path,
+    records: Sequence[DepartmentSalesRecord],
+    root: Path,
+    store_records: Sequence[StoreSummaryRecord],
 ) -> None:
     """Run every department-grain rule. Raises on the first violation."""
     check_row_counts(records, root, DEPARTMENT_SALES_FILENAME)
     check_dates_match_folders(records)
+    check_department_store_days(records, store_records, root)
     check_non_negative(records, ("transactions", "units_sold"))
 
 
@@ -222,6 +232,45 @@ def check_no_date_gaps(
             missing_date=d.isoformat(),
             missing_days=expected_days - len(dates),
             date_range=f"{first.isoformat()} to {last.isoformat()}",
+        )
+
+
+def check_department_store_days(
+    department_records: Iterable[DepartmentSalesRecord],
+    store_records: Iterable[StoreSummaryRecord],
+    root: Path,
+) -> None:
+    """Rule ``department_store_days_match_summary``."""
+    store_days = {(r.date, r.store_id) for r in store_records}
+    dept_paths: dict[tuple[date, int], str] = {}
+    for r in department_records:
+        dept_paths.setdefault((r.date, r.store_id), r.source_path)
+
+    extra = sorted(set(dept_paths) - store_days)
+    if extra:
+        d, store_id = extra[0]
+        raise DataQualityError(
+            "department rows for a store-day with no store summary row",
+            rule="department_store_days_match_summary",
+            path=dept_paths[extra[0]],
+            date=d.isoformat(),
+            store_id=store_id,
+            store_days_affected=len(extra),
+        )
+    missing = sorted(store_days - set(dept_paths))
+    if missing:
+        d, store_id = missing[0]
+        expected = (
+            Path(root) / "daily" / f"{d:%Y}" / f"{d:%m}" / f"{d:%d}"
+            / DEPARTMENT_SALES_FILENAME
+        )
+        raise DataQualityError(
+            "store-day has no department rows",
+            rule="department_store_days_match_summary",
+            path=str(expected),
+            date=d.isoformat(),
+            store_id=store_id,
+            store_days_affected=len(missing),
         )
 
 

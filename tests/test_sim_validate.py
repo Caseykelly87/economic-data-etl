@@ -114,7 +114,9 @@ def test_department_row_dated_differently_from_its_folder_fails(sim_tree):
     _replace_in_file(_departments(sim_tree, "15"), "2024-06-15,1,1,", "2024-06-14,1,1,")
     records = list(sim_ingest.load_department_sales(sim_tree))
     with pytest.raises(DataQualityError) as excinfo:
-        sim_validate.validate_department_sales(records, sim_tree)
+        sim_validate.validate_department_sales(
+            records, sim_tree, list(sim_ingest.load_store_summaries(sim_tree)),
+        )
     assert excinfo.value.context["rule"] == "date_matches_folder"
     assert excinfo.value.context["path"] == str(_departments(sim_tree, "15"))
 
@@ -230,6 +232,46 @@ def test_store_in_dim_stores_absent_from_every_file_is_a_gap(sim_tree, tmp_path,
     logged = capsys.readouterr().out
     assert "no_date_gaps" in logged
     assert "'store_id': 8" in logged or "store_id=8" in logged
+
+
+# ---------------------------------------------------------------------------
+# department_store_days_match_summary
+# ---------------------------------------------------------------------------
+
+
+def test_store_day_with_no_department_rows_fails(sim_tree, tmp_path, capsys):
+    """Every department row for store 5 on 06-16 gone: not a missing
+    department (an anomaly to detect) but a missing store-day of
+    department data, which is a broken input."""
+    dept = _departments(sim_tree, "16")
+    lines = dept.read_text(encoding="utf-8").splitlines(keepends=True)
+    dept.write_text(
+        "".join(line for line in lines if not line.startswith("2024-06-16,5,")),
+        encoding="utf-8",
+    )
+    assert _run_cli(sim_tree, tmp_path / "out") == 1
+    logged = capsys.readouterr().out
+    assert "department_store_days_match_summary" in logged
+    assert str(Path("06") / "16" / "department_sales.csv") in logged
+
+
+def test_department_rows_for_a_store_day_with_no_summary_row_fail(
+    sim_tree, tmp_path, capsys,
+):
+    dept = _departments(sim_tree, "17")
+    with dept.open("a", encoding="utf-8") as f:
+        f.write("2024-06-17,9,1,1000.00,0.00,1000.00,650.00,350.00,0.35,20,50,50.00,0.0,False\n")
+    assert _run_cli(sim_tree, tmp_path / "out") == 1
+    logged = capsys.readouterr().out
+    assert "department_store_days_match_summary" in logged
+    assert str(Path("06") / "17" / "department_sales.csv") in logged
+
+
+def test_one_missing_department_is_left_for_detection(sim_tree, tmp_path):
+    """A store-day that still has some department rows passes ingest; the
+    missing department is department_coverage's job."""
+    _drop_line(_departments(sim_tree, "16"), "2024-06-16,5,2,")
+    assert _run_cli(sim_tree, tmp_path / "out") == 0
 
 
 # ---------------------------------------------------------------------------
