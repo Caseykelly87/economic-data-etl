@@ -70,7 +70,7 @@ Put the keys in a git-ignored `.env`:
 ```ini
 FRED_API_KEY=...
 BLS_API_KEY=...
-# DATABASE_URL=postgresql://user:password@host:5432/economic_data   (default: SQLite in data/)
+# DATABASE_URL=postgresql+psycopg2://user:password@host:5432/economic_data   (default: SQLite in data/)
 ```
 
 ```bash
