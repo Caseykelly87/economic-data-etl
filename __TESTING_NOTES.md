@@ -6,7 +6,8 @@ How the suite is organised and what counts as a good test here.
 
 Plain pytest: function-style tests, fixtures in `tests/conftest.py`,
 `unittest.mock` only for network calls, on-disk CSV trees for the
-grocery pipeline and in-memory SQLite for the warehouse. Run
+grocery pipeline and in-memory SQLite for the macro warehouse, plus one
+Postgres file (below) that runs only when a test database is given. Run
 `python -m pytest --collect-only -q` for the current test count.
 
 Tests are graded with three labels:
@@ -74,6 +75,13 @@ SHA-256 comparison of repeat runs for determinism.
 - `test_load.py`: upsert statistics, NULL handling, idempotent table
   creation, the per-series watermark query.
 - `test_marts.py`: domain routing, the summary mart, full refresh.
+- `test_load_postgres.py`: the load and mart build on a real Postgres:
+  schema creation, NaN stored as NULL, a re-run with unchanged rows
+  reporting every row unchanged, revisions, the watermark, the date cast
+  in staging and repeated mart builds. Marked `postgres`; skipped unless
+  `TEST_DATABASE_URL` names a database whose name contains `test`,
+  because each test drops and recreates the three warehouse schemas. CI
+  runs it against a `postgres:16` service container.
 - `test_main.py`: the pipeline against SQLite with stubbed fetches: one
   failing FRED series, a failing BLS batch or an empty ERS parse still
   loads the other sources and exits 1; the second run uses the loaded
@@ -93,11 +101,15 @@ SHA-256 comparison of repeat runs for determinism.
   Those constants change whenever the canonical files are regenerated.
 - `test_realism_series_contract.py` pins the BLS series names the sim's
   realism layer queries.
+- `test_build_canonical_fixtures.py` pins the `detection_quality.json`
+  keys the API and portal read, including the `holdout` block, and
+  checks that adding a holdout leaves the four parquets byte-identical.
+
+The SQL models in `warehouse/` have their own tests, run by
+`dbt build`; see [warehouse/README.md](warehouse/README.md).
 
 ## Known gaps
 
-- Postgres-only SQL (`CREATE SCHEMA`, the date cast in staging) is never
-  executed; every database test uses SQLite.
 - The upsert commits inserts and updates separately; no test covers a
   crash between them.
 - `test_observability.py::test_default_invocation_runs_without_error`

@@ -18,7 +18,7 @@ macro warehouse tables and the error and logging conventions.
 | `src/schemas.py` | Column contracts, typed records, `RULE_IDS`, `SEVERITY_LEVELS`, `KNOWN_PROFILES`. |
 | `src/exceptions.py` | `SimIngestError` and `DetectionError` families. |
 | `scripts/build_canonical_fixtures.py` | Runs `sim_cli`, `detect_cli` and the evaluation into a staging folder, then publishes all files. |
-| `scripts/evaluate_detection.py` | Scores the department rules against the sim's `anomaly_log.csv` and counts the value rules' flags as unlabelled outliers. |
+| `scripts/evaluate_detection.py` | Scores the department rules against the sim's `anomaly_log.csv` and counts the value rules' flags as unlabelled outliers, for the training seed and, when given, a holdout seed scored with the same thresholds. |
 | `scripts/derive_thresholds.py` | Derives every band in the rules YAML from the clean store-days. With the evaluation, the only code that reads the anomaly log. |
 | `src/extract.py` | FRED, BLS and ERS clients: retry with backoff, key redaction, change-detected raw snapshots. |
 | `src/transform.py` | Raw payloads to the long format `series_id, series_name, date, value, source`. |
@@ -28,6 +28,7 @@ macro warehouse tables and the error and logging conventions.
 | `src/config.py` | Paths, env vars, series catalogs, mart routing. |
 | `src/observability.py` | structlog setup shared with stdlib logging. |
 | `scripts/download_food_atlas.py` | One-off download of the USDA Food Environment Atlas for St. Louis County and City. Not used by either pipeline. |
+| `warehouse/` | dbt project on DuckDB: staging views and marts over the canonical files, with tests. Additive; nothing else reads it. See [warehouse/README.md](../warehouse/README.md). |
 
 ## Grocery data flow
 
@@ -86,7 +87,7 @@ the API repository's `app/fixtures/`.
 | `department_daily_metrics.parquet` | `date`, `store_id`, `department_id` (int64), `net_sales`, `transactions` (int64), `units_sold` (int64), `gross_margin_pct` (float64, a fraction) |
 | `dim_stores.parquet` | `store_id`, `store_name`, `address`, `city`, `zip` (int64), `county_fips` (int64), `trade_area_profile`, `sqft` (int64), `open_date` (string `YYYY-MM-DD`), `base_daily_revenue` (float64) |
 | `anomaly_flags.parquet` | `date`, `store_id`, `rule_id`, `actual_value`, `expected_low`, `expected_high`, `distance_from_band`, `severity_score` (float64), `severity_level` (`info`, `warning`, `critical`) |
-| `detection_quality.json` | `global`, `by_anomaly_type`, `false_positive_rate`, `false_positives`, `negative_universe`, `flag_rate`, `total_flags`, `total_metric_rows`, `scored_rules`, `unscored_rules`, `unlabelled_outlier_store_days`, `scope`. `global` and the false-positive keys cover the three scored department rules only; `scope.thresholds_derived_from_this_data` and `scope.limits` state that the bands came from the same labelled data. |
+| `detection_quality.json` | `global`, `by_anomaly_type`, `false_positive_rate`, `false_positives`, `negative_universe`, `flag_rate`, `total_flags`, `total_metric_rows`, `scored_rules`, `unscored_rules`, `unlabelled_outlier_store_days`, `scope`. `global` and the false-positive keys cover the three scored department rules only; `scope.thresholds_derived_from_this_data` and `scope.limits` state that the bands came from the training data. `scope.window` (`start`, `end`) and `scope.training_seed` (int or null) describe it. `holdout`, when present: `seed` (int), `window` (`start`, `end`), `thresholds_refit` (false), then every other top-level key above except `scope`, with the same meaning, for the holdout dataset. |
 
 `(date, store_id, department_id)` is not unique in the department
 parquet: the sim's `duplicate_row` anomaly repeats a row exactly, and
