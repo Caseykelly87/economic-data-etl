@@ -8,7 +8,7 @@ eleven series under exact names, all monthly (FRED and BLS sources).
 
 The annual ERS food-price forecasts are the wrong granularity for the
 realism multiplier math, which is why they live under ERS_FORECAST_*
-names — a forecast series accidentally reclaiming a realism name would
+names; a forecast series accidentally reclaiming a realism name would
 silently feed annual percentages into the sim engine's index-level math.
 """
 
@@ -53,7 +53,7 @@ def test_forecast_series_names_stay_off_the_realism_names():
 
 def test_realism_food_series_use_bls_monthly_cpi_ids():
     """The eight ERS_-named realism series must resolve to BLS CUUR* CPI
-    indexes — monthly index levels, the granularity the multiplier math
+    indexes, monthly index levels, the granularity the multiplier math
     needs."""
     for name in REALISM_SERIES_NAMES:
         if not name.startswith("ERS_"):

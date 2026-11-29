@@ -1,8 +1,8 @@
 """Upstream contract tests: real sim engine output -> ETL canonical values.
 
-Unlike the hand-authored fixtures under ``tests/fixtures/sim_engine/`` —
-which carry deliberately clean round numbers so the detection-rule tests
-can assert predictable outcomes — the fixture under
+Unlike the hand-authored fixtures under ``tests/fixtures/sim_engine/``
+(which carry deliberately clean round numbers so the detection-rule tests
+can assert predictable outcomes), the fixture under
 ``tests/fixtures/sim_engine_contract/`` is a verbatim capture of the
 simulation engine's realism-applied output for 2024-07-01 (8 stores, 10
 departments each). See that directory's README for provenance.
@@ -40,9 +40,9 @@ def test_store_day_transform_produces_expected_values():
     CSV, with avg_basket_size equal to total_sales / transaction_count.
 
     Source rows (store_summary.csv):
-        2024-07-01,1,86429.35,86429.35,2318,9923.32,0.1148
-        2024-07-01,2,101233.48,101233.48,2595,11268.61,0.1113
-        2024-07-01,8,49195.84,49195.84,1521,6348.91,0.1291
+        2024-07-01,1,92863.48,87629.16,2307,9331.63,0.1065
+        2024-07-01,2,104329.87,98523.85,2579,10718.93,0.1088
+        2024-07-01,8,52557.53,49581.26,1521,6178.34,0.1246
     """
     records = list(sim_ingest.load_store_summaries(CONTRACT_ROOT))
     dim_stores = sim_ingest.load_dim_stores(CONTRACT_ROOT)
@@ -54,18 +54,18 @@ def test_store_day_transform_produces_expected_values():
 
     by_store = metrics.set_index("store_id")
 
-    assert by_store.loc[1, "total_sales"] == pytest.approx(86429.35)
-    assert by_store.loc[1, "transaction_count"] == 2318
-    assert by_store.loc[1, "labor_cost_pct"] == pytest.approx(0.1148)
-    assert by_store.loc[1, "avg_basket_size"] == pytest.approx(86429.35 / 2318)
+    assert by_store.loc[1, "total_sales"] == pytest.approx(87629.16)
+    assert by_store.loc[1, "transaction_count"] == 2307
+    assert by_store.loc[1, "labor_cost_pct"] == pytest.approx(0.1065)
+    assert by_store.loc[1, "avg_basket_size"] == pytest.approx(87629.16 / 2307)
 
-    assert by_store.loc[2, "total_sales"] == pytest.approx(101233.48)
-    assert by_store.loc[2, "transaction_count"] == 2595
-    assert by_store.loc[2, "avg_basket_size"] == pytest.approx(101233.48 / 2595)
+    assert by_store.loc[2, "total_sales"] == pytest.approx(98523.85)
+    assert by_store.loc[2, "transaction_count"] == 2579
+    assert by_store.loc[2, "avg_basket_size"] == pytest.approx(98523.85 / 2579)
 
-    assert by_store.loc[8, "total_sales"] == pytest.approx(49195.84)
+    assert by_store.loc[8, "total_sales"] == pytest.approx(49581.26)
     assert by_store.loc[8, "transaction_count"] == 1521
-    assert by_store.loc[8, "labor_cost_pct"] == pytest.approx(0.1291)
+    assert by_store.loc[8, "labor_cost_pct"] == pytest.approx(0.1246)
 
 
 # ==============================================================================
@@ -76,12 +76,12 @@ def test_store_day_transform_produces_expected_values():
 def test_department_transform_and_cross_grain_reconciliation():
     """The department transform yields the exact per-department values from
     the source CSV, and the sum of a store's department net_sales equals
-    that store's net_sales_total in store_summary.csv — the two grains must
+    that store's net_sales_total in store_summary.csv; the two grains must
     reconcile.
 
     Source rows (department_sales.csv):
-        2024-07-01,1,1,12846.11,0.0,12846.11,...,0.48,339,1096,...
-        2024-07-01,7,7,13803.2,0.0,13803.2,...,0.2659,423,1952,...
+        2024-07-01,1,1,13033.9,0.0,13033.9,...,0.48,361,1212,...
+        2024-07-01,7,7,14532.79,0.0,14532.79,...,0.2659,458,1915,...
     """
     dept_records = list(sim_ingest.load_department_sales(CONTRACT_ROOT))
     store_records = list(sim_ingest.load_store_summaries(CONTRACT_ROOT))
@@ -94,15 +94,15 @@ def test_department_transform_and_cross_grain_reconciliation():
     assert set(dept["department_id"]) == set(range(1, 11))
 
     s1d1 = dept[(dept["store_id"] == 1) & (dept["department_id"] == 1)].iloc[0]
-    assert s1d1["net_sales"] == pytest.approx(12846.11)
-    assert s1d1["transactions"] == 339
-    assert s1d1["units_sold"] == 1096
+    assert s1d1["net_sales"] == pytest.approx(13033.90)
+    assert s1d1["transactions"] == 361
+    assert s1d1["units_sold"] == 1212
     assert s1d1["gross_margin_pct"] == pytest.approx(0.48)
 
     s7d7 = dept[(dept["store_id"] == 7) & (dept["department_id"] == 7)].iloc[0]
-    assert s7d7["net_sales"] == pytest.approx(13803.20)
-    assert s7d7["transactions"] == 423
-    assert s7d7["units_sold"] == 1952
+    assert s7d7["net_sales"] == pytest.approx(14532.79)
+    assert s7d7["transactions"] == 458
+    assert s7d7["units_sold"] == 1915
 
     # Cross-grain invariant: per store, the department net_sales must sum to
     # the store_summary net_sales_total. The sim engine derives the store
@@ -119,7 +119,7 @@ def test_department_transform_and_cross_grain_reconciliation():
 
 
 def test_detection_produces_no_flags_on_normal_sim_day():
-    """2024-07-01 is a normal store-day in the captured output — its
+    """2024-07-01 is a normal store-day in the captured output; its
     anomaly_log is empty. Every store's revenue, labor, basket and
     transaction values fall inside the static detection bands, so the rules
     engine must emit zero flags: the ETL must not false-positive on
@@ -139,7 +139,7 @@ def test_detection_produces_no_flags_on_normal_sim_day():
     assert len(flags) == 0
 
     # Sanity: detection is live. Pushing store 1 far below its revenue band
-    # (base_daily_revenue 95000, band ±25%) must make revenue_band fire.
+    # (base_daily_revenue 95000) must make revenue_band fire.
     perturbed = metrics.copy()
     perturbed.loc[perturbed["store_id"] == 1, "total_sales"] = 10000.0
     perturbed_flags = detect_rules.run_all_rules(

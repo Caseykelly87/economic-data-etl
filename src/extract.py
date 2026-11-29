@@ -14,7 +14,7 @@ import requests
 # Macro pipeline uses stdlib logging rather than structlog. The grocery
 # pipeline (sim_ingest.py, sim_transform.py, detect_*.py) uses structlog
 # directly; the asymmetry is intentional. The macro side was the first
-# to ship and its log surface is mature — observability.py's structlog
+# to ship and its log surface is mature; observability.py's structlog
 # stdlib bridge renders these stdlib calls through the same pipeline.
 from src.config import (
     BLS_API_KEY,
@@ -27,6 +27,33 @@ from src.config import (
 # ==========================================================
 # Utility Functions
 # ==========================================================
+
+_SECRET_PARAMS = re.compile(r"(api_key|registrationkey)=[^&\s'\"]+", re.IGNORECASE)
+
+
+def redact_secrets(text: str) -> str:
+    """Mask API keys in text bound for logs or exception messages.
+
+    requests includes the full request URL in HTTP and connection error
+    text, and FRED takes its key as a query parameter. Masks any
+    ``api_key=`` / ``registrationkey=`` value and the configured key
+    values themselves.
+    """
+    text = _SECRET_PARAMS.sub(r"\1=REDACTED", text)
+    for secret in (FRED_API_KEY, BLS_API_KEY):
+        if secret:
+            text = text.replace(secret, "REDACTED")
+    return text
+
+
+def _redacted(exc: requests.exceptions.RequestException):
+    """Rebuild a requests exception with its key-bearing text masked.
+
+    Keeps the type and the response, so the retry decorator can still
+    read the status code.
+    """
+    return type(exc)(redact_secrets(str(exc)), response=getattr(exc, "response", None))
+
 
 def compute_hash(data: dict) -> str:
     """Create SHA256 hash of JSON data for revision detection."""
@@ -61,7 +88,7 @@ def fetch_with_retry(func):
     """Retry decorator with exponential backoff for transient network errors.
 
     Retries on connection errors, timeouts, and 5xx HTTP errors. Fast-fails
-    on 4xx HTTP errors — those are client errors (bad credentials, malformed
+    on 4xx HTTP errors; those are client errors (bad credentials, malformed
     requests, missing endpoints) that will not succeed on retry; retrying
     just wastes time and adds upstream load.
     """
@@ -71,25 +98,26 @@ def fetch_with_retry(func):
             try:
                 return func(*args, **kwargs)
             except requests.exceptions.HTTPError as e:
+                message = redact_secrets(str(e))
                 status = getattr(e.response, "status_code", None)
                 if status is not None and 400 <= status < 500:
                     logging.error(
-                        f"4xx response from upstream, not retrying: {e}",
+                        f"4xx response from upstream, not retrying: {message}",
                         extra={
                             "source": "http_client",
                             "status_code": status,
-                            "error": str(e),
+                            "error": message,
                             "error_type": type(e).__name__,
                         },
                     )
                     raise
                 logging.warning(
-                    f"Attempt {attempt+1} failed (HTTP {status}): {e}",
+                    f"Attempt {attempt+1} failed (HTTP {status}): {message}",
                     extra={
                         "source": "http_client",
                         "attempt": attempt + 1,
                         "status_code": status,
-                        "error": str(e),
+                        "error": message,
                         "error_type": type(e).__name__,
                     },
                 )
@@ -98,12 +126,13 @@ def fetch_with_retry(func):
                 else:
                     raise
             except requests.exceptions.RequestException as e:
+                message = redact_secrets(str(e))
                 logging.warning(
-                    f"Attempt {attempt+1} failed: {e}",
+                    f"Attempt {attempt+1} failed: {message}",
                     extra={
                         "source": "http_client",
                         "attempt": attempt + 1,
-                        "error": str(e),
+                        "error": message,
                         "error_type": type(e).__name__,
                     },
                 )
@@ -115,17 +144,34 @@ def fetch_with_retry(func):
 
 
 # ==========================================================
-# FRED Extraction (Incremental + Revision Aware)
+# FRED Extraction (incremental from the loaded data)
 # ==========================================================
 
-@fetch_with_retry
-def fetch_fred_data(series_id):
+def _observation_pairs(observations: list[dict]) -> list[list]:
+    """The part of a FRED payload that is data: (date, value) pairs.
 
+    FRED stamps every observation with realtime_start / realtime_end,
+    which move with each vintage even when the value does not, so they
+    are left out of the change hash.
+    """
+    return [[o.get("date"), o.get("value")] for o in observations]
+
+
+@fetch_with_retry
+def fetch_fred_data(series_id, observation_start=None):
+    """Fetch one FRED series and snapshot it when its data changed.
+
+    ``observation_start`` is the incremental watermark, normally the
+    latest date already loaded for the series
+    (:func:`src.load.latest_observation_dates`). ``None`` fetches the
+    full history, which is what an empty database needs. Observations
+    before the watermark are not refetched, so revisions to them are
+    not picked up by an incremental run.
+    """
     if not FRED_API_KEY:
         raise ValueError("FRED_API_KEY not set.")
 
     metadata = load_metadata("FRED", series_id)
-    last_observation_date = metadata.get("last_observation_date")
 
     url = "https://api.stlouisfed.org/fred/series/observations"
 
@@ -135,18 +181,23 @@ def fetch_fred_data(series_id):
         "file_type": "json"
     }
 
-    if last_observation_date:
-        params["observation_start"] = last_observation_date
+    if observation_start:
+        params["observation_start"] = observation_start
 
-    response = requests.get(url, params=params, timeout=10)
-    response.raise_for_status()
+    try:
+        response = requests.get(url, params=params, timeout=10)
+        response.raise_for_status()
+    except requests.exceptions.RequestException as exc:
+        # The original error text holds the request URL and the key;
+        # "from None" keeps it out of chained tracebacks as well.
+        raise _redacted(exc) from None
 
     data = response.json()
 
     if "observations" not in data:
         raise ValueError(f"Malformed FRED response for {series_id}")
 
-    new_hash = compute_hash(data.get("observations", []))
+    new_hash = compute_hash(_observation_pairs(data.get("observations", [])))
     old_hash = metadata.get("last_hash")
 
     if old_hash == new_hash:
@@ -160,15 +211,7 @@ def fetch_fred_data(series_id):
     with open(filepath, "w") as f:
         json.dump(data, f)
 
-    # Update metadata
-    observations = data.get("observations", [])
-    if observations:
-        latest_date = observations[-1]["date"]
-    else:
-        latest_date = last_observation_date
-
     save_metadata("FRED", series_id, {
-        "last_observation_date": latest_date,
         "last_hash": new_hash,
         "last_updated": datetime.now().isoformat()
     })
@@ -292,7 +335,7 @@ def get_dynamic_ers_url() -> str:
         )
 
     logging.warning(
-        f"Using ERS fallback URL — update _ERS_FALLBACK_URL if this 404s: {_ERS_FALLBACK_URL}",
+        f"Using ERS fallback URL; update _ERS_FALLBACK_URL if this 404s: {_ERS_FALLBACK_URL}",
         extra={"source": "ers", "fallback_url": _ERS_FALLBACK_URL, "status": "using_fallback"},
     )
     return _ERS_FALLBACK_URL

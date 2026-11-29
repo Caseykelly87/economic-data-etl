@@ -1,115 +1,114 @@
 # Exception detection rules for the Knot Shore grocery platform.
 #
-# The value bands carry no day-of-week or seasonal adjustment, so each
-# band has to span a store's natural daily variance over the whole
-# window or it floods false positives on ordinary high-traffic days.
-# The widths below are set from the measured envelope of the canonical
-# negative universe (see each rule's comment), not from round numbers.
-# A future seasonal-baseline rule could replace these static widths with
-# empirical per-store-date expectations and tighten them considerably.
+# How every band below was set (scripts/derive_thresholds.py):
+#   1. Take the store-days the sim did not inject an anomaly into
+#      (5,551 of 5,848 in the canonical data; for yoy_comp the day
+#      364 days earlier must be clean too).
+#   2. Compute the statistic the rule tests, one value per store-day,
+#      per store profile where the rule is per profile.
+#   3. Take its 0.1st and 99.9th percentiles.
+#   4. Set the smallest band of the rule's own shape that holds that
+#      range, rounded outward.
+# So about 0.2% of ordinary store-days fall outside each value band by
+# design, and those flags are unlabelled natural outliers. Reproduce with
+#   python -m src.sim_cli --input-root <sim output> --output-dir <dir>
+#   python scripts/derive_thresholds.py --metrics-dir <dir> --sim-output-root <sim output>
+# on the sim's default output (seed 42, 2024-01-01 to 2025-12-31). The
+# "observed" ranges quoted below are that command's output.
 #
-# Per-profile bands key off dim_stores.trade_area_profile. The three
-# profiles below are the canonical set from the live sim engine seed
-# config — every store_id in dim_stores must be one of these profiles.
+# The value bands carry no day-of-week or seasonal adjustment. Where a
+# band's center is not fixed by the rule (revenue, transactions, yoy),
+# its lower and upper bounds are set independently from their own tails.
+#
+# Per-profile bands key off dim_stores.trade_area_profile; every store
+# in dim_stores must have one of these profiles.
 
 rules:
   revenue_band:
     enabled: true
-    band_pct: 0.60
-    # expected value comes from dim_stores.base_daily_revenue.
-    # Natural total_sales / base_daily_revenue over the negative
-    # universe spans roughly [0.79, 1.58] across the two-year window
-    # (weekend, holiday, and payday peaks drive the high tail). ±0.60
-    # clears that envelope so only gross excursions fire; the old ±0.25
-    # band was the single largest false-positive source.
+    # total_sales / base_daily_revenue, observed [0.750, 1.566]. Each
+    # bound comes from its own tail, so a 50% drop in sales fires.
+    ratio_lower: 0.749
+    ratio_upper: 1.566
 
   labor_pct_band:
     enabled: true
+    # labor_cost_pct per profile, observed:
+    #   suburban-family [0.1021, 0.1191]
+    #   urban-dense     [0.1120, 0.1302]
+    #   value-market    [0.1153, 0.1367]
     bands_by_profile:
-      suburban-family: { center: 0.105, half_width_pp: 0.05 }
-      urban-dense:     { center: 0.115, half_width_pp: 0.05 }
-      value-market:    { center: 0.120, half_width_pp: 0.05 }
+      suburban-family: { center: 0.1106, half_width_pp: 0.0085 }
+      urban-dense:     { center: 0.1211, half_width_pp: 0.0091 }
+      value-market:    { center: 0.1260, half_width_pp: 0.0108 }
 
   avg_ticket_band:
     enabled: true
+    # avg_basket_size per profile, observed:
+    #   suburban-family [36.26, 41.69]
+    #   urban-dense     [26.64, 30.79]
+    #   value-market    [30.31, 35.17]
     bands_by_profile:
-      suburban-family: { center: 38.00, band_pct: 0.20 }
-      urban-dense:     { center: 28.00, band_pct: 0.20 }
-      value-market:    { center: 32.00, band_pct: 0.20 }
+      suburban-family: { center: 38.97, band_pct: 0.070 }
+      urban-dense:     { center: 28.71, band_pct: 0.073 }
+      value-market:    { center: 32.74, band_pct: 0.075 }
 
   transactions_band:
     enabled: true
-    band_pct: 0.45
-    # expected count = dim_stores.base_daily_revenue / avg_ticket_band.center_for_profile.
-    # Natural transaction_count / expected over the negatives spans
-    # roughly [0.78, 1.61] — the same wide envelope as revenue. The high
-    # tail would justify a wider band, but the lower edge is deliberately
-    # held at 0.55 (±0.45) so a store-day whose transactions collapse to
-    # about half of normal still fires; a symmetric band can't both clear
-    # the high tail and keep that sensitivity, which is the kind of
-    # asymmetry a seasonal-baseline rule would resolve. A handful of
-    # genuine high-traffic outliers remain flagged, well within budget.
+    # expected count = base_daily_revenue / avg_ticket_band center for the
+    # store's profile. transaction_count / expected, observed
+    # [0.762, 1.601]; each bound from its own tail.
+    ratio_lower: 0.761
+    ratio_upper: 1.602
 
   yoy_comp:
     enabled: true
-    ratio_lower: 0.55
-    ratio_upper: 1.40
-    # current / T-365 sales ratio. Natural year-over-year ratio over the
-    # negatives spans roughly [0.61, 1.35]; [0.55, 1.40] clears it. The
-    # old [0.85, 1.25] band fired on ordinary year-over-year growth and
-    # was a large false-positive source. Silently skipped when no T-365
-    # row is present in the metrics frame.
+    # total_sales / total_sales on the same weekday 364 days earlier,
+    # observed [0.876, 1.244] over 2,645 clean pairs. Skipped
+    # when no T-364 row exists, so it only evaluates the second year.
+    ratio_lower: 0.876
+    ratio_upper: 1.245
 
-  # Rolling-baseline rule. Unlike the bands above whose expected value
-  # comes from dim_stores or a profile config, this rule learns its
-  # expected value from the prior `window_days` observations for each
-  # store. min_history_days counts PRIOR observations (current row
-  # excluded) — a store's earliest evaluable day is its
-  # (min_history_days + 1)th observation. Rows whose rolling stddev is
-  # zero or NaN are silently skipped (z-score is undefined when recent
-  # history is constant). Severity bucketing reads |z| directly:
-  # info for 2.5 <= |z| < 3, warning for 3 <= |z| < 4, critical for
-  # |z| >= 4.
+  # Rolling baseline: |z| of total_sales against the mean and standard
+  # deviation of the store's previous window_days rows (current row
+  # excluded). Rows with fewer than min_history_days prior rows, or a
+  # zero spread, are skipped. The threshold is the 99.8th percentile of
+  # |z| on clean store-days (the same two-sided 0.1% tails). Severity:
+  # info below 3, warning below 4, critical from 4.
   revenue_zscore_28d:
     enabled: true
     window_days: 28
     min_history_days: 14
-    zscore_threshold: 2.5
+    zscore_threshold: 2.43
 
-  # Structural-integrity rule. Unlike the bands above it does not check a
-  # value against an expected range; it checks the shape of the
-  # department-grain metrics frame. A store-day fires when its department
-  # row count is not expected_row_count, or when a department_id is
-  # repeated within the store-day. Skipped entirely when no department
-  # metrics frame is supplied to the detection run.
+  # Structural rule: a store-day fires when its department row count is
+  # not expected_row_count, or a department_id repeats. No threshold to
+  # derive; the sim always emits 10 departments.
   department_coverage:
     enabled: true
     expected_row_count: 10
     detect_duplicates: true
     severity_level: warning
 
-  # Gross-margin rule. Margin lives only at department grain, so this
-  # rule reads the department frame and fires a store-day when any of its
-  # departments has a gross_margin_pct outside center ± half_width. The
-  # band [0.15, 0.62] sits outside the natural department-margin envelope
-  # (roughly [0.26, 0.55] across the canonical) with headroom on both
-  # sides: nothing legitimate runs below ~15% (that implies COGS above
-  # 85% of net sales) or above ~62%, while the injected outliers sit at
-  # 0.95 (COGS ~5% of net) and negative (COGS exceeding net). Severity
-  # reuses the band ladder via severity_score = distance / half_width.
-  # Skipped entirely when no department frame is supplied.
+  # Department gross_margin_pct, two bands. A department row whose
+  # department has a promotion running that day (promotions.csv, passed
+  # to detect_cli as --promotions-path) is judged against "promotion";
+  # every other row against "regular". Promotions cut margin, down to
+  # below cost for a loss leader, so one band could not tell a routine
+  # promotion from a bad margin. Each band is derived like the others:
+  # per store-day, the lowest and highest margin among that kind of row,
+  # 0.1st percentile of the lows and 99.9th of the highs. Observed:
+  #   regular   [0.2627, 0.5471] over 5,551 store-days -> [0.262, 0.548]
+  #   promotion [-0.1102, 0.5908] over 4,404 store-days -> [-0.111, 0.591]
   gross_margin_band:
     enabled: true
-    center: 0.385
-    half_width: 0.235
+    regular:   { center: 0.4050, half_width: 0.1430 }
+    promotion: { center: 0.2400, half_width: 0.3510 }
 
-  # Cross-grain reconciliation rule. Reads both grains: a store-day fires
-  # when its department net_sales sum differs from the store-grain
-  # total_sales by more than `tolerance` dollars. In clean data the two
-  # grains agree to floating-point precision (largest residual ~1e-11),
-  # and the smallest injected breach is ~$50, so $1.00 absorbs currency
-  # rounding without masking any injected mismatch. Skipped entirely when
-  # no department frame is supplied.
+  # Cross-grain reconciliation: department net_sales must sum to the
+  # store total within tolerance dollars. In clean data the two agree to
+  # floating-point precision; the sim's smallest integrity breach is $50.
+  # No threshold to derive.
   department_reconciliation:
     enabled: true
     tolerance: 1.00

@@ -36,7 +36,7 @@ def test_ensure_tables_is_idempotent(db_engine, sample_observations_df):
 
 
 # ==========================================================
-# upsert_observations — initial insert behaviour
+# upsert_observations: initial insert behaviour
 # Function under test: load.upsert_observations(df, engine) -> dict
 # ==========================================================
 
@@ -87,7 +87,7 @@ def test_upsert_observations_nan_persisted_as_null(db_engine, sample_observation
 
 
 # ==========================================================
-# upsert_observations — upsert / idempotency behaviour
+# upsert_observations: upsert / idempotency behaviour
 # ==========================================================
 
 def test_upsert_observations_no_duplicates_on_identical_rerun(db_engine, sample_observations_df):
@@ -177,3 +177,26 @@ def test_upsert_dim_series_unchanged_on_identical_rerun(db_engine, sample_dim_df
     result = load.upsert_dim_series(sample_dim_df, db_engine)
     assert result["unchanged"] == 3
     assert result["inserted"]  == 0
+
+
+# ==========================================================
+# Incremental watermark
+# ==========================================================
+
+def test_latest_observation_dates_empty_store_has_no_watermark(db_engine):
+    load.ensure_tables_exist(db_engine)
+    assert load.latest_observation_dates(db_engine, "FRED") == {}
+
+
+def test_latest_observation_dates_per_series_and_source(db_engine, sample_observations_df):
+    load.ensure_tables_exist(db_engine)
+    bls = pd.DataFrame({
+        "series_id": ["CUUR0000SA0"], "series_name": ["CPI_URBAN"],
+        "date": pd.to_datetime(["2025-06-01"]), "value": [320.0], "source": ["BLS"],
+    })
+    load.upsert_observations(pd.concat([sample_observations_df, bls]), db_engine)
+
+    assert load.latest_observation_dates(db_engine, "FRED") == {
+        "UNRATE": "2024-02-01",
+        "FEDFUNDS": "2024-01-01",
+    }

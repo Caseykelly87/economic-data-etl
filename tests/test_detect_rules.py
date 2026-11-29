@@ -1,4 +1,4 @@
-"""Tests for src.detect_rules — pure-pandas exception detection rules.
+"""Tests for src.detect_rules: pure-pandas exception detection rules.
 
 Every rule is exercised in isolation with synthetic in-memory frames so
 band edges, severity buckets, and skip behaviors are pinned without
@@ -56,7 +56,7 @@ def _single_store_dim(store_id: int, base: float, profile: str) -> pd.DataFrame:
 
 def _dept_row(d: date, store_id: int, dept_id: int) -> dict:
     """One department_daily_metrics row. Values past the first three
-    columns are filler — the structural rule reads only date, store_id,
+    columns are filler; the structural rule reads only date, store_id,
     and department_id."""
     return {
         "date": d,
@@ -74,6 +74,14 @@ def _dept_df(rows: list[dict]) -> pd.DataFrame:
     df["store_id"] = df["store_id"].astype(np.int64)
     df["department_id"] = df["department_id"].astype(np.int64)
     return df
+
+
+def _promos(*rows: tuple[int, date, date]) -> pd.DataFrame:
+    """Promotions frame: (department_id, start_date, end_date) rows."""
+    return pd.DataFrame(
+        [{"department_id": d, "start_date": s, "end_date": e} for d, s, e in rows],
+        columns=["department_id", "start_date", "end_date"],
+    )
 
 
 def _ten_departments(d: date, store_id: int) -> list[dict]:
@@ -104,7 +112,7 @@ def test_load_rules_config_unknown_profile_raises(tmp_path):
     bad = tmp_path / "bad.yaml"
     bad.write_text(
         "rules:\n"
-        "  revenue_band: { enabled: true, band_pct: 0.25 }\n"
+        "  revenue_band: { enabled: true, ratio_lower: 0.75, ratio_upper: 1.25 }\n"
         "  labor_pct_band:\n"
         "    enabled: true\n"
         "    bands_by_profile:\n"
@@ -124,8 +132,60 @@ def test_load_rules_config_unknown_profile_raises(tmp_path):
     assert "mystery-profile" in str(excinfo.value)
 
 
+def _config_with(tmp_path, rule_block: str):
+    """Write a rules YAML with every rule disabled except ``rule_block``."""
+    others = [r for r in (
+        "revenue_band", "labor_pct_band", "avg_ticket_band", "transactions_band",
+        "yoy_comp", "revenue_zscore_28d", "department_coverage",
+        "gross_margin_band", "department_reconciliation",
+    ) if not rule_block.lstrip().startswith(r + ":")]
+    lines = ["rules:", rule_block] + [f"  {r}: {{ enabled: false }}" for r in others]
+    lines.append("severity: { info_max: 1.0, warning_max: 2.0 }")
+    path = tmp_path / "rules.yaml"
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return path
+
+
+def test_load_rules_config_missing_threshold_key_is_a_config_error(tmp_path):
+    """A typo in a threshold name must surface as DetectionConfigError
+    naming the rule and key, not a KeyError mid-run."""
+    path = _config_with(tmp_path, "  yoy_comp: { enabled: true, ratio_lower: 0.8 }")
+    with pytest.raises(DetectionConfigError) as excinfo:
+        detect_rules.load_rules_config(path)
+    assert excinfo.value.context["rule_id"] == "yoy_comp"
+    assert excinfo.value.context["missing_keys"] == ["ratio_upper"]
+
+
+def test_load_rules_config_missing_profile_band_key_is_a_config_error(tmp_path):
+    path = _config_with(
+        tmp_path,
+        "  avg_ticket_band:\n"
+        "    enabled: true\n"
+        "    bands_by_profile:\n"
+        "      urban-dense: { center: 28.0 }",
+    )
+    with pytest.raises(DetectionConfigError) as excinfo:
+        detect_rules.load_rules_config(path)
+    assert excinfo.value.context["profile"] == "urban-dense"
+    assert excinfo.value.context["missing_keys"] == ["band_pct"]
+
+
+def test_store_whose_profile_has_no_band_stops_detection(
+    sample_dim_stores_df, detection_rules_config
+):
+    """A store with a profile the config does not band would be skipped
+    by the labor, ticket and transactions rules. Detection refuses."""
+    dim = sample_dim_stores_df.copy()
+    dim.loc[dim["store_id"] == 3, "trade_area_profile"] = "rural-highway"
+    rows = [_metric_row(date(2024, 6, 15), 3, 85000.0, 2237, 0.105)]
+    with pytest.raises(DetectionInputError) as excinfo:
+        detect_rules.run_all_rules(_metrics_df(rows), dim, detection_rules_config)
+    assert excinfo.value.context["store_ids"] == [3]
+    assert excinfo.value.context["profiles"] == ["rural-highway"]
+
+
 # ==============================================================================
-# run_all_rules — orchestrator-level invariants
+# run_all_rules: orchestrator-level invariants
 # ==============================================================================
 
 
@@ -224,12 +284,54 @@ def test_revenue_band_in_band_no_flag(sample_dim_stores_df, detection_rules_conf
     assert (result["rule_id"] == "revenue_band").sum() == 0
 
 
+def _revenue_edges(config: dict, base: float = 95000.0) -> tuple[float, float, float]:
+    cfg = config["rules"]["revenue_band"]
+    low, high = base * cfg["ratio_lower"], base * cfg["ratio_upper"]
+    return low, high, (high - low) / 2
+
+
+def test_revenue_band_half_of_expected_revenue_fires(
+    sample_dim_stores_df, detection_rules_config
+):
+    """A store-day at half its base revenue is a 50% collapse and must
+    flag with the configured bounds."""
+    rows = [_metric_row(date(2024, 6, 15), 1, 95000.0 * 0.5, 1250, 0.105)]
+    result = detect_rules.run_all_rules(
+        _metrics_df(rows), sample_dim_stores_df, detection_rules_config
+    )
+    flags = result[result["rule_id"] == "revenue_band"]
+    assert len(flags) == 1
+    low, _, _ = _revenue_edges(detection_rules_config)
+    assert flags["expected_low"].iloc[0] == pytest.approx(low)
+    assert flags["distance_from_band"].iloc[0] == pytest.approx(low - 47500.0)
+
+
+def test_revenue_band_lower_and_upper_bounds_are_independent(sample_dim_stores_df):
+    """ratio_lower and ratio_upper set each edge on its own: 0.80 and 1.60
+    of base 95000 give [76000, 152000]."""
+    cfg = {"rules": {r: {"enabled": False} for r in (
+        "labor_pct_band", "avg_ticket_band", "transactions_band", "yoy_comp",
+        "revenue_zscore_28d", "department_coverage", "gross_margin_band",
+        "department_reconciliation",
+    )}, "severity": {"info_max": 1.0, "warning_max": 2.0}}
+    cfg["rules"]["revenue_band"] = {"enabled": True, "ratio_lower": 0.80, "ratio_upper": 1.60}
+    rows = [
+        _metric_row(date(2024, 6, 15), 1, 75000.0, 1974, 0.105),   # below 76000
+        _metric_row(date(2024, 6, 16), 1, 150000.0, 3947, 0.105),  # inside
+    ]
+    flags = detect_rules.run_all_rules(_metrics_df(rows), sample_dim_stores_df, cfg)
+    assert flags["date"].tolist() == [date(2024, 6, 15)]
+    assert flags["expected_low"].iloc[0] == pytest.approx(76000.0)
+    assert flags["expected_high"].iloc[0] == pytest.approx(152000.0)
+    assert flags["severity_score"].iloc[0] == pytest.approx(1000.0 / 38000.0)
+
+
 def test_revenue_band_just_outside_lower_edge_info_severity(
     sample_dim_stores_df, detection_rules_config
 ):
-    # base 95000, band ±0.60 → lower edge 38000, half_width 57000.
-    # 37000 is 1000 past the edge → score 0.018 → info.
-    rows = [_metric_row(date(2024, 6, 15), 1, 37000.0, 974, 0.105)]
+    # 1000 below the lower edge scores 1000 / half_width, well under 1: info.
+    low, _, _ = _revenue_edges(detection_rules_config)
+    rows = [_metric_row(date(2024, 6, 15), 1, low - 1000.0, 974, 0.105)]
     result = detect_rules.run_all_rules(
         _metrics_df(rows), sample_dim_stores_df, detection_rules_config
     )
@@ -241,31 +343,30 @@ def test_revenue_band_just_outside_lower_edge_info_severity(
 def test_revenue_band_far_outside_critical_severity(
     sample_dim_stores_df, detection_rules_config
 ):
-    # base 95000, band ±0.60 → upper edge 152000, half_width 57000. score > 2
-    # needs distance > 114000, i.e. total_sales > 266000. Use 270000.
-    # (With the wide band the lower edge sits at 38000, so even total_sales
-    # of 0 lands at score 0.67 — only a high-side excursion reaches critical.)
-    rows = [_metric_row(date(2024, 6, 15), 1, 270000.0, 7105, 0.105)]
+    # A score above 2 needs a distance above 2 x half_width past an edge.
+    _, high, half_width = _revenue_edges(detection_rules_config)
+    actual = high + 2 * half_width + 1000.0
+    rows = [_metric_row(date(2024, 6, 15), 1, actual, 7105, 0.105)]
     result = detect_rules.run_all_rules(
         _metrics_df(rows), sample_dim_stores_df, detection_rules_config
     )
     flags = result[result["rule_id"] == "revenue_band"]
     assert len(flags) == 1
     assert flags["severity_level"].iloc[0] == "critical"
-    assert flags["distance_from_band"].iloc[0] > 0
 
 
 def test_revenue_band_actual_above_upper_edge_fires(
     sample_dim_stores_df, detection_rules_config
 ):
-    # base 95000, band ±0.60 → upper edge 152000. 160000 is above → fires.
-    rows = [_metric_row(date(2024, 6, 15), 1, 160000.0, 4210, 0.105)]
+    _, high, _ = _revenue_edges(detection_rules_config)
+    actual = high + 8000.0
+    rows = [_metric_row(date(2024, 6, 15), 1, actual, 4210, 0.105)]
     result = detect_rules.run_all_rules(
         _metrics_df(rows), sample_dim_stores_df, detection_rules_config
     )
     flags = result[result["rule_id"] == "revenue_band"]
     assert len(flags) == 1
-    assert flags["actual_value"].iloc[0] == pytest.approx(160000.0)
+    assert flags["actual_value"].iloc[0] == pytest.approx(actual)
     assert flags["distance_from_band"].iloc[0] == pytest.approx(8000.0)
 
 
@@ -362,7 +463,8 @@ def test_avg_ticket_band_skipped_when_total_sales_zero(
 def test_transactions_band_in_band_no_flag(
     sample_dim_stores_df, detection_rules_config
 ):
-    # store 7: base 55000 / avg_ticket 32 = 1718.75; band ±0.45 → [945, 2490].
+    # store 7 (value-market): expected = base 55000 / that profile's ticket
+    # center; 1581 sits well inside the configured band.
     rows = [_metric_row(date(2024, 6, 15), 7, 50600.0, 1581, 0.120)]
     result = detect_rules.run_all_rules(
         _metrics_df(rows), sample_dim_stores_df, detection_rules_config
@@ -373,7 +475,7 @@ def test_transactions_band_in_band_no_flag(
 def test_transactions_band_below_lower_edge_fires(
     sample_dim_stores_df, detection_rules_config
 ):
-    # store 7 expected 1718.75, band ±0.45 → [945, 2490]. 600 way below.
+    # store 7 expected about 1,726 transactions; 600 is below the band.
     rows = [_metric_row(date(2024, 6, 15), 7, 50600.0, 600, 0.120)]
     result = detect_rules.run_all_rules(
         _metrics_df(rows), sample_dim_stores_df, detection_rules_config
@@ -381,6 +483,26 @@ def test_transactions_band_below_lower_edge_fires(
     flags = result[result["rule_id"] == "transactions_band"]
     assert len(flags) == 1
     assert flags["actual_value"].iloc[0] == pytest.approx(600.0)
+
+
+def test_transactions_band_half_of_expected_transactions_fires(
+    sample_dim_stores_df, detection_rules_config
+):
+    """Store 7 (value-market) at half its expected transaction count
+    flags against the configured lower bound."""
+    cfg = detection_rules_config["rules"]
+    center = cfg["avg_ticket_band"]["bands_by_profile"]["value-market"]["center"]
+    expected = 55000.0 / center
+    actual = round(expected * 0.5)
+    rows = [_metric_row(date(2024, 6, 15), 7, actual * center, actual, 0.120)]
+    result = detect_rules.run_all_rules(
+        _metrics_df(rows), sample_dim_stores_df, detection_rules_config
+    )
+    flags = result[result["rule_id"] == "transactions_band"]
+    assert len(flags) == 1
+    assert flags["expected_low"].iloc[0] == pytest.approx(
+        expected * cfg["transactions_band"]["ratio_lower"]
+    )
 
 
 def test_transactions_band_skipped_when_total_sales_zero(
@@ -398,7 +520,7 @@ def test_transactions_band_skipped_when_total_sales_zero(
 # ==============================================================================
 
 
-def test_yoy_comp_silently_skipped_without_t365_row(
+def test_yoy_comp_silently_skipped_without_prior_year_row(
     sample_dim_stores_df, detection_rules_config
 ):
     rows = [_metric_row(date(2024, 6, 15), 1, 87400.0, 2300, 0.105)]
@@ -408,18 +530,36 @@ def test_yoy_comp_silently_skipped_without_t365_row(
     assert (result["rule_id"] == "yoy_comp").sum() == 0
 
 
+def test_yoy_comp_compares_against_the_same_weekday_last_year(
+    sample_dim_stores_df, detection_rules_config
+):
+    """Retail comps line up weekdays: Saturday 2025-06-14 is compared with
+    Saturday 2024-06-15, 364 days earlier, not with Friday 2024-06-14.
+
+    The Friday row would give an in-range ratio of 1.0; the Saturday row
+    gives 0.5 and fires. Only the Saturday comparison may count.
+    """
+    rows = [
+        _metric_row(date(2024, 6, 14), 1, 50000.0, 1316, 0.105),   # Fri, T-365
+        _metric_row(date(2024, 6, 15), 1, 100000.0, 2632, 0.105),  # Sat, T-364
+        _metric_row(date(2025, 6, 14), 1, 50000.0, 1316, 0.105),   # Sat
+    ]
+    result = detect_rules.run_all_rules(
+        _metrics_df(rows), sample_dim_stores_df, detection_rules_config
+    )
+    flags = result[result["rule_id"] == "yoy_comp"]
+    assert date(2025, 6, 14).weekday() == date(2024, 6, 15).weekday()
+    assert flags["date"].tolist() == [date(2025, 6, 14)]
+    assert flags["actual_value"].iloc[0] == pytest.approx(0.5)
+
+
 def test_yoy_comp_in_range_no_flag(
     sample_dim_stores_df, detection_rules_config
 ):
-    """Same revenue both years → ratio 1.0, in [0.85, 1.25], no flag.
-
-    The pair 2024-06-15 / 2025-06-15 is exactly 365 days apart (no leap
-    day inside that span), so the lookup hits.
-    """
+    """Same revenue on the same weekday a year apart: ratio 1.0, no flag."""
     rows = [
         _metric_row(date(2024, 6, 15), 1, 87400.0, 2300, 0.105),
-        _metric_row(date(2024, 6, 14), 1, 87400.0, 2300, 0.105),  # near miss
-        _metric_row(date(2025, 6, 15), 1, 87400.0, 2300, 0.105),
+        _metric_row(date(2025, 6, 14), 1, 87400.0, 2300, 0.105),
     ]
     result = detect_rules.run_all_rules(
         _metrics_df(rows), sample_dim_stores_df, detection_rules_config
@@ -427,36 +567,20 @@ def test_yoy_comp_in_range_no_flag(
     assert (result["rule_id"] == "yoy_comp").sum() == 0
 
 
-def test_yoy_comp_below_threshold_fires(
-    sample_dim_stores_df, detection_rules_config
-):
-    """Prior 100000, current 50000 → ratio 0.5 < 0.55."""
-    rows = [
-        _metric_row(date(2024, 6, 15), 1, 100000.0, 2632, 0.105),
-        _metric_row(date(2025, 6, 14), 1, 87400.0, 2300, 0.105),
-        _metric_row(date(2025, 6, 15), 1, 50000.0, 1316, 0.105),
-    ]
-    result = detect_rules.run_all_rules(
-        _metrics_df(rows), sample_dim_stores_df, detection_rules_config
-    )
-    flags = result[result["rule_id"] == "yoy_comp"]
-    assert len(flags) == 1
-    assert flags["actual_value"].iloc[0] == pytest.approx(0.5)
-
-
 def test_yoy_comp_above_threshold_fires(
     sample_dim_stores_df, detection_rules_config
 ):
-    """Prior 50000, current 100000 → ratio 2.0 > 1.40."""
+    """Prior 50000, current 100000: ratio 2.0 is above ratio_upper."""
     rows = [
         _metric_row(date(2024, 6, 15), 1, 50000.0, 1316, 0.105),
-        _metric_row(date(2025, 6, 15), 1, 100000.0, 2632, 0.105),
+        _metric_row(date(2025, 6, 14), 1, 100000.0, 2632, 0.105),
     ]
     result = detect_rules.run_all_rules(
         _metrics_df(rows), sample_dim_stores_df, detection_rules_config
     )
     flags = result[result["rule_id"] == "yoy_comp"]
     assert len(flags) == 1
+    assert flags["actual_value"].iloc[0] == pytest.approx(2.0)
 
 
 # ==============================================================================
@@ -471,7 +595,7 @@ def test_department_coverage_ten_distinct_departments_no_flag(
     dept = _dept_df(_ten_departments(date(2024, 6, 15), 1))
     result = detect_rules.run_all_rules(
         sample_metrics_df, sample_dim_stores_df, detection_rules_config,
-        department_metrics_df=dept,
+        department_metrics_df=dept, promotions_df=_promos(),
     )
     assert (result["rule_id"] == "department_coverage").sum() == 0
 
@@ -479,11 +603,11 @@ def test_department_coverage_ten_distinct_departments_no_flag(
 def test_department_coverage_missing_department_fires_warning(
     sample_metrics_df, sample_dim_stores_df, detection_rules_config
 ):
-    """Nine rows — department 10 absent — fires one warning flag."""
+    """Nine rows, department 10 absent, fires one warning flag."""
     rows = [_dept_row(date(2024, 6, 15), 1, dept_id) for dept_id in range(1, 10)]
     result = detect_rules.run_all_rules(
         sample_metrics_df, sample_dim_stores_df, detection_rules_config,
-        department_metrics_df=_dept_df(rows),
+        department_metrics_df=_dept_df(rows), promotions_df=_promos(),
     )
     flags = result[result["rule_id"] == "department_coverage"]
     assert len(flags) == 1
@@ -499,12 +623,12 @@ def test_department_coverage_missing_department_fires_warning(
 def test_department_coverage_duplicate_department_fires_warning(
     sample_metrics_df, sample_dim_stores_df, detection_rules_config
 ):
-    """Eleven rows — department 3 repeated — fires one warning flag."""
+    """Eleven rows, department 3 repeated, fires one warning flag."""
     rows = _ten_departments(date(2024, 6, 15), 1)
     rows.append(_dept_row(date(2024, 6, 15), 1, 3))
     result = detect_rules.run_all_rules(
         sample_metrics_df, sample_dim_stores_df, detection_rules_config,
-        department_metrics_df=_dept_df(rows),
+        department_metrics_df=_dept_df(rows), promotions_df=_promos(),
     )
     flags = result[result["rule_id"] == "department_coverage"]
     assert len(flags) == 1
@@ -526,7 +650,7 @@ def test_department_coverage_duplicate_with_expected_count_still_fires(
     ]
     result = detect_rules.run_all_rules(
         sample_metrics_df, sample_dim_stores_df, detection_rules_config,
-        department_metrics_df=_dept_df(rows),
+        department_metrics_df=_dept_df(rows), promotions_df=_promos(),
     )
     flags = result[result["rule_id"] == "department_coverage"]
     assert len(flags) == 1
@@ -548,7 +672,7 @@ def test_department_coverage_detect_duplicates_disabled_ignores_duplicate(
     ]
     result = detect_rules.run_all_rules(
         sample_metrics_df, sample_dim_stores_df, cfg,
-        department_metrics_df=_dept_df(rows),
+        department_metrics_df=_dept_df(rows), promotions_df=_promos(),
     )
     assert (result["rule_id"] == "department_coverage").sum() == 0
 
@@ -575,7 +699,7 @@ def test_department_coverage_disabled_produces_no_flags(
     rows = [_dept_row(date(2024, 6, 15), 1, dept_id) for dept_id in range(1, 10)]
     result = detect_rules.run_all_rules(
         sample_metrics_df, sample_dim_stores_df, cfg,
-        department_metrics_df=_dept_df(rows),
+        department_metrics_df=_dept_df(rows), promotions_df=_promos(),
     )
     assert (result["rule_id"] == "department_coverage").sum() == 0
 
@@ -587,13 +711,13 @@ def test_department_coverage_flags_only_offending_store_days(
     d1, d2 = date(2024, 6, 15), date(2024, 6, 16)
     rows: list[dict] = []
     rows += _ten_departments(d1, 1)                              # clean
-    rows += [_dept_row(d1, 2, dept) for dept in range(1, 10)]    # 9 — missing
+    rows += [_dept_row(d1, 2, dept) for dept in range(1, 10)]    # 9: missing
     rows += _ten_departments(d2, 1)
-    rows.append(_dept_row(d2, 1, 5))                             # 11 — duplicate
+    rows.append(_dept_row(d2, 1, 5))                             # 11: duplicate
     rows += _ten_departments(d2, 2)                              # clean
     result = detect_rules.run_all_rules(
         sample_metrics_df, sample_dim_stores_df, detection_rules_config,
-        department_metrics_df=_dept_df(rows),
+        department_metrics_df=_dept_df(rows), promotions_df=_promos(),
     )
     flags = result[result["rule_id"] == "department_coverage"]
     fired = set(zip(flags["date"], flags["store_id"].astype(int)))
@@ -607,7 +731,7 @@ def test_department_coverage_output_matches_anomaly_flag_schema(
     rows = [_dept_row(date(2024, 6, 15), 1, dept_id) for dept_id in range(1, 10)]
     result = detect_rules.run_all_rules(
         sample_metrics_df, sample_dim_stores_df, detection_rules_config,
-        department_metrics_df=_dept_df(rows),
+        department_metrics_df=_dept_df(rows), promotions_df=_promos(),
     )
     assert tuple(result.columns) == ANOMALY_FLAG_COLUMNS
     flags = result[result["rule_id"] == "department_coverage"]
@@ -621,115 +745,161 @@ def test_department_coverage_output_matches_anomaly_flag_schema(
 # ==============================================================================
 
 
+D_MARGIN = date(2024, 6, 15)
+
+# Hand-picked bands for the margin tests, independent of the tuned YAML:
+# regular [0.285, 0.485], promotion [-0.100, 0.500].
+_REGULAR = {"center": 0.385, "half_width": 0.10}
+_PROMOTION = {"center": 0.20, "half_width": 0.30}
+
+
+def _margin_config(base: dict) -> dict:
+    cfg = {"rules": {k: dict(v) for k, v in base["rules"].items()},
+           "severity": dict(base["severity"])}
+    cfg["rules"]["gross_margin_band"] = {
+        "enabled": True, "regular": dict(_REGULAR), "promotion": dict(_PROMOTION),
+    }
+    return cfg
+
+
+def _margin_flags(metrics, dim, cfg, dept_rows, promotions):
+    result = detect_rules.run_all_rules(
+        metrics, dim, cfg, department_metrics_df=_dept_df(dept_rows),
+        promotions_df=promotions,
+    )
+    return result[result["rule_id"] == "gross_margin_band"]
+
+
+def test_gross_margin_band_regular_row_uses_the_regular_band(
+    sample_metrics_df, sample_dim_stores_df, detection_rules_config
+):
+    """A department with no active promotion at a 0.20 margin is below the
+    regular lower edge 0.285: one flag, edges and score from that band."""
+    rows = _ten_departments(D_MARGIN, 1)
+    rows[2]["gross_margin_pct"] = 0.20
+    flags = _margin_flags(sample_metrics_df, sample_dim_stores_df,
+                          _margin_config(detection_rules_config), rows, _promos())
+    assert len(flags) == 1
+    flag = flags.iloc[0]
+    assert flag["actual_value"] == pytest.approx(0.20)
+    assert flag["expected_low"] == pytest.approx(0.285)
+    assert flag["expected_high"] == pytest.approx(0.485)
+    assert flag["distance_from_band"] == pytest.approx(0.085)
+    assert flag["severity_score"] == pytest.approx(0.085 / 0.10)
+    assert flag["severity_level"] == "info"
+
+
+def test_gross_margin_band_promoted_row_inside_promotion_band_does_not_flag(
+    sample_metrics_df, sample_dim_stores_df, detection_rules_config
+):
+    """The same 0.20 margin, and even a below-cost -0.05, on a department
+    with an active promotion is a routine promotion: no flag."""
+    rows = _ten_departments(D_MARGIN, 1)
+    rows[2]["gross_margin_pct"] = 0.20
+    rows[5]["gross_margin_pct"] = -0.05
+    promos = _promos((3, D_MARGIN, D_MARGIN), (6, date(2024, 6, 10), date(2024, 6, 20)))
+    flags = _margin_flags(sample_metrics_df, sample_dim_stores_df,
+                          _margin_config(detection_rules_config), rows, promos)
+    assert len(flags) == 0
+
+
+def test_gross_margin_band_promoted_row_below_promotion_band_flags(
+    sample_metrics_df, sample_dim_stores_df, detection_rules_config
+):
+    """-0.25 under an active promotion is 0.15 below the promotion band's
+    lower edge -0.10; the flag carries the promotion band."""
+    rows = _ten_departments(D_MARGIN, 1)
+    rows[2]["gross_margin_pct"] = -0.25
+    flags = _margin_flags(sample_metrics_df, sample_dim_stores_df,
+                          _margin_config(detection_rules_config), rows,
+                          _promos((3, D_MARGIN, D_MARGIN)))
+    assert len(flags) == 1
+    flag = flags.iloc[0]
+    assert flag["expected_low"] == pytest.approx(-0.10)
+    assert flag["expected_high"] == pytest.approx(0.50)
+    assert flag["distance_from_band"] == pytest.approx(0.15)
+    assert flag["severity_score"] == pytest.approx(0.15 / 0.30)
+
+
+def test_gross_margin_band_promotion_matches_department_and_date_range(
+    sample_metrics_df, sample_dim_stores_df, detection_rules_config
+):
+    """A promotion for department 3 ending the day before does not cover
+    the row, and a promotion for department 4 does not cover department 3."""
+    rows = _ten_departments(D_MARGIN, 1)
+    rows[2]["gross_margin_pct"] = 0.20                     # department 3
+    promos = _promos((3, date(2024, 6, 1), date(2024, 6, 14)), (4, D_MARGIN, D_MARGIN))
+    flags = _margin_flags(sample_metrics_df, sample_dim_stores_df,
+                          _margin_config(detection_rules_config), rows, promos)
+    assert len(flags) == 1
+    assert flags.iloc[0]["expected_low"] == pytest.approx(0.285)
+
+
 def test_gross_margin_band_high_outlier_fires_warning(
     sample_metrics_df, sample_dim_stores_df, detection_rules_config
 ):
-    """A department at a 0.95 gross margin — the injected high-margin shape
-    — fires one warning flag for its store-day.
-
-    Business-correctness: the band is center 0.385 ± 0.235, so the upper
-    edge is 0.62. distance = 0.95 - 0.62 = 0.33 and severity_score =
-    0.33 / 0.235 = 1.404, which lands in the warning bucket (1 < score ≤ 2).
-    The fired flag and its hand-computed score are both asserted.
-    """
-    high = 0.385 + 0.235
-    rows = _ten_departments(date(2024, 6, 15), 1)
+    """0.95 on a regular row: 0.465 above the upper edge 0.485, score 4.65,
+    critical."""
+    rows = _ten_departments(D_MARGIN, 1)
     rows[2]["gross_margin_pct"] = 0.95
-    result = detect_rules.run_all_rules(
-        sample_metrics_df, sample_dim_stores_df, detection_rules_config,
-        department_metrics_df=_dept_df(rows),
-    )
-    flags = result[result["rule_id"] == "gross_margin_band"]
+    flags = _margin_flags(sample_metrics_df, sample_dim_stores_df,
+                          _margin_config(detection_rules_config), rows, _promos())
     assert len(flags) == 1
-    flag = flags.iloc[0]
-    assert flag["store_id"] == 1
-    assert flag["actual_value"] == pytest.approx(0.95)
-    assert flag["expected_high"] == pytest.approx(high)
-    assert flag["distance_from_band"] == pytest.approx(0.95 - high)
-    assert flag["severity_score"] == pytest.approx((0.95 - high) / 0.235)
-    assert flag["severity_level"] == "warning"
-
-
-def test_gross_margin_band_negative_margin_fires(
-    sample_metrics_df, sample_dim_stores_df, detection_rules_config
-):
-    """A department at a negative gross margin — the injected
-    COGS-exceeds-sales shape — fires below the band's lower edge.
-
-    Business-correctness: lower edge 0.385 - 0.235 = 0.15. A -0.20 margin
-    sits 0.35 below it; the flag's actual_value and the lower-edge
-    distance are hand-derived from the configured band.
-    """
-    low = 0.385 - 0.235
-    rows = _ten_departments(date(2024, 6, 15), 1)
-    rows[4]["gross_margin_pct"] = -0.20
-    result = detect_rules.run_all_rules(
-        sample_metrics_df, sample_dim_stores_df, detection_rules_config,
-        department_metrics_df=_dept_df(rows),
-    )
-    flags = result[result["rule_id"] == "gross_margin_band"]
-    assert len(flags) == 1
-    flag = flags.iloc[0]
-    assert flag["actual_value"] == pytest.approx(-0.20)
-    assert flag["expected_low"] == pytest.approx(low)
-    assert flag["distance_from_band"] == pytest.approx(low - (-0.20))
-
-
-def test_gross_margin_band_inside_band_no_flag(
-    sample_metrics_df, sample_dim_stores_df, detection_rules_config
-):
-    """Every department inside [0.15, 0.62], including values near both
-    edges, leaves the store-day clean.
-
-    Business-correctness: 0.20 and 0.55 are inside the band, so no margin
-    flag is emitted — confirming the rule does not fire on natural margin
-    variance.
-    """
-    rows = _ten_departments(date(2024, 6, 15), 1)
-    rows[0]["gross_margin_pct"] = 0.20
-    rows[1]["gross_margin_pct"] = 0.55
-    result = detect_rules.run_all_rules(
-        sample_metrics_df, sample_dim_stores_df, detection_rules_config,
-        department_metrics_df=_dept_df(rows),
-    )
-    assert (result["rule_id"] == "gross_margin_band").sum() == 0
+    assert flags.iloc[0]["distance_from_band"] == pytest.approx(0.465)
+    assert flags.iloc[0]["severity_level"] == "critical"
 
 
 def test_gross_margin_band_one_flag_per_store_day_picks_worst(
     sample_metrics_df, sample_dim_stores_df, detection_rules_config
 ):
-    """When two departments are out of band, the store-day yields a single
-    flag carrying the one furthest past an edge.
-
-    Business-correctness: 0.95 sits 0.33 above the upper edge while -0.20
-    sits 0.35 below the lower edge; the larger distance wins, so the flag's
-    actual_value is -0.20 and exactly one flag is emitted for the store-day.
-    """
-    rows = _ten_departments(date(2024, 6, 15), 1)
-    rows[2]["gross_margin_pct"] = 0.95
-    rows[7]["gross_margin_pct"] = -0.20
-    result = detect_rules.run_all_rules(
-        sample_metrics_df, sample_dim_stores_df, detection_rules_config,
-        department_metrics_df=_dept_df(rows),
-    )
-    flags = result[result["rule_id"] == "gross_margin_band"]
+    """A regular row 0.05 below its band and a promoted row 0.10 above its
+    band: one flag, carrying the promoted row (larger distance) and its
+    band's edges."""
+    rows = _ten_departments(D_MARGIN, 1)
+    rows[2]["gross_margin_pct"] = 0.235      # regular, 0.05 below 0.285
+    rows[7]["gross_margin_pct"] = 0.60       # promoted, 0.10 above 0.50
+    flags = _margin_flags(sample_metrics_df, sample_dim_stores_df,
+                          _margin_config(detection_rules_config), rows,
+                          _promos((8, D_MARGIN, D_MARGIN)))
     assert len(flags) == 1
-    assert flags.iloc[0]["actual_value"] == pytest.approx(-0.20)
+    assert flags.iloc[0]["actual_value"] == pytest.approx(0.60)
+    assert flags.iloc[0]["expected_high"] == pytest.approx(0.50)
+
+
+def test_gross_margin_band_without_promotions_frame_raises(
+    sample_metrics_df, sample_dim_stores_df, detection_rules_config
+):
+    """Without promotions every row would be judged against the regular
+    band and routine promotions would flag, so detection refuses."""
+    with pytest.raises(DetectionInputError) as excinfo:
+        detect_rules.run_all_rules(
+            sample_metrics_df, sample_dim_stores_df,
+            _margin_config(detection_rules_config),
+            department_metrics_df=_dept_df(_ten_departments(D_MARGIN, 1)),
+        )
+    assert "promotions" in str(excinfo.value)
 
 
 def test_gross_margin_band_skipped_without_department_frame(
     sample_metrics_df, sample_dim_stores_df, detection_rules_config
 ):
-    """With no department frame supplied the rule contributes nothing —
-    margin lives only at department grain.
-
-    Ceremony: confirms the skip path raises nothing and emits no flag, the
-    same skip contract department_coverage carries.
-    """
+    """With no department frame the department rules contribute nothing."""
     result = detect_rules.run_all_rules(
         sample_metrics_df, sample_dim_stores_df, detection_rules_config,
     )
     assert (result["rule_id"] == "gross_margin_band").sum() == 0
+
+
+def test_load_rules_config_requires_both_margin_bands(tmp_path):
+    path = _config_with(
+        tmp_path,
+        "  gross_margin_band:\n"
+        "    enabled: true\n"
+        "    regular: { center: 0.38, half_width: 0.1 }",
+    )
+    with pytest.raises(DetectionConfigError) as excinfo:
+        detect_rules.load_rules_config(path)
+    assert excinfo.value.context["missing_keys"] == ["promotion"]
 
 
 # ==============================================================================
@@ -764,7 +934,7 @@ def test_department_reconciliation_balanced_no_flag(
     rows = _balanced_departments(date(2024, 6, 15), 1, _STORE_1_TOTAL)
     result = detect_rules.run_all_rules(
         sample_metrics_df, sample_dim_stores_df, detection_rules_config,
-        department_metrics_df=_dept_df(rows),
+        department_metrics_df=_dept_df(rows), promotions_df=_promos(),
     )
     assert (result["rule_id"] == "department_reconciliation").sum() == 0
 
@@ -776,7 +946,7 @@ def test_department_reconciliation_mismatch_beyond_tolerance_fires(
     flag with the residual carried as the distance.
 
     Business-correctness: adding 100.0 to one department makes the
-    department sum 87500.0 against a store total of 87400.0 — a residual of
+    department sum 87500.0 against a store total of 87400.0, a residual of
     100.0, well past the $1.00 tolerance. actual_value carries the
     department sum, expected_low/high the store total, and severity is the
     structural fixed warning.
@@ -785,7 +955,7 @@ def test_department_reconciliation_mismatch_beyond_tolerance_fires(
     rows[0]["net_sales"] += 100.0
     result = detect_rules.run_all_rules(
         sample_metrics_df, sample_dim_stores_df, detection_rules_config,
-        department_metrics_df=_dept_df(rows),
+        department_metrics_df=_dept_df(rows), promotions_df=_promos(),
     )
     flags = result[result["rule_id"] == "department_reconciliation"]
     assert len(flags) == 1
@@ -811,7 +981,7 @@ def test_department_reconciliation_within_tolerance_no_flag(
     rows[0]["net_sales"] += 0.50
     result = detect_rules.run_all_rules(
         sample_metrics_df, sample_dim_stores_df, detection_rules_config,
-        department_metrics_df=_dept_df(rows),
+        department_metrics_df=_dept_df(rows), promotions_df=_promos(),
     )
     assert (result["rule_id"] == "department_reconciliation").sum() == 0
 
@@ -837,16 +1007,16 @@ def test_department_reconciliation_skipped_without_department_frame(
 def test_severity_score_equals_distance_over_band_half_width(
     sample_dim_stores_df, detection_rules_config
 ):
-    # Construct revenue_band breach with known math.
-    # base 95000, band ±0.60 → [38000, 152000], half_width 57000.
-    # actual 30000 → distance 8000 → score 8000/57000 = 0.1404
-    rows = [_metric_row(date(2024, 6, 15), 1, 30000.0, 789, 0.105)]
+    # revenue_band: 8000 below the lower edge scores 8000 / half_width,
+    # with half_width half the distance between the two edges.
+    low, _, half_width = _revenue_edges(detection_rules_config)
+    rows = [_metric_row(date(2024, 6, 15), 1, low - 8000.0, 789, 0.105)]
     result = detect_rules.run_all_rules(
         _metrics_df(rows), sample_dim_stores_df, detection_rules_config
     )
     flag = result[result["rule_id"] == "revenue_band"].iloc[0]
     assert flag["distance_from_band"] == pytest.approx(8000.0)
-    assert flag["severity_score"] == pytest.approx(8000.0 / 57000.0)
+    assert flag["severity_score"] == pytest.approx(8000.0 / half_width)
     assert flag["severity_level"] == "info"
 
 
@@ -940,7 +1110,7 @@ def _alternating_with_target(
     The whole series alternates ``center - half`` / ``center + half`` so
     every interior rolling window is the same (mean=center, std stable),
     and the resulting per-row |z| for non-final days stays under the
-    rule's 2.5 trigger threshold — only the final day fires.
+    rule's trigger threshold; only the final day fires.
     Returns the sales list along with the expected mean and stddev for
     the final day's window so the test can hand-check the flag's
     `expected_low`, `expected_high`, and `severity_score`.
@@ -966,7 +1136,7 @@ class TestRevenueZscore28d:
     Each test computes its expected value(s) from the synthetic input
     (rolling mean, rolling stddev, z-score) and asserts the rule's
     output against that hand-derived expectation. Severity bucket
-    boundaries (2.5 / 3 / 4) are pinned by their own test.
+    boundaries (threshold / 3 / 4) are pinned by their own test.
     """
 
     def test_exactly_three_stddevs_fires_warning_with_score_three(
@@ -1023,7 +1193,7 @@ class TestRevenueZscore28d:
 
     def test_zero_stddev_history_skipped(self, detection_rules_config):
         """A flat 28-day history followed by a different value on day
-        29 fires nothing — z-score is undefined when the prior stddev
+        29 fires nothing; z-score is undefined when the prior stddev
         is zero, and the rule guards against the divide-by-zero rather
         than emitting an infinite-severity flag.
         """
@@ -1040,7 +1210,7 @@ class TestRevenueZscore28d:
     def test_per_store_independent_baselines(self, detection_rules_config):
         """Two stores with independently anomalous final days each fire
         one flag, and each flag's expected baseline matches that
-        store's own rolling history — not the other's.
+        store's own rolling history, not the other's.
 
         Business-correctness: per-store rolling mean and stddev are
         recomputed in the test from each store's own prior window, so
@@ -1080,7 +1250,7 @@ class TestRevenueZscore28d:
     def test_severity_bucket_boundaries(
         self, detection_rules_config, z_multiple, expected_severity,
     ):
-        """The 2.5 / 3 / 4 cutoffs each land in the right bucket.
+        """The threshold / 3 / 4 cutoffs each land in the right bucket.
 
         Business-correctness: target is computed as
         `mean + z_multiple * stddev` and the rule's reported severity

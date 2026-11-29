@@ -1,262 +1,106 @@
-# ETL Testing Notes
+# ETL testing notes
 
-Reference for how this repository's test suite is structured and what "a
-good test" means here. Written for engineers extending the suite, and for
-the downstream repositories (api, portal) that consume the canonical
-parquet artifacts this ETL produces.
+How the suite is organised and what counts as a good test here.
 
-This repository is the first consumer in the data pipeline: the simulation
-engine produces daily CSVs, this ETL ingests and transforms them into
-canonical parquets, and the api serves those parquets. The conventions
-below are inherited from the sim engine's `__TESTING_NOTES.md` and extended
-for the ETL's position in the pipeline.
+## Conventions
 
-## Established patterns
+Plain pytest: function-style tests, fixtures in `tests/conftest.py`,
+`unittest.mock` only for network calls, on-disk CSV trees for the
+grocery pipeline and in-memory SQLite for the warehouse. Run
+`python -m pytest --collect-only -q` for the current test count.
 
-The suite uses plain `pytest` — function-style tests, fixtures defined in
-`tests/conftest.py`, `unittest.mock` for I/O isolation in the macro
-pipeline, and on-disk CSV fixture trees for the grocery pipeline. No custom
-framework, no shared assertion helpers beyond what `pytest` and
-`pandas`/`sqlalchemy` provide.
+Tests are graded with three labels:
 
-Tests are graded into three categories, the shared platform vocabulary:
+- **Business-correctness.** Asserts a value or outcome worked out from
+  the input by hand or from a stated rule, not read off a previous run.
+  Example: `test_cli_parquet_has_target_schema_and_values` checks
+  `avg_basket_size == 87400.00 / 2300` for a row of the input CSV.
+- **Structural.** Asserts shape: columns, dtypes, sort order. A cheap
+  floor next to a value test, not a substitute for one.
+- **Ceremony.** Only checks that nothing raised. Avoided on hot paths.
 
-- **Business-correctness** — asserts specific values that are computable
-  from the inputs independently of the implementation. Example:
-  `test_parse_bls_values_parsed_correctly` asserts that the BLS response's
-  `M01`/`M02`/`M03` observations land on `312.0`/`313.5`/`314.2` in
-  oldest-first order — facts read off the fixture, not off a prior run.
-- **Structural** — asserts shape (types, columns, row counts, value
-  ranges) but not specific values. Useful as an entry-level floor; not
-  sufficient on its own for hot-path code.
-- **Ceremony** — runs code but verifies nothing beyond "it did not raise".
+Recurring techniques: expected values derived from the fixture row,
+cross-grain checks (department sales summing to the store total), and
+SHA-256 comparison of repeat runs for determinism.
 
-Business-correctness is the bar for hot-path code. For an ETL, that has a
-specific meaning: a test of a transform must assert the *transformed
-value*, computed by hand from the input, not merely that a DataFrame of
-the right shape came back. Three techniques recur:
+## Where the hot paths are tested
 
-- **Independently-derived expectations.** Compute the expected value from
-  the source row. `test_cli_parquet_has_target_schema_and_values` asserts
-  `avg_basket_size == 87400.00 / 2300` — the quotient of two columns from
-  the input CSV — rather than snapshotting whatever the transform emitted.
-- **Invariant cross-checks.** Re-derive a field from a different grain and
-  compare. `test_department_transform_and_cross_grain_reconciliation`
-  asserts that the sum of a store's department `net_sales` equals that
-  store's `net_sales_total` in `store_summary.csv`.
-- **Determinism by hashing.** The CLI layers write parquet; repeat runs on
-  identical input are SHA-256-compared (`test_cli_repeat_runs_byte_identical`
-  and the `sim_cli` equivalents).
+**Grocery pipeline**
 
-## Hot-path tests
+- `test_sim_validate.py`: every data quality rule, each by breaking a
+  copy of the happy fixture in one way and asserting exit code 1, the
+  rule name and file in the log, and that nothing was written. Also the
+  deliberate exceptions (repeated department rows and negative
+  department sales and one missing department are accepted; a
+  store-day with no department rows is not), a store missing its first
+  or last day or absent from every file is a gap, and a failed run
+  leaves earlier outputs byte-identical.
+- `test_sim_ingest.py`, `test_sim_ingest_department.py`: the date-tree
+  walk, parsing into typed records, required columns, missing files,
+  and rows whose field count differs from the header.
+- `test_sim_transform.py`, `test_sim_transform_department.py`:
+  `avg_basket_size` with NaN for zero transactions, labor blanked on
+  closed days, sort order, orphan stores.
+- `test_sim_cli.py`: parquet values, byte-identical repeat runs,
+  `dim_stores.parquet`, a dim file missing an output column.
+- `test_detect_rules.py`: each rule's firing and skip conditions with
+  hand-derived values, severity scoring, the same-weekday `yoy_comp`
+  lookup, config validation (missing rule, missing threshold key,
+  unknown profile, a missing margin band), stores whose profile has no
+  band, and promoted department rows judged against the promotion band
+  by department and date range.
+- `test_detect_cli.py`, `test_detect_integration.py`: the anomalous
+  fixture fires its expected `(date, store_id, rule_id)` set, the happy
+  fixture fires nothing, repeat runs are byte-identical, and detection
+  refuses to run without department metrics unless the opt-out is given,
+  or with department metrics but no promotions file.
+- `test_build_canonical_fixtures.py`: the end-to-end build, the
+  detection_quality.json keys the API reads, scored rules judged only
+  on their target anomaly types, value-rule flags counted but never
+  scored, the report text, and that a failing step leaves the existing
+  canonical files byte-identical.
+- `test_derive_thresholds.py`: the band-setting method on hand-built
+  data: injected days excluded, the yoy pair needing both days clean,
+  profile bands, and separate margin bands for promoted and regular
+  rows.
 
-The load-bearing logic and the tests that hold it.
+**Macro pipeline**
 
-**Macro pipeline** (FRED/BLS/ERS APIs → SQLite/Postgres):
+- `test_extract.py`: change detection on `(date, value)` pairs, the
+  watermark sent to FRED, a full fetch when no watermark is given, the
+  FRED key absent from logs and errors, retry and 4xx fast-fail.
+- `test_transform.py`: parsed values for all three sources, missing
+  value markers, BLS ordering and the M13 skip, ERS mapping.
+- `test_load.py`: upsert statistics, NULL handling, idempotent table
+  creation, the per-series watermark query.
+- `test_marts.py`: domain routing, the summary mart, full refresh.
+- `test_main.py`: the pipeline against SQLite with stubbed fetches: one
+  failing FRED series, a failing BLS batch or an empty ERS parse still
+  loads the other sources and exits 1; the second run uses the loaded
+  watermark.
 
-- **Extraction idempotency** — `test_extract.py`. SHA-256 revision
-  detection (`test_compute_hash_*`), incremental fetch from stored
-  metadata (`test_fred_uses_incremental_start_date`), no-change-skips-write
-  and change-creates-snapshot for all three sources, retry/backoff scoped
-  to network errors only (`test_fetch_with_retry_*`).
-- **Transformation** — `test_transform.py`. Value parsing for all three
-  sources (`test_parse_fred_values_parsed_correctly`,
-  `test_parse_bls_values_parsed_correctly`,
-  `test_parse_ers_csv_values_parsed_correctly`), the source-specific
-  missing-value quirks (`.` for FRED, `-` for BLS → `NaN`), BLS
-  most-recent-first → oldest-first normalisation, ERS category mapping and
-  start-year filtering.
-- **Loading** — `test_load.py`. Idempotent upsert with inserted/updated/
-  unchanged stats, `NaN` persisted as SQL `NULL`, and the
-  non-destructiveness of repeat `ensure_tables_exist` calls
-  (`test_ensure_tables_is_idempotent` — `CREATE IF NOT EXISTS`, never
-  `CREATE OR REPLACE`).
-- **Orchestration** — `test_main.py`. Per-phase error isolation (a failed
-  extract must stop the run before transform; a failed transform before
-  load) and the call contract between `run_pipeline` and each stage.
+## Contract tests
 
-**Grocery pipeline** (sim engine CSVs → canonical parquets → detection):
+- `test_sim_engine_contract.py` runs the ETL over a verbatim capture of
+  sim output for 2024-07-01 (`tests/fixtures/sim_engine_contract/`,
+  which also holds the seed-42 `promotions.csv`) and
+  asserts exact values, the cross-grain sum and zero flags on a normal
+  day. A failure after recapturing means the sim's output changed.
+- `test_detect_structural_contract.py` runs the department rules over
+  the committed canonical parquets and pins their flag counts, pins the
+  per-rule counts of the committed `anomaly_flags.parquet`, and requires
+  a fresh detection run over the committed metrics to equal that file.
+  Those constants change whenever the canonical files are regenerated.
+- `test_realism_series_contract.py` pins the BLS series names the sim's
+  realism layer queries.
 
-- **Ingestion** — `test_sim_ingest.py`, `test_sim_ingest_department.py`.
-  The date-tree walker, CSV parsing into typed records, schema validation
-  against the `*_REQUIRED_COLUMNS` contracts, and the schema-vs-
-  reconciliation error distinction.
-- **Store-day transform** — `test_sim_transform.py`. `avg_basket_size`
-  computed as `total_sales / transaction_count` with `NaN` for
-  zero-transaction days, `labor_cost_pct` blanked on closed days,
-  deterministic `(date, store_id)` sort, referential validation against
-  `dim_stores`.
-- **Department-grain transform** — `test_sim_transform_department.py`.
-  Same contract at store-day-department grain, value pass-through, empty
-  input treated as a reconciliation failure.
-- **Canonical output** — `test_sim_cli.py`. Parquet schema and values,
-  byte-identical repeat runs, the always-written `dim_stores.parquet`.
-- **Detection** — `test_detect_rules.py`. The five static-band rules
-  (`revenue_band`, `labor_pct_band`, `avg_ticket_band`,
-  `transactions_band`, `yoy_comp`), severity scoring as
-  `distance_from_band / band_half_width`, and each rule's skip
-  behavior. The same file covers the `revenue_zscore_28d`
-  rolling-baseline rule: it reads `total_sales` per store-day and
-  flags days whose `|z|` against the trailing 28-day mean (current
-  row excluded) is at least 2.5; the test suite pins the
-  hand-derived rolling mean and severity score, the cold-start skip
-  (fewer than 14 prior observations), the zero-stddev skip
-  (degenerate divide-by-zero guard), and the per-store independence
-  of the learned baseline. The same file also covers the
-  `department_coverage` structural-integrity rule: it reads the
-  department-grain frame and flags store-days whose department row
-  count departs from the ten-department baseline or that carry a
-  duplicated `department_id`. Two more department-grain rules live in
-  the same file: `gross_margin_band` flags a store-day when any of its
-  departments has a `gross_margin_pct` outside the configured band
-  (asserted with a hand-built high-margin outlier, a negative margin, an
-  in-band no-fire, and the worst-department selection when two are out of
-  band), and `department_reconciliation` flags a store-day when its
-  department `net_sales` sum diverges from the store-grain `total_sales`
-  by more than the dollar tolerance (asserted with a balanced no-fire, a
-  $100 break that fires, and a sub-dollar break the tolerance absorbs).
-- **Anomaly flagging output** — `test_detect_cli.py`,
-  `test_detect_integration.py`. The anomalous fixture fires its expected
-  `(date, store_id, rule_id)` set; the happy fixture fires nothing; the
-  flags parquet is byte-identical across runs. `test_detect_cli.py` also
-  exercises the `--department-metrics-path` and `--dim-stores-path`
-  inputs that drive the structural rule.
+## Known gaps
 
-Calendar-dimension joining is listed as a platform hot path but is not
-exercised at this layer: `store_daily_metrics` and `department_daily_metrics`
-carry a raw `date` column and no fiscal-calendar fields. Any future
-calendar join would need its own business-correctness coverage.
-
-## Upstream contract tests
-
-`tests/test_sim_engine_contract.py` pins the contract between the sim
-engine's output and the ETL transform. It is the first test file that
-exercises the ETL against genuine upstream data rather than scaffolding.
-
-The fixture lives at `tests/fixtures/sim_engine_contract/` — a verbatim
-capture of the sim engine's realism-applied output for `2024-07-01` (8
-stores, 10 departments each). The sim engine produces byte-identical
-output for a given `(seed, date)`, so a captured slice is a stable input.
-See that directory's `README.md` for provenance and regeneration steps.
-
-The three tests assert:
-
-- **`test_store_day_transform_produces_expected_values`** — the store-day
-  transform yields the exact `total_sales` / `transaction_count` /
-  `labor_cost_pct` from the source CSV and the derived `avg_basket_size`.
-- **`test_department_transform_and_cross_grain_reconciliation`** — the
-  department transform yields the exact per-department values, and each
-  store's department `net_sales` sums to its `net_sales_total`.
-- **`test_detection_produces_no_flags_on_normal_sim_day`** — a normal
-  store-day (empty `anomaly_log`) falls inside every detection band, so
-  the rules engine emits zero flags; a perturbation confirms the engine
-  is live and the zero-flag result is not vacuous.
-
-A failure here after regenerating the fixture means the sim engine's
-output changed in a way the ETL must account for — which is the signal
-the contract test exists to surface.
-
-## Structural-integrity detection
-
-Detection began as five statistical-band rules evaluated at store-day
-grain: each checks whether a value — revenue, labor percentage, average
-ticket, transaction count, year-over-year ratio — falls inside an
-expected band. Those rules never read the department-grain frame, so
-they cannot see irregularities in the *shape* of that data: a store-day
-missing a department's row, or carrying the same `department_id` twice.
-
-The canonical `department_daily_metrics.parquet` carries a known set of
-such store-days — some with nine department rows (one department
-absent), some with eleven (one department duplicated). These are
-upstream simulation engine injections, not an ETL defect, and they pass
-schema validation because each individual row is well-formed. The
-`department_coverage` rule covers that gap. It evaluates one group per
-`(date, store_id)` on the department-grain frame and fires when the row
-count is not the configured `expected_row_count` or when a
-`department_id` repeats.
-
-The contract test for a structural rule has a different shape from the
-band-rule contract. A band rule's contract is "values inside the band
-produce no flag" (`test_sim_engine_contract.py`). A structural rule's
-contract is "the rule fires on the known structural irregularities and
-nowhere else": `test_detect_structural_contract.py` reads the committed
-canonical, asserts the rule fires on exactly the irregular store-days,
-and asserts the missing-department and duplicated-department cases stay
-distinguishable by their flagged row count (9 versus 11). It also pins
-the per-rule flag counts of the committed `anomaly_flags.parquet` — the
-exact figures live as constants at the top of that test file and must be
-updated together with any canonical regeneration. `revenue_band`,
-`labor_pct_band`, and `avg_ticket_band` fire nothing on the canonical
-once the bands are widened to the natural-variance envelope.
-
-## Test categories observed
-
-A test-quality pass graded the suite under the business/structural/
-ceremony split and found it roughly two-thirds business-correctness,
-one-third structural, with a handful of ceremony tests. The pass
-converted seven structural/ceremony tests covering hot-path code into
-business-correctness tests (three macro-transform value checks, two
-grocery-transform checks, the load-idempotency check, the
-canonical-output check) and added three contract tests. Tests added
-since have not been re-graded.
-
-Exact counts are deliberately not recorded here — a number in prose
-goes stale with every added test, and this file previously carried
-several that did. Run `pytest --collect-only -q` for the current
-figure. The structural/business split involves judgment at the margin —
-a row-count assertion and an exact-value assertion sit close together —
-but the direction of travel is what matters: hot-path code earns value
-assertions.
-
-## Known weak areas
-
-Tests left as structural or ceremony, with the reason each was not
-strengthened:
-
-- `test_observability.py::test_default_invocation_runs_without_error` —
-  ceremony. It exercises structlog configuration, which is not a data hot
-  path. A candidate for strengthening or removal in a later pass; left
-  here, matching the sim engine pass's decision on its analogous test.
-- The remaining structural tests are predominantly `returns_dataframe`,
-  `expected_columns`, and dtype guards. Most sit directly beside a
-  business-correctness test of the same function, so they act as a cheap
-  shape floor rather than the primary check. The `*_columns_match_*_schema`
-  tests that compare against a `schemas.py` constant are deliberate
-  schema-contract guards and are worth keeping as written.
-- `test_main.py` orchestration tests that assert only `assert_called_once`
-  (without argument matching) are structural. For an orchestrator whose
-  job is wiring, "the stage was invoked exactly once" is a legitimate
-  contract; the argument-level assertions in the same file carry the
-  business-correctness weight.
-
-No production bugs were discovered while strengthening the targeted
-tests. Every strengthened test passes against the current code.
-
-## For downstream consumers
-
-The api and portal repositories consume this ETL's canonical parquets and
-should carry the same conventions:
-
-- **The canonical parquet is a stable test fixture.** `sim_cli` and
-  `detect_cli` produce byte-identical parquet output for identical input
-  (verified here by SHA-256 comparison). Downstream repos can commit a
-  canonical parquet and treat it as a fixed input, the same way this repo
-  treats captured sim engine output.
-- **Contract testing works layer by layer.** This repo pins the sim engine
-  → ETL contract with `test_sim_engine_contract.py`. The api repo should
-  pin the ETL → api contract the same way: capture a canonical parquet,
-  run it through the api's read path, assert specific served values. The
-  contract is the fixture; a stale-fixture failure is the signal.
-- **Business-correctness means independently-derived expectations.** A
-  test that asserts a served or aggregated value should compute the
-  expectation from the input parquet by hand or from a spec, not snapshot
-  whatever the code currently returns. A snapshot is a regression guard,
-  not a correctness test.
-- **Exclude timestamped artifacts from byte comparisons.** The sim engine's
-  `manifest.json` carries a wall-clock field and is excluded from its
-  determinism check. Any downstream byte-identical assertion must compare
-  data files and exclude metadata that records run time.
-- **The three-category vocabulary** — business-correctness, structural,
-  ceremony — is the shared language for grading test strength across the
-  platform. Hot-path code earns business-correctness tests; structural
-  coverage is acceptable only for non-load-bearing surfaces.
+- Postgres-only SQL (`CREATE SCHEMA`, the date cast in staging) is never
+  executed; every database test uses SQLite.
+- The upsert commits inserts and updates separately; no test covers a
+  crash between them.
+- `test_observability.py::test_default_invocation_runs_without_error`
+  is a ceremony test of logging setup.
+- The `*_returns_dataframe` and column-order tests are structural; each
+  sits next to a value test of the same function.

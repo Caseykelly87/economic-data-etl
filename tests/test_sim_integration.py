@@ -1,8 +1,7 @@
 """Integration tests: sim_ingest + sim_transform composed against real fixtures.
 
-No new logic under test here — these tests prove the two modules
-cooperate correctly across every acceptance scenario before the CLI
-layer (commit 5) is wired.
+No new logic under test here: these tests prove the two modules
+cooperate correctly across every acceptance scenario.
 """
 
 from __future__ import annotations
@@ -15,11 +14,12 @@ from src.exceptions import ReconciliationError, SchemaValidationError
 from src.schemas import STORE_DAILY_METRICS_COLUMNS
 
 
-def test_happy_path_row_count_matches_input(sim_happy_root):
+def test_happy_path_yields_eight_stores_for_each_of_three_days(sim_happy_root):
     records = list(sim_ingest.load_store_summaries(sim_happy_root))
     dim_stores = sim_ingest.load_dim_stores(sim_happy_root)
     result = sim_transform.build_store_daily_metrics(records, dim_stores)
-    assert len(result) == len(records) == 24
+    assert len(result) == 24
+    assert result.groupby("date")["store_id"].nunique().tolist() == [8, 8, 8]
 
 
 def test_happy_path_columns_in_target_order(sim_happy_root):

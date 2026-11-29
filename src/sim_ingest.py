@@ -2,8 +2,8 @@
 
 This module owns every piece of source-format knowledge: where files live,
 how the directory tree is laid out, how CSV rows are parsed, and how type
-coercion is applied. Its public surface is intentionally narrow — two
-functions returning typed records or a DataFrame — so that a future
+coercion is applied. Its public surface is intentionally narrow, two
+functions returning typed records or a DataFrame, so that a future
 alternate-transport adapter (e.g. a Google Sheets reader) can be swapped
 in without any change to downstream ``sim_transform`` or ``sim_cli``.
 """
@@ -171,6 +171,51 @@ def load_dim_stores(root: Path) -> pd.DataFrame:
     return df
 
 
+PROMOTIONS_REQUIRED_COLUMNS: tuple[str, ...] = ("department_id", "start_date", "end_date")
+
+
+def load_promotions(path: Path) -> pd.DataFrame:
+    """Read the sim's ``promotions/promotions.csv``.
+
+    Promotions are chain-wide: one row per department and date range,
+    end date inclusive. Returns ``department_id`` (int) and
+    ``start_date`` / ``end_date`` (``datetime.date``).
+
+    Raises
+    ------
+    SchemaValidationError
+        When the file is missing, lacks a required column, has a date that
+        does not parse, or has a promotion that ends before it starts.
+    """
+    csv_path = Path(path)
+    if not csv_path.is_file():
+        raise SchemaValidationError("promotions.csv not found", path=str(csv_path))
+    df = pd.read_csv(csv_path)
+    missing = [c for c in PROMOTIONS_REQUIRED_COLUMNS if c not in df.columns]
+    if missing:
+        raise SchemaValidationError(
+            "promotions.csv is missing required columns",
+            path=str(csv_path), missing_columns=missing,
+        )
+    try:
+        out = pd.DataFrame({
+            "department_id": df["department_id"].astype(int),
+            "start_date": [date.fromisoformat(str(x)) for x in df["start_date"]],
+            "end_date": [date.fromisoformat(str(x)) for x in df["end_date"]],
+        })
+    except ValueError as exc:
+        raise SchemaValidationError(
+            "unparseable row in promotions.csv", path=str(csv_path), cause=str(exc),
+        ) from exc
+    backwards = out[out["end_date"] < out["start_date"]]
+    if len(backwards):
+        raise SchemaValidationError(
+            "promotion ends before it starts",
+            path=str(csv_path), rows=backwards.index.tolist()[:5],
+        )
+    return out
+
+
 def _read_store_summary(csv_path: Path) -> Iterator[StoreSummaryRecord]:
     """Parse a single store_summary.csv into typed records."""
     with csv_path.open("r", encoding="utf-8", newline="") as f:
@@ -185,7 +230,11 @@ def _read_store_summary(csv_path: Path) -> Iterator[StoreSummaryRecord]:
             )
 
         source_path = str(csv_path)
+        header_len = len(reader.fieldnames or [])
         for row in reader:
+            _check_field_count(
+                row, header_len, source_path, reader.line_num, "store_summary.csv",
+            )
             try:
                 yield StoreSummaryRecord(
                     date=date.fromisoformat(row["date_key"]),
@@ -195,7 +244,7 @@ def _read_store_summary(csv_path: Path) -> Iterator[StoreSummaryRecord]:
                     labor_cost_pct=_parse_optional_float(row["labor_cost_pct"]),
                     source_path=source_path,
                 )
-            except (ValueError, KeyError) as exc:
+            except (ValueError, KeyError, TypeError) as exc:
                 raise SchemaValidationError(
                     "unparseable row in store_summary.csv",
                     path=source_path,
@@ -218,7 +267,11 @@ def _read_department_sales(csv_path: Path) -> Iterator[DepartmentSalesRecord]:
             )
 
         source_path = str(csv_path)
+        header_len = len(reader.fieldnames or [])
         for row in reader:
+            _check_field_count(
+                row, header_len, source_path, reader.line_num, "department_sales.csv",
+            )
             try:
                 yield DepartmentSalesRecord(
                     date=date.fromisoformat(row["date_key"]),
@@ -230,13 +283,35 @@ def _read_department_sales(csv_path: Path) -> Iterator[DepartmentSalesRecord]:
                     gross_margin_pct=float(row["gross_margin_pct"]),
                     source_path=source_path,
                 )
-            except (ValueError, KeyError) as exc:
+            except (ValueError, KeyError, TypeError) as exc:
                 raise SchemaValidationError(
                     "unparseable row in department_sales.csv",
                     path=source_path,
                     row=row,
                     cause=str(exc),
                 ) from exc
+
+
+def _check_field_count(
+    row: dict, header_len: int, path: str, line: int, filename: str,
+) -> None:
+    """Reject a data row whose field count differs from the header.
+
+    csv.DictReader fills missing trailing fields with None and collects
+    extra ones under the key None, so a truncated or padded row would
+    otherwise parse: a cut-off last field becomes NaN, a number cut mid
+    field reads as a smaller number.
+    """
+    if None in row or None in row.values():
+        extra = row.get(None) or []
+        missing = sum(1 for v in row.values() if v is None)
+        raise SchemaValidationError(
+            f"row in {filename} has the wrong field count",
+            path=path,
+            line=line,
+            header_fields=header_len,
+            row_fields=header_len - missing + len(extra),
+        )
 
 
 def _parse_optional_float(raw: str) -> float:

@@ -5,7 +5,7 @@ def parse_fred_observations(data: dict, series_id: str, series_name: str) -> pd.
     """
     Parse a raw FRED API response dict into a normalised DataFrame.
 
-    FRED encodes missing values as the string "." — these are coerced to NaN.
+    FRED encodes missing values as the string "."; these are coerced to NaN.
     Extra FRED metadata fields (realtime_start, realtime_end, etc.) are excluded.
 
     Parameters
@@ -30,13 +30,21 @@ def parse_fred_observations(data: dict, series_id: str, series_name: str) -> pd.
     return df[["series_id", "series_name", "date", "value", "source"]]
 
 
+def _is_monthly_period(period: str) -> bool:
+    """True for BLS monthly periods M01..M12. M13 is the annual average
+    BLS adds to some series; it is not a month and is skipped."""
+    return len(period) == 3 and period[0] == "M" and period[1:].isdigit() \
+        and 1 <= int(period[1:]) <= 12
+
+
 def parse_bls_batch(data: dict, series_map: dict) -> pd.DataFrame:
     """
     Parse a raw BLS API batch response dict into a normalised DataFrame.
 
     BLS returns observations most-recent-first; output is sorted oldest-first.
     The period field (e.g. "M01") is combined with year to produce a date
-    representing the first day of that month.
+    representing the first day of that month. Non-monthly periods (the
+    M13 annual average, quarterly or semiannual codes) are skipped.
 
     Parameters
     ----------
@@ -63,6 +71,7 @@ def parse_bls_batch(data: dict, series_map: dict) -> pd.DataFrame:
                 "source": "BLS",
             }
             for obs in series["data"]
+            if _is_monthly_period(obs["period"])
         ]
         frames.append(pd.DataFrame(rows))
 
@@ -104,7 +113,7 @@ def build_dim_series(
 
 def combine_fact_tables(
     fred_frames: list,
-    bls_frame: pd.DataFrame,
+    bls_frame: pd.DataFrame | None,
     extra_frames: list = None,
 ) -> pd.DataFrame:
     """
@@ -114,7 +123,8 @@ def combine_fact_tables(
     Parameters
     ----------
     fred_frames  : list of DataFrames, one per FRED series (output of parse_fred_observations)
-    bls_frame    : single DataFrame for all BLS series (output of parse_bls_batch)
+    bls_frame    : single DataFrame for all BLS series (output of parse_bls_batch),
+                   or None when BLS was not fetched
     extra_frames : optional list of additional source DataFrames (e.g. ERS)
 
     Returns
@@ -122,7 +132,13 @@ def combine_fact_tables(
     DataFrame with columns: series_id, series_name, date (datetime64), value (float64), source
     Sorted oldest-first by date.
     """
-    all_frames = fred_frames + [bls_frame] + (extra_frames or [])
+    columns = ["series_id", "series_name", "date", "value", "source"]
+    all_frames = [
+        f for f in fred_frames + [bls_frame] + (extra_frames or [])
+        if f is not None and not f.empty
+    ]
+    if not all_frames:
+        return pd.DataFrame(columns=columns)
     return (
         pd.concat(all_frames, ignore_index=True)
         .sort_values("date")
@@ -141,7 +157,7 @@ def parse_ers_csv(data: dict, category_map: dict, start_year: int) -> pd.DataFra
 
     Parameters
     ----------
-    data         : dict with a 'rows' key — list of row dicts as produced by
+    data         : dict with a 'rows' key: list of row dicts as produced by
                    fetch_ers_price_outlook
     category_map : dict mapping raw CSV category strings to series_id strings
                    (e.g. ERS_CATEGORY_MAP from config)

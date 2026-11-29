@@ -1,4 +1,4 @@
-"""Tests for src.sim_transform — pure pandas normalization to target schema.
+"""Tests for src.sim_transform: pure pandas normalization to target schema.
 
 These tests construct all inputs in-memory (no filesystem access) to
 prove the transform has zero source-format dependencies.
@@ -174,16 +174,6 @@ def test_build_avg_basket_size_mixed_zero_and_nonzero():
 # ==========================================================
 
 
-def test_build_row_count_equals_input_count():
-    records = [
-        _record(date(2024, 1, 1), 1, 1000.0, 100),
-        _record(date(2024, 1, 1), 2, 2000.0, 200),
-        _record(date(2024, 1, 2), 1, 1100.0, 110),
-    ]
-    result = sim_transform.build_store_daily_metrics(records, _dim_stores())
-    assert len(result) == 3
-
-
 def test_build_sorts_by_date_then_store_id():
     records = [
         _record(date(2024, 1, 2), 3, 1200.0, 120),
@@ -236,7 +226,7 @@ def test_build_accepts_all_known_store_ids():
 
 
 # ==========================================================
-# Boundary isolation — transform has no filesystem dependencies
+# Boundary isolation: transform has no filesystem dependencies
 # ==========================================================
 
 

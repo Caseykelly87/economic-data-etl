@@ -1,10 +1,10 @@
 """Command-line entry point for exception detection.
 
-Reads ``store_daily_metrics.parquet`` (phase 1 output) plus the store
-reference data, evaluates the detection rules from
-``config/detection_rules.yaml``, and writes ``anomaly_flags.parquet``
-with one row per fired rule. Repeat invocations against identical input
-produce a byte-identical parquet file.
+Reads ``store_daily_metrics.parquet`` and ``department_daily_metrics.parquet``
+(written by ``sim_cli``) plus the store reference data, evaluates the
+nine rules in ``config/detection_rules.yaml``, and writes
+``anomaly_flags.parquet`` with one row per fired rule. Repeat
+invocations against identical input produce a byte-identical file.
 
 The ``dim_stores`` reference data is read either from a sim engine
 output tree (``--sim-output-root``) or from a committed
@@ -12,9 +12,14 @@ output tree (``--sim-output-root``) or from a committed
 The parquet form lets detection re-run against the committed canonical
 artifacts without the upstream sim engine output on hand.
 
-When ``--department-metrics-path`` is supplied the structural
-``department_coverage`` rule additionally evaluates the department-grain
-frame; without it that rule is skipped.
+Three of the nine rules (``department_coverage``, ``gross_margin_band``,
+``department_reconciliation``) need the department-grain frame. Either
+``--department-metrics-path`` or ``--skip-department-rules`` is
+required; the second runs only the six store-day rules and logs a
+warning naming the skipped rules, so a partial run is never silent.
+With department metrics, ``--promotions-path`` (the sim's
+``promotions/promotions.csv``) is required too: ``gross_margin_band``
+judges a department row under an active promotion against its own band.
 
 Exit codes
 ----------
@@ -22,7 +27,8 @@ Exit codes
     Success.
 1
     A :class:`DetectionError` was raised (config malformed, input
-    parquet missing or schema-broken). Unexpected exceptions
+    parquet missing or schema-broken, a store with a trade_area_profile
+    the config has no band for). Unexpected exceptions
     propagate with Python's default nonzero exit, mirroring sim_cli.
 """
 
@@ -36,7 +42,8 @@ from pathlib import Path
 import pandas as pd
 import structlog
 
-from src.detect_rules import load_rules_config, run_all_rules
+from src.atomic_io import write_parquet_atomic
+from src.detect_rules import DEPARTMENT_RULE_IDS, load_rules_config, run_all_rules
 from src.exceptions import (
     DetectionError,
     DetectionInputError,
@@ -44,7 +51,7 @@ from src.exceptions import (
 )
 from src.observability import configure_logging
 from src.schemas import DEPARTMENT_DAILY_METRICS_COLUMNS, STORE_DAILY_METRICS_COLUMNS
-from src.sim_ingest import load_dim_stores
+from src.sim_ingest import load_dim_stores, load_promotions
 
 # Columns run_all_rules dereferences off dim_stores. Narrower than the
 # full dim_stores schema on purpose: detection does not need the rest.
@@ -73,14 +80,31 @@ def build_parser() -> argparse.ArgumentParser:
         required=True,
         help="Path to store_daily_metrics.parquet produced by sim_cli.",
     )
-    parser.add_argument(
+    department_source = parser.add_mutually_exclusive_group(required=True)
+    department_source.add_argument(
         "--department-metrics-path",
         type=Path,
-        default=None,
         help=(
-            "Path to department_daily_metrics.parquet. When supplied, the "
-            "department_coverage structural rule is evaluated; when omitted "
-            "that rule is skipped."
+            "Path to department_daily_metrics.parquet. Needed by "
+            "department_coverage, gross_margin_band and "
+            "department_reconciliation."
+        ),
+    )
+    department_source.add_argument(
+        "--skip-department-rules",
+        action="store_true",
+        help=(
+            "Run only the six store-day rules. The three department rules "
+            "are skipped and a warning is logged."
+        ),
+    )
+    parser.add_argument(
+        "--promotions-path",
+        type=Path,
+        help=(
+            "Path to the sim's promotions/promotions.csv. Required with "
+            "--department-metrics-path: gross_margin_band uses it to tell "
+            "promoted department rows from regular ones."
         ),
     )
     dim_stores_source = parser.add_mutually_exclusive_group(required=True)
@@ -156,7 +180,27 @@ def run(
     sim_output_root: Path | None = None,
     dim_stores_path: Path | None = None,
     department_metrics_path: Path | None = None,
+    skip_department_rules: bool = False,
+    promotions_path: Path | None = None,
 ) -> Path:
+    if department_metrics_path is None and not skip_department_rules:
+        raise DetectionInputError(
+            "department metrics are required unless department rules are "
+            "skipped explicitly",
+            skipped_rules=list(DEPARTMENT_RULE_IDS),
+        )
+    if department_metrics_path is not None and skip_department_rules:
+        raise DetectionInputError(
+            "department metrics were given and department rules were skipped",
+            department_metrics_path=str(department_metrics_path),
+        )
+
+    if department_metrics_path is not None and promotions_path is None:
+        raise DetectionInputError(
+            "department rules need the promotions table (promotions_path)",
+            rule_id="gross_margin_band",
+        )
+
     log.info("loading_rules_config", rules_path=str(rules_path))
     rules_config = load_rules_config(rules_path)
 
@@ -182,7 +226,14 @@ def run(
     log.info("metrics_loaded", row_count=len(metrics_df))
 
     department_metrics_df = None
-    if department_metrics_path is not None:
+    promotions_df = None
+    if skip_department_rules:
+        log.warning(
+            "department_rules_skipped",
+            skipped_rules=list(DEPARTMENT_RULE_IDS),
+            reason="--skip-department-rules",
+        )
+    else:
         log.info(
             "reading_department_metrics_parquet",
             department_metrics_path=str(department_metrics_path),
@@ -195,17 +246,23 @@ def run(
         log.info(
             "department_metrics_loaded", row_count=len(department_metrics_df),
         )
+        try:
+            promotions_df = load_promotions(promotions_path)
+        except SchemaValidationError as exc:
+            raise DetectionInputError(
+                "promotions load failed", path=str(promotions_path), cause=str(exc),
+            ) from exc
+        log.info("promotions_loaded", row_count=len(promotions_df))
 
     flags = run_all_rules(
         metrics_df, dim_stores, rules_config,
         department_metrics_df=department_metrics_df,
+        promotions_df=promotions_df,
     )
 
     log.info("detection_complete", flag_count=len(flags))
 
-    output_dir.mkdir(parents=True, exist_ok=True)
-    output_path = output_dir / OUTPUT_FILENAME
-    flags.to_parquet(output_path, engine="pyarrow", index=False)
+    output_path = write_parquet_atomic(flags, Path(output_dir) / OUTPUT_FILENAME)
     log.info(
         "anomaly_flags_written",
         output_path=str(output_path),
@@ -215,7 +272,10 @@ def run(
 
 
 def main(argv: list[str] | None = None) -> int:
-    args = build_parser().parse_args(argv)
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if args.department_metrics_path is not None and args.promotions_path is None:
+        parser.error("--promotions-path is required with --department-metrics-path")
     if args.verbose:
         os.environ["LOG_LEVEL"] = "debug"
     configure_logging()
@@ -228,6 +288,8 @@ def main(argv: list[str] | None = None) -> int:
             sim_output_root=args.sim_output_root,
             dim_stores_path=args.dim_stores_path,
             department_metrics_path=args.department_metrics_path,
+            skip_department_rules=args.skip_department_rules,
+            promotions_path=args.promotions_path,
         )
     except DetectionError as exc:
         log.error(

@@ -1,4 +1,4 @@
-"""Tests for src.sim_ingest — sim engine source adapter.
+"""Tests for src.sim_ingest: sim engine source adapter.
 
 Exercises the tree walker, CSV parsing, typed record shape, and failure
 modes against the on-disk fixtures under tests/fixtures/sim_engine/.
@@ -17,7 +17,7 @@ from src.exceptions import ReconciliationError, SchemaValidationError
 from src.schemas import StoreSummaryRecord
 
 # ==========================================================
-# load_store_summaries — happy path
+# load_store_summaries: happy path
 # ==========================================================
 
 
@@ -79,7 +79,7 @@ def test_load_store_summaries_covers_all_eight_stores(sim_happy_root):
 
 
 def test_load_store_summaries_values_nonzero(sim_happy_root):
-    """Spot-check a known row — store 1 on 2024-06-15 has net_sales_total 87400.00."""
+    """Spot-check a known row: store 1 on 2024-06-15 has net_sales_total 87400.00."""
     records = list(sim_ingest.load_store_summaries(sim_happy_root))
     match = [
         r for r in records
@@ -91,7 +91,7 @@ def test_load_store_summaries_values_nonzero(sim_happy_root):
 
 
 # ==========================================================
-# load_store_summaries — failure modes
+# load_store_summaries: failure modes
 # ==========================================================
 
 
@@ -159,3 +159,97 @@ def test_load_dim_stores_missing_required_column_raises(tmp_path):
     with pytest.raises(SchemaValidationError) as excinfo:
         sim_ingest.load_dim_stores(tmp_path)
     assert "store_id" in str(excinfo.value)
+
+
+# ==========================================================
+# load_promotions
+# ==========================================================
+
+
+def _write_promotions(tmp_path, text):
+    path = tmp_path / "promotions.csv"
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+def test_load_promotions_parses_dates_and_department(tmp_path):
+    path = _write_promotions(
+        tmp_path,
+        "promo_id,department_id,promo_name,promo_type,discount_pct,start_date,"
+        "end_date,lift_factor\n"
+        "1,9,Winter Event,bundle,0.15,2024-01-17,2024-01-23,1.1\n",
+    )
+    df = sim_ingest.load_promotions(path)
+    assert df.to_dict("records") == [{
+        "department_id": 9,
+        "start_date": pd.Timestamp("2024-01-17").date(),
+        "end_date": pd.Timestamp("2024-01-23").date(),
+    }]
+
+
+def test_load_promotions_missing_file_raises(tmp_path):
+    with pytest.raises(SchemaValidationError, match="promotions.csv not found"):
+        sim_ingest.load_promotions(tmp_path / "promotions.csv")
+
+
+def test_load_promotions_missing_column_raises(tmp_path):
+    path = _write_promotions(tmp_path, "department_id,start_date\n1,2024-01-01\n")
+    with pytest.raises(SchemaValidationError) as excinfo:
+        sim_ingest.load_promotions(path)
+    assert excinfo.value.context["missing_columns"] == ["end_date"]
+
+
+def test_load_promotions_end_before_start_raises(tmp_path):
+    path = _write_promotions(
+        tmp_path, "department_id,start_date,end_date\n3,2024-02-10,2024-02-01\n",
+    )
+    with pytest.raises(SchemaValidationError, match="ends before it starts"):
+        sim_ingest.load_promotions(path)
+
+
+# ==========================================================
+# Rows whose field count differs from the header
+# ==========================================================
+
+_S_HEADER = "date_key,store_id,net_sales_total,transactions_total,labor_cost_pct\n"
+_D_HEADER = (
+    "date_key,store_id,department_id,net_sales,transactions,units_sold,"
+    "gross_margin_pct\n"
+)
+
+
+def _tree_with(tmp_path, summary_rows, department_rows=None):
+    day = tmp_path / "out" / "daily" / "2024" / "06" / "15"
+    day.mkdir(parents=True)
+    (day / "store_summary.csv").write_text(_S_HEADER + summary_rows, encoding="utf-8")
+    (day / "department_sales.csv").write_text(
+        _D_HEADER + (department_rows or ""), encoding="utf-8",
+    )
+    return tmp_path / "out"
+
+
+@pytest.mark.parametrize("bad_row, reason", [
+    ("2024-06-15,1,87400.00,2300\n", "last field missing"),
+    ("2024-06-15,1,87400.00\n", "cut early"),
+    ("2024-06-15,1,87400.00,2300,0.105,extra\n", "extra field"),
+])
+def test_store_summary_row_with_wrong_field_count_is_rejected(tmp_path, bad_row, reason):
+    root = _tree_with(tmp_path, "2024-06-15,2,1000.00,10,0.10\n" + bad_row)
+    with pytest.raises(SchemaValidationError) as excinfo:
+        list(sim_ingest.load_store_summaries(root))
+    assert excinfo.value.context["line"] == 3
+    assert excinfo.value.context["path"].endswith("store_summary.csv")
+    assert "field count" in str(excinfo.value)
+
+
+@pytest.mark.parametrize("bad_row", [
+    "2024-06-15,1,1,1000.00,50,1\n",                 # units cut, margin lost
+    "2024-06-15,1,1,1000.00\n",                       # cut early
+    "2024-06-15,1,1,1000.00,50,120,0.30,0.30\n",      # extra field
+])
+def test_department_row_with_wrong_field_count_is_rejected(tmp_path, bad_row):
+    root = _tree_with(tmp_path, "2024-06-15,1,1000.00,10,0.10\n", bad_row)
+    with pytest.raises(SchemaValidationError) as excinfo:
+        list(sim_ingest.load_department_sales(root))
+    assert excinfo.value.context["line"] == 2
+    assert "field count" in str(excinfo.value)

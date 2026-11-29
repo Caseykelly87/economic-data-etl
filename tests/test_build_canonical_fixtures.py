@@ -100,7 +100,7 @@ class TestBuildCanonicalFixtures:
         df = pd.read_parquet(tmp_path / "store_daily_metrics.parquet")
         # The happy fixture has 24 rows (3 dates x 8 stores)
         assert len(df) == 24
-        # Column count and key columns confirmed by Phase 2 schema
+        # Key columns of the store_daily_metrics schema
         assert "date" in df.columns
         assert "store_id" in df.columns
         assert "total_sales" in df.columns
@@ -145,6 +145,73 @@ class TestBuildCanonicalFixtures:
             cwd=str(REPO_ROOT),
         )
         assert result.returncode != 0
+
+
+class TestAtomicPublish:
+    """The output folder only ever holds files from one complete run."""
+
+    @staticmethod
+    def _build(
+        out: Path, rules_path: Path | None = None, sim_root: Path = HAPPY_FIXTURE,
+    ) -> subprocess.CompletedProcess:
+        cmd = [sys.executable, str(SCRIPT), "--sim-output-root", str(sim_root),
+               "--output-dir", str(out)]
+        if rules_path is not None:
+            cmd += ["--rules-path", str(rules_path)]
+        return subprocess.run(cmd, capture_output=True, text=True, cwd=str(REPO_ROOT))
+
+    @staticmethod
+    def _snapshot(out: Path) -> dict[str, bytes]:
+        return {p.name: p.read_bytes() for p in out.iterdir()}
+
+    def test_failed_step_leaves_existing_files_unchanged(self, tmp_path: Path):
+        out = tmp_path / "canonical"
+        assert self._build(out).returncode == 0
+        (out / "detection_quality.json").write_text("{}", encoding="utf-8")
+        before = self._snapshot(out)
+
+        # A changed sim tree, so sim_cli produces different bytes into
+        # staging; then detect_cli fails on a broken rules file.
+        import shutil
+
+        changed = tmp_path / "changed_sim"
+        shutil.copytree(HAPPY_FIXTURE, changed)
+        summary = changed / "daily" / "2024" / "06" / "15" / "store_summary.csv"
+        summary.write_text(
+            summary.read_text(encoding="utf-8").replace(",87400.00,", ",87401.00,"),
+            encoding="utf-8",
+        )
+        bad_rules = tmp_path / "bad.yaml"
+        bad_rules.write_text("severity: {}\n", encoding="utf-8")
+        result = self._build(out, rules_path=bad_rules, sim_root=changed)
+
+        assert result.returncode != 0
+        assert "detect_cli failed" in result.stderr
+        assert self._snapshot(out) == before
+        assert not any(p.name.startswith(".staging-") for p in out.iterdir())
+
+    def test_success_leaves_only_the_canonical_files(self, tmp_path: Path):
+        out = tmp_path / "canonical"
+        assert self._build(out).returncode == 0
+        assert sorted(p.name for p in out.iterdir()) == [
+            "anomaly_flags.parquet",
+            "department_daily_metrics.parquet",
+            "dim_stores.parquet",
+            "store_daily_metrics.parquet",
+        ]
+
+    def test_stale_detection_quality_is_removed_when_tree_has_no_logs(
+        self, tmp_path: Path,
+    ):
+        # The happy fixture has no anomaly logs, so a detection_quality.json
+        # left from another dataset would sit beside parquets it does not
+        # describe.
+        out = tmp_path / "canonical"
+        out.mkdir()
+        (out / "detection_quality.json").write_text("{}", encoding="utf-8")
+        result = self._build(out)
+        assert result.returncode == 0
+        assert not (out / "detection_quality.json").exists()
 
 
 class TestDetectionQualityJsonShape:
@@ -214,6 +281,9 @@ class TestDetectionQualityJsonShape:
             "false_positives", "negative_universe", "flag_rate",
             "total_flags", "total_metric_rows",
         }
+        expected_top_level |= {
+            "scored_rules", "unscored_rules", "unlabelled_outlier_store_days", "scope",
+        }
         assert expected_top_level.issubset(report.keys()), (
             f"missing top-level keys: {expected_top_level - set(report.keys())}"
         )
@@ -244,3 +314,111 @@ class TestDetectionQualityJsonShape:
         assert "global" in report and "recall" in report["global"]
         assert "false_positive_rate" in report
         assert isinstance(report["by_anomaly_type"], dict)
+
+
+class TestEvaluateDetectionScoring:
+    """Business rules for the scoring itself, on hand-built inputs."""
+
+    @staticmethod
+    def _score(flag_rows, metric_pairs, log_rows):
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location("evaluate_detection", EVALUATE_SCRIPT)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        from datetime import date
+
+        flags = pd.DataFrame(
+            [{"date": date.fromisoformat(d), "store_id": s, "rule_id": r}
+             for d, s, r in flag_rows],
+            columns=["date", "store_id", "rule_id"],
+        )
+        metrics = pd.DataFrame(
+            [{"date": date.fromisoformat(d), "store_id": s} for d, s in metric_pairs]
+        )
+        log = pd.DataFrame(
+            [{"date": date.fromisoformat(d), "store_id": s, "anomaly_type": t}
+             for d, s, t in log_rows]
+        )
+        log["store_id"] = log["store_id"].astype("Int64")
+        return module, module.compute_metrics(flags, metrics, log)
+
+    def test_scored_rules_are_judged_only_on_their_target_types(self):
+        days = [("2024-01-01", 1), ("2024-01-01", 2), ("2024-01-02", 1), ("2024-01-02", 2)]
+        _, report = self._score(
+            flag_rows=[
+                ("2024-01-01", 1, "department_coverage"),        # target type: TP
+                ("2024-01-01", 2, "department_reconciliation"),  # target type: TP
+                ("2024-01-01", 1, "department_reconciliation"),  # injected, other type
+                ("2024-01-02", 2, "gross_margin_band"),          # clean: FP
+            ],
+            metric_pairs=days,
+            log_rows=[("2024-01-01", 1, "missing_department"),
+                      ("2024-01-01", 2, "integrity_breach")],
+        )
+        coverage = report["scored_rules"]["department_coverage"]
+        assert coverage["target_store_days"] == 1
+        assert coverage["true_positives"] == 1
+        assert coverage["recall"] == 1.0
+        recon = report["scored_rules"]["department_reconciliation"]
+        assert recon["true_positives"] == 1
+        assert recon["other_injected_store_days"] == 1
+        assert recon["false_positives"] == 0
+        margin = report["scored_rules"]["gross_margin_band"]
+        assert margin["target_store_days"] == 0
+        assert margin["false_positives"] == 1
+        assert report["global"]["recall"] == 1.0
+        assert report["false_positives"] == 1
+        assert report["negative_universe"] == 2
+
+    def test_value_rule_flags_are_counted_but_never_scored(self):
+        """A value rule landing on an injected day must not raise the
+        scored recall, and its clean-day flags must not raise the scored
+        false-positive rate; they are reported as unlabelled outliers."""
+        _, report = self._score(
+            flag_rows=[
+                ("2024-01-01", 1, "revenue_zscore_28d"),   # injected day
+                ("2024-01-02", 1, "transactions_band"),    # clean day
+            ],
+            metric_pairs=[("2024-01-01", 1), ("2024-01-02", 1)],
+            log_rows=[("2024-01-01", 1, "missing_department")],
+        )
+        assert report["global"]["recall"] == 0.0
+        assert report["false_positive_rate"] == 0.0
+        z = report["unscored_rules"]["revenue_zscore_28d"]
+        assert (z["flagged_store_days"], z["on_injected_store_days"]) == (1, 1)
+        t = report["unscored_rules"]["transactions_band"]
+        assert (t["flagged_store_days"], t["on_clean_store_days"]) == (1, 1)
+        assert report["unscored_rules"]["revenue_band"]["flagged_store_days"] == 0
+        assert report["unlabelled_outlier_store_days"] == 1
+        assert report["scope"]["unscored_rule_ids"] == [
+            "revenue_band", "labor_pct_band", "avg_ticket_band",
+            "transactions_band", "yoy_comp", "revenue_zscore_28d",
+        ]
+
+    def test_json_and_report_say_thresholds_came_from_this_data(self):
+        """The API and portal read the JSON, so the caveat has to be in it,
+        and the printed report repeats the same sentence."""
+        module, report = self._score(
+            flag_rows=[("2024-01-01", 1, "department_coverage")],
+            metric_pairs=[("2024-01-01", 1), ("2024-01-02", 1)],
+            log_rows=[("2024-01-01", 1, "missing_department")],
+        )
+        scope = report["scope"]
+        assert scope["thresholds_derived_from_this_data"] is True
+        assert "same labelled" in scope["limits"]
+        assert "not an estimate of accuracy" in scope["limits"]
+        assert scope["limits"] in module.render_report(report)
+
+    def test_report_text_separates_the_groups_and_scopes_the_floor(self):
+        module, report = self._score(
+            flag_rows=[("2024-01-01", 1, "department_coverage")],
+            metric_pairs=[("2024-01-01", 1), ("2024-01-02", 1)],
+            log_rows=[("2024-01-01", 1, "missing_department")],
+        )
+        text = module.render_report(report)
+        assert "Rules scored against injected anomalies:" in text
+        assert "Rules with nothing to score against" in text
+        assert "Regression floor, scored rules only" in text
+        assert "PASS" not in text
+        assert "\u2014" not in text and "\u2013" not in text

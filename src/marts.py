@@ -6,8 +6,8 @@ layered warehouse: it conforms raw into a typed ``staging`` layer and projects
 that staging layer into the domain marts the API serves
 (``public_analytics.mart_*``).
 
-Why staging is materialized rather than a view: SQLite — the dialect the test
-suite runs on — cannot create a view in one attached database that references
+Why staging is materialized rather than a view: SQLite, the dialect the test
+suite runs on, cannot create a view in one attached database that references
 a table in another ("view ... cannot reference objects in database raw"), so a
 ``staging`` view over ``raw`` is not portable. Materializing keeps one code
 path that the SQLite suite exercises identically to PostgreSQL. Freshness is
@@ -106,7 +106,7 @@ def build_marts(engine) -> dict:
     (domain subsets by series_id), and ``mart_economic_summary`` (latest
     observation for every series).
 
-    Idempotent full refresh — safe to re-run; produces identical marts with
+    Idempotent full refresh: safe to re-run; produces identical marts with
     no row duplication.
 
     Returns

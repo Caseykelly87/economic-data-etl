@@ -2,9 +2,10 @@
 One-time download: USDA Food Environment Atlas
 Filters for St. Louis County (FIPS 29189) and St. Louis City (FIPS 29510).
 
-Outputs (both committed to the repo):
-    data/stl_food_environment.json       — filtered ~50-row data slice
-    data/stl_food_environment_meta.json  — provenance: URL, version, date, row count
+Outputs (under data/, which is git-ignored; nothing in this repository
+reads them):
+    data/stl_food_environment.json       filtered ~50-row data slice
+    data/stl_food_environment_meta.json  provenance: URL, version, date, row count
 
 Run once, or whenever ERS publishes an Atlas update:
     python scripts/download_food_atlas.py
@@ -26,7 +27,7 @@ import pandas as pd
 import requests
 
 # ---------------------------------------------------------------------------
-# Configuration — update _FALLBACK_ATLAS_URL when ERS rotates the file
+# Configuration: update _FALLBACK_ATLAS_URL when ERS rotates the file
 # ---------------------------------------------------------------------------
 
 _DATA_PAGE_URL = (
@@ -75,9 +76,9 @@ def get_atlas_url() -> str:
                 url = raw if raw.startswith("http") else "https://www.ers.usda.gov" + raw
                 print(f"Atlas URL discovered via page scrape: {url}")
                 return url
-        print(f"Discovery page returned HTTP {resp.status_code} — using fallback.")
+        print(f"Discovery page returned HTTP {resp.status_code}; using fallback.")
     except Exception as e:
-        print(f"Discovery failed ({e}) — using fallback.")
+        print(f"Discovery failed ({e}); using fallback.")
 
     if _FALLBACK_ATLAS_URL == "PASTE_ATLAS_XLSX_URL_HERE":
         print(
@@ -117,7 +118,7 @@ def download_and_filter(url: str):
         if sheet not in xl.sheet_names:
             continue
 
-        # Robust Header Detection: Find the row containing 'FIPS'
+        # Header detection: find the row containing 'FIPS'
         temp_df = xl.parse(sheet, nrows=10, header=None)
         header_row = None
         fips_col_idx = None
@@ -136,7 +137,7 @@ def download_and_filter(url: str):
         df = xl.parse(sheet, skiprows=header_row)
         fips_col = df.columns[fips_col_idx]
 
-        # Robust FIPS normalization: handles '29189.0' or '29189'
+        # FIPS normalization: handles '29189.0' or '29189'
         df[fips_col] = (
             pd.to_numeric(df[fips_col], errors='coerce')
             .fillna(0).astype(int).astype(str).str.zfill(5)
@@ -176,7 +177,7 @@ def main():
     with open(_OUTPUT_DATA, "w") as f:
         json.dump(records, f, indent=2)
 
-    # Metadata file — provenance record committed alongside the data
+    # Metadata file: provenance record written alongside the data
     meta = {
         "atlas_source_url": url,
         "atlas_sheet": sheet,

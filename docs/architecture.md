@@ -1,0 +1,163 @@
+# Architecture reference
+
+The README is the short version. This page holds the details: module
+map, data flow, the contracts with the sim engine and the API, the
+macro warehouse tables and the error and logging conventions.
+
+## Module map
+
+| Path | Responsibility |
+|---|---|
+| `src/sim_ingest.py` | Source adapter for the sim tree: directory walk, CSV parsing into typed records, required-column checks. The only module that knows the CSV format. |
+| `src/sim_validate.py` | Data quality rules on the parsed records (row counts against the raw files, dates against folders, unique store-days, no date gaps, non-negative sales and counts). |
+| `src/sim_transform.py` | Records to output frames: orphan `store_id` check, `avg_basket_size`, labor blanked on closed days, deterministic sort. No file access. |
+| `src/sim_cli.py` | Grocery ingest CLI: load, validate, transform, then write the three parquets. |
+| `src/detect_rules.py` | Config loader and validator, the nine rule functions, severity helpers. Pure pandas. |
+| `src/detect_cli.py` | Detection CLI: reads the parquets and the rules YAML, writes `anomaly_flags.parquet`. |
+| `src/atomic_io.py` | Temp-file-then-`os.replace` parquet writer used by both CLIs. |
+| `src/schemas.py` | Column contracts, typed records, `RULE_IDS`, `SEVERITY_LEVELS`, `KNOWN_PROFILES`. |
+| `src/exceptions.py` | `SimIngestError` and `DetectionError` families. |
+| `scripts/build_canonical_fixtures.py` | Runs `sim_cli`, `detect_cli` and the evaluation into a staging folder, then publishes all files. |
+| `scripts/evaluate_detection.py` | Scores the department rules against the sim's `anomaly_log.csv` and counts the value rules' flags as unlabelled outliers. |
+| `scripts/derive_thresholds.py` | Derives every band in the rules YAML from the clean store-days. With the evaluation, the only code that reads the anomaly log. |
+| `src/extract.py` | FRED, BLS and ERS clients: retry with backoff, key redaction, change-detected raw snapshots. |
+| `src/transform.py` | Raw payloads to the long format `series_id, series_name, date, value, source`. |
+| `src/load.py` | Schemas and raw tables (SQLite `ATTACH` per schema, or Postgres schemas), upsert, the FRED watermark query. |
+| `src/marts.py` | Full refresh of the staging table and the four marts in one transaction. |
+| `src/main.py` | Macro pipeline entry point. |
+| `src/config.py` | Paths, env vars, series catalogs, mart routing. |
+| `src/observability.py` | structlog setup shared with stdlib logging. |
+| `scripts/download_food_atlas.py` | One-off download of the USDA Food Environment Atlas for St. Louis County and City. Not used by either pipeline. |
+
+## Grocery data flow
+
+1. `load_dim_stores` reads `dimensions/dim_stores.csv`.
+2. `load_store_summaries` walks `daily/YYYY/MM/DD/` in sorted order and
+   parses every `store_summary.csv`. A missing file, missing column or
+   unparseable cell raises.
+3. `validate_store_summaries` runs the store-grain rules.
+4. `build_store_daily_metrics` renames `net_sales_total` to
+   `total_sales` and `transactions_total` to `transaction_count`,
+   computes `avg_basket_size` (NaN when there are no transactions),
+   blanks `labor_cost_pct` when sales are zero and sorts by
+   `(date, store_id)`.
+5. The same walk, validation and transform run for
+   `department_sales.csv`; duplicate department keys are logged.
+6. Only now are the three parquets written, each through a temp file.
+7. `detect_cli` validates the rules YAML (every rule present, every
+   threshold key present, profiles known), checks the parquet columns,
+   checks every store's profile has a band, reads `promotions.csv` and
+   marks each department row promoted or regular, joins
+   `base_daily_revenue` and `trade_area_profile`, runs the rules and
+   writes the flags sorted by `(date, store_id, rule_id)`.
+8. `build_canonical_fixtures.py` concatenates every
+   `daily/*/*/*/anomaly_log.csv`, runs the evaluation and, if every step
+   passed, moves the staged files into the output folder.
+
+## Input contract (sim engine to ETL)
+
+```
+{root}/daily/{YYYY}/{MM}/{DD}/store_summary.csv
+{root}/daily/{YYYY}/{MM}/{DD}/department_sales.csv
+{root}/daily/{YYYY}/{MM}/{DD}/anomaly_log.csv      read only by the evaluation and threshold scripts
+{root}/dimensions/dim_stores.csv
+{root}/promotions/promotions.csv                   read by detect_cli for gross_margin_band
+```
+
+| File | Columns the ETL requires | Extra columns |
+|---|---|---|
+| `store_summary.csv` | `date_key, store_id, net_sales_total, transactions_total, labor_cost_pct` | ignored |
+| `department_sales.csv` | `date_key, store_id, department_id, net_sales, transactions, units_sold, gross_margin_pct` | ignored |
+| `dim_stores.csv` | `store_id, store_name, address, city, zip, county_fips, trade_area_profile, sqft, open_date, base_daily_revenue` | ignored |
+| `anomaly_log.csv` | `date_key, store_id, anomaly_type` | `department_id, description` unused |
+| `promotions.csv` | `department_id, start_date, end_date` (chain-wide, end inclusive) | ignored |
+
+`trade_area_profile` must be one of `suburban-family`, `urban-dense`,
+`value-market`. Only `labor_cost_pct` may be blank.
+
+## Output contract (ETL to API)
+
+Written to `data/processed/canonical/` and copied byte for byte into
+the API repository's `app/fixtures/`.
+
+| File | Columns (dtype) |
+|---|---|
+| `store_daily_metrics.parquet` | `date` (date32), `store_id` (int64), `total_sales` (float64), `transaction_count` (int64), `avg_basket_size` (float64), `labor_cost_pct` (float64) |
+| `department_daily_metrics.parquet` | `date`, `store_id`, `department_id` (int64), `net_sales`, `transactions` (int64), `units_sold` (int64), `gross_margin_pct` (float64, a fraction) |
+| `dim_stores.parquet` | `store_id`, `store_name`, `address`, `city`, `zip` (int64), `county_fips` (int64), `trade_area_profile`, `sqft` (int64), `open_date` (string `YYYY-MM-DD`), `base_daily_revenue` (float64) |
+| `anomaly_flags.parquet` | `date`, `store_id`, `rule_id`, `actual_value`, `expected_low`, `expected_high`, `distance_from_band`, `severity_score` (float64), `severity_level` (`info`, `warning`, `critical`) |
+| `detection_quality.json` | `global`, `by_anomaly_type`, `false_positive_rate`, `false_positives`, `negative_universe`, `flag_rate`, `total_flags`, `total_metric_rows`, `scored_rules`, `unscored_rules`, `unlabelled_outlier_store_days`, `scope`. `global` and the false-positive keys cover the three scored department rules only; `scope.thresholds_derived_from_this_data` and `scope.limits` state that the bands came from the same labelled data. |
+
+`(date, store_id, department_id)` is not unique in the department
+parquet: the sim's `duplicate_row` anomaly repeats a row exactly, and
+`department_coverage` flags those store-days. String values pass
+through from the sim unchanged (`store_name` included).
+
+## Detection rules
+
+| rule_id | Grain | Fires when | Config keys |
+|---|---|---|---|
+| `revenue_band` | store-day | `total_sales / base_daily_revenue` outside `[ratio_lower, ratio_upper]` | `ratio_lower, ratio_upper` |
+| `labor_pct_band` | store-day | `labor_cost_pct` outside the profile center ± `half_width_pp` | `bands_by_profile.*.{center, half_width_pp}` |
+| `avg_ticket_band` | store-day | `avg_basket_size` outside the profile center ± `band_pct` | `bands_by_profile.*.{center, band_pct}` |
+| `transactions_band` | store-day | `transaction_count / (base_daily_revenue / ticket center)` outside `[ratio_lower, ratio_upper]` | `ratio_lower, ratio_upper` |
+| `yoy_comp` | store-day | sales over sales 364 days earlier (same weekday) outside `[ratio_lower, ratio_upper]` | `ratio_lower, ratio_upper` |
+| `revenue_zscore_28d` | store-day | `|z|` of sales against the prior 28 rows for the store is at least the threshold | `window_days, min_history_days, zscore_threshold` |
+| `department_coverage` | department to store-day | row count is not `expected_row_count`, or a `department_id` repeats | `expected_row_count, detect_duplicates, severity_level` |
+| `gross_margin_band` | department to store-day | any department margin outside its band, `promotion` when the department has a promotion running that day, `regular` otherwise; reports the worst | `regular.{center, half_width}`, `promotion.{center, half_width}` |
+| `department_reconciliation` | both | department `net_sales` sum differs from `total_sales` by more than `tolerance` | `tolerance, severity_level` |
+
+Severity for the band rules and `gross_margin_band`: score =
+distance past the band edge / half-width; `info` up to 1, `warning` up
+to 2, `critical` above. `revenue_zscore_28d` uses `|z|`: `info` below
+3, `warning` below 4, `critical` from 4. The two structural rules emit
+a fixed severity from config. Closed days are skipped by the labor,
+ticket and transactions rules; `yoy_comp` skips days with no row 364
+days earlier; the z-score rule skips rows with fewer than 14 prior rows and
+windows with zero spread. The 28-row window counts rows, not calendar
+days, and mixes weekdays.
+
+## Macro warehouse
+
+| Table | Columns | Key |
+|---|---|---|
+| `raw.fact_economic_observations` | `series_id, series_name, date (TEXT), value, source` | `(series_id, date)` |
+| `raw.dim_series` | `series_id, series_name, source` | `series_id` |
+| `staging.stg_economic_observations` | `series_id, series_name, observation_date, value, source` | `(series_id, observation_date)` |
+| `public_analytics.mart_inflation`, `mart_labor_market`, `mart_gdp` | `series_id, observation_date, series_name, value, source` | `(series_id, observation_date)` |
+| `public_analytics.mart_economic_summary` | `series_id, series_name, source, latest_date, latest_value` | `series_id` |
+
+On SQLite each schema is a sibling database file attached under the
+schema name, so the same SQL runs on both dialects. Staging is a table,
+not a view, because SQLite cannot define a view across attached
+databases. Domain routing is `MART_DOMAINS` in `src/config.py`; every
+series reaches `mart_economic_summary`.
+
+Series: 10 FRED series fetched one request each, 13 BLS series in one
+batch request (including the eight food CPI indexes the sim engine's
+realism layer reads by their `ERS_*` series names), and 8 annual ERS
+food-price forecasts from one CSV whose URL is scraped from the ERS
+landing page. The catalogs are in `src/config.py`.
+
+## Errors
+
+- `SimIngestError`: `SchemaValidationError` (missing column, bad cell,
+  orphan store), `ReconciliationError` (missing file, or the row-count
+  rule), `DataQualityError` (the other validation rules). Every
+  validation error carries `rule` and `path`.
+- `DetectionError`: `DetectionConfigError` (YAML structure, missing
+  rule or key, unknown profile), `DetectionInputError` (missing or
+  broken parquet, orphan store, store profile without a band, missing
+  department metrics without the opt-out, department rules without
+  promotions, a missing or malformed promotions.csv).
+
+Each CLI catches its base class once, logs it and exits 1.
+
+## Logging
+
+`configure_logging()` in `src/observability.py` sets up structlog and
+routes stdlib logging through the same renderer: console output on a
+terminal, one JSON object per line otherwise. `LOG_LEVEL` (default
+`info`) and `LOG_FORMAT` (`console` or `json`) override this. The macro
+pipeline adds `source`, `status`, `stage`, `series_id`, `error` and
+`error_type` fields to its records.

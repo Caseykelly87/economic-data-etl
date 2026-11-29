@@ -266,9 +266,7 @@ def test_fred_change_creates_new_snapshot(temp_dirs, monkeypatch):
 
     files = list(raw_dir.glob("FRED_TEST_SERIES_*.json"))
     assert len(files) == 1  # Same-day overwrite, not a new file
-
-    metadata = extract.load_metadata("FRED", "TEST_SERIES")
-    assert metadata["last_observation_date"] == "2024-02-01"
+    assert len(json.loads(files[0].read_text())["observations"]) == 2
 
 
 def test_fred_no_api_key_raises(monkeypatch):
@@ -292,6 +290,53 @@ def test_fred_http_error_raises(temp_dirs, monkeypatch):
         extract.fetch_fred_data("TEST_SERIES")
 
 
+_SECRET = "s3cr3t-fred-key-value"
+_URL_WITH_KEY = (
+    "https://api.stlouisfed.org/fred/series/observations"
+    f"?series_id=UNRATE&api_key={_SECRET}&file_type=json"
+)
+
+
+@pytest.mark.parametrize("failure", [
+    requests.exceptions.HTTPError(f"500 Server Error: x for url: {_URL_WITH_KEY}"),
+    requests.exceptions.HTTPError(f"400 Client Error: x for url: {_URL_WITH_KEY}"),
+    requests.exceptions.ConnectionError(
+        f"HTTPSConnectionPool: Max retries exceeded with url: {_URL_WITH_KEY}"
+    ),
+])
+def test_fred_key_never_reaches_logs_or_the_raised_error(
+    temp_dirs, monkeypatch, caplog, failure,
+):
+    """requests puts the full URL, query string and api_key included, in
+    its error text. Neither the log records nor the error that reaches
+    the pipeline may carry the key."""
+    monkeypatch.setattr(extract, "FRED_API_KEY", _SECRET)
+    monkeypatch.setattr(extract.time, "sleep", lambda _: None)
+    if isinstance(failure, requests.exceptions.HTTPError):
+        status = 400 if "400" in str(failure) else 500
+        failure.response = MagicMock(status_code=status)
+    mock_get = MagicMock(side_effect=failure)
+    monkeypatch.setattr("requests.get", mock_get)
+
+    with caplog.at_level("DEBUG"):
+        with pytest.raises(type(failure)) as excinfo:
+            extract.fetch_fred_data("UNRATE")
+
+    assert _SECRET not in str(excinfo.value)
+    assert "api_key=REDACTED" in str(excinfo.value)
+    for record in caplog.records:
+        assert _SECRET not in record.getMessage()
+        assert _SECRET not in str(record.__dict__)
+
+
+def test_redact_secrets_masks_query_keys_and_known_values(monkeypatch):
+    monkeypatch.setattr(extract, "BLS_API_KEY", "bls-value-123")
+    text = "url?api_key=abc&registrationkey=def body bls-value-123"
+    assert extract.redact_secrets(text) == (
+        "url?api_key=REDACTED&registrationkey=REDACTED body REDACTED"
+    )
+
+
 def test_fred_malformed_response_raises(temp_dirs, monkeypatch):
     """A FRED response without 'observations' must raise ValueError immediately."""
     monkeypatch.setattr(extract, "FRED_API_KEY", "fake_key")
@@ -304,43 +349,62 @@ def test_fred_malformed_response_raises(temp_dirs, monkeypatch):
         extract.fetch_fred_data("TEST_SERIES")
 
 
-def test_fred_uses_incremental_start_date(temp_dirs, mock_fred_response, monkeypatch):
-    """When prior metadata exists, observation_start should be sent to the API."""
+def test_fred_sends_the_watermark_it_is_given(temp_dirs, mock_fred_response, monkeypatch):
+    """The caller's watermark (latest loaded date) becomes observation_start."""
     monkeypatch.setattr(extract, "FRED_API_KEY", "fake_key")
+    mock_get = MagicMock()
+    mock_get.return_value.json.return_value = mock_fred_response
+    monkeypatch.setattr("requests.get", mock_get)
 
-    # Pre-seed metadata with a known date and a stale hash so the run proceeds
+    extract.fetch_fred_data("TEST_SERIES", observation_start="2024-01-01")
+
+    sent_params = mock_get.call_args.kwargs["params"]
+    assert sent_params.get("observation_start") == "2024-01-01"
+
+
+def test_fred_without_watermark_fetches_full_history_even_with_old_metadata(
+    temp_dirs, mock_fred_response, monkeypatch,
+):
+    """A local metadata file from an earlier run must not narrow the fetch:
+    pointed at an empty database, the pipeline passes no watermark and
+    FRED must be asked for the whole series."""
+    monkeypatch.setattr(extract, "FRED_API_KEY", "fake_key")
     extract.save_metadata("FRED", "TEST_SERIES", {
-        "last_observation_date": "2024-01-01",
-        "last_hash": "old_hash_that_wont_match",
+        "last_observation_date": "2026-04-01",
+        "last_hash": "stale",
     })
-
     mock_get = MagicMock()
     mock_get.return_value.json.return_value = mock_fred_response
     monkeypatch.setattr("requests.get", mock_get)
 
     extract.fetch_fred_data("TEST_SERIES")
 
-    sent_params = mock_get.call_args.kwargs["params"]
-    assert sent_params.get("observation_start") == "2024-01-01"
+    assert "observation_start" not in mock_get.call_args.kwargs["params"]
 
 
-def test_fred_empty_observations_preserves_last_date(temp_dirs, monkeypatch):
-    """Empty observations list must not overwrite the stored last_observation_date."""
+def test_fred_vintage_only_change_does_not_write_a_new_snapshot(temp_dirs, monkeypatch):
+    """Same dates and values with a new realtime_start is not new data."""
+    raw_dir, _ = temp_dirs
     monkeypatch.setattr(extract, "FRED_API_KEY", "fake_key")
-
-    extract.save_metadata("FRED", "TEST_SERIES", {
-        "last_observation_date": "2024-01-01",
-        "last_hash": "stale_hash",
-    })
-
+    first = {"observations": [
+        {"date": "2026-02-01", "value": "4.4", "realtime_start": "2026-03-06",
+         "realtime_end": "2026-03-06"},
+    ]}
+    second = {"observations": [
+        {"date": "2026-02-01", "value": "4.4", "realtime_start": "2026-03-17",
+         "realtime_end": "2026-03-17"},
+    ]}
     mock_get = MagicMock()
-    mock_get.return_value.json.return_value = {"observations": []}
     monkeypatch.setattr("requests.get", mock_get)
 
+    mock_get.return_value.json.return_value = first
     extract.fetch_fred_data("TEST_SERIES")
+    snapshot = next(raw_dir.glob("FRED_TEST_SERIES_*.json"))
+    snapshot.write_text("marker", encoding="utf-8")
 
-    metadata = extract.load_metadata("FRED", "TEST_SERIES")
-    assert metadata["last_observation_date"] == "2024-01-01"
+    mock_get.return_value.json.return_value = second
+    extract.fetch_fred_data("TEST_SERIES")
+    assert snapshot.read_text(encoding="utf-8") == "marker"
 
 
 # ==========================================================
