@@ -124,7 +124,7 @@ small department below zero).
 
 The committed files in `data/processed/canonical/` are built from the
 sim engine's default backfill (seed 42, 2024-01-01 to 2025-12-31,
-bundled realism fixture, engine commit 46e29e5).
+bundled realism fixture, engine commit 3e5769f).
 
 | File | Grain | Rows |
 |---|---|---:|
