@@ -1,0 +1,29 @@
+version: 2
+
+sources:
+  - name: canonical
+    description: >
+      The five canonical files the ETL writes to data/processed/canonical/.
+      DuckDB reads them in place; nothing is copied into the warehouse
+      before staging. KS_CANONICAL_DIR overrides the folder (default:
+      ../data/processed/canonical, relative to warehouse/).
+    meta:
+      external_location: "read_parquet('{{ env_var('KS_CANONICAL_DIR', '../data/processed/canonical') }}/{name}.parquet')"
+    tables:
+      - name: store_daily_metrics
+        description: One row per store per day, from the sim's store_summary.csv files.
+      - name: department_daily_metrics
+        description: >
+          One row per store, day and department, from the sim's
+          department_sales.csv files. Holds the sim's deliberate exact
+          duplicate rows.
+      - name: dim_stores
+        description: The eight stores and their attributes.
+      - name: anomaly_flags
+        description: One row per detection rule firing on a store-day.
+      - name: detection_quality
+        description: >
+          Evaluation summary written by scripts/evaluate_detection.py, read
+          as one JSON document.
+        meta:
+          external_location: "read_text('{{ env_var('KS_CANONICAL_DIR', '../data/processed/canonical') }}/detection_quality.json')"
