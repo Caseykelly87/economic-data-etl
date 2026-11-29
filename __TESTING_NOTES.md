@@ -79,8 +79,8 @@ SHA-256 comparison of repeat runs for determinism.
   schema creation, NaN stored as NULL, a re-run with unchanged rows
   reporting every row unchanged, revisions, the watermark, the date cast
   in staging and repeated mart builds. Marked `postgres`; skipped unless
-  `TEST_DATABASE_URL` names a database whose name contains `test`,
-  because each test drops and recreates the three warehouse schemas. CI
+  `TEST_DATABASE_URL` names a database whose name ends in `_test` or
+  starts with `test_`, because each test drops and recreates the three warehouse schemas. CI
   runs it against a `postgres:16` service container.
 - `test_main.py`: the pipeline against SQLite with stubbed fetches: one
   failing FRED series, a failing BLS batch or an empty ERS parse still

@@ -28,7 +28,7 @@ python -m pytest -q --cov=src --cov-report=term-missing --cov-fail-under=90
 ```
 
 The Postgres tests run when `TEST_DATABASE_URL` names a throwaway
-database whose name contains `test`, for example
+database whose name ends in `_test` or starts with `test_`, for example
 `postgresql+psycopg2://postgres:postgres@localhost:5432/etl_test`; they
 drop and recreate the warehouse schemas in it.
 

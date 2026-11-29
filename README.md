@@ -392,8 +392,8 @@ cd warehouse && dbt build --profiles-dir .
 No test makes a network call: HTTP is stubbed. The macro warehouse tests run
 real SQL on in-memory SQLite, and `tests/test_load_postgres.py` runs the
 load and mart build on a real Postgres. Those Postgres tests are skipped
-unless `TEST_DATABASE_URL` names a database whose name contains `test`,
-so a plain `pytest` needs no database. Docs-only changes do not trigger
+unless `TEST_DATABASE_URL` names a database whose name ends in `_test`
+or starts with `test_`, so a plain `pytest` needs no database. Docs-only changes do not trigger
 CI. See [__TESTING_NOTES.md](__TESTING_NOTES.md) for how the suite is
 organised.
 
