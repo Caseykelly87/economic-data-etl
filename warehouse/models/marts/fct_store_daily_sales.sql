@@ -1,0 +1,47 @@
+-- One row per store-day: net sales with the store's trailing 28-day
+-- average (the day itself and the 27 calendar days before it), so a day
+-- can be read against its recent level.
+with daily as (
+
+    select
+        sales_date,
+        store_id,
+        net_sales,
+        transactions,
+        avg_basket,
+        labor_cost_pct
+    from {{ ref('stg_store_daily_metrics') }}
+
+),
+
+with_trailing as (
+
+    select
+        sales_date,
+        store_id,
+        net_sales,
+        transactions,
+        avg_basket,
+        labor_cost_pct,
+        avg(net_sales) over trailing_28 as trailing_28d_avg_net_sales,
+        count(*) over trailing_28 as trailing_28d_days
+    from daily
+    window trailing_28 as (
+        partition by store_id
+        order by sales_date
+        range between interval 27 days preceding and current row
+    )
+
+)
+
+select
+    sales_date,
+    store_id,
+    net_sales,
+    transactions,
+    avg_basket,
+    labor_cost_pct,
+    cast(round(trailing_28d_avg_net_sales, 2) as decimal(14, 2)) as trailing_28d_avg_net_sales,
+    trailing_28d_days,
+    trailing_28d_days = 28 as has_full_trailing_window
+from with_trailing

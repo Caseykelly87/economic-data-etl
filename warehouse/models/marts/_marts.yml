@@ -1,0 +1,186 @@
+version: 2
+
+models:
+  - name: dim_store
+    description: The store dimension, one row per store.
+    columns:
+      - name: store_id
+        description: Store key.
+        data_tests: [unique, not_null]
+      - name: store_name
+        description: Display name.
+      - name: address
+        description: Street address.
+      - name: city
+        description: City.
+      - name: zip_code
+        description: Five-digit ZIP code, as text.
+      - name: county_fips
+        description: Five-digit county FIPS code, as text.
+      - name: trade_area_profile
+        description: suburban-family, urban-dense or value-market.
+      - name: square_feet
+        description: Sales floor area.
+      - name: open_date
+        description: Date the store opened.
+      - name: base_daily_revenue
+        description: The sim's baseline daily net sales for the store, dollars.
+
+  - name: dim_fiscal_date
+    description: >
+      One row per day in the data window with calendar and fiscal fields.
+      Fiscal year is the ISO week-numbering year; periods follow a 4-4-5
+      week pattern and a 53rd week joins period 12, the same rule as the
+      sim engine's dim_calendar. The window's last days (2025-12-29 to 31)
+      fall in fiscal 2026 period 1, which is therefore partial.
+    columns:
+      - name: calendar_date
+        description: The day.
+        data_tests: [unique, not_null]
+      - name: calendar_year
+        description: Calendar year of the day.
+      - name: calendar_month
+        description: Calendar month of the day, 1 to 12.
+      - name: iso_day_of_week
+        description: 1 (Monday) to 7 (Sunday).
+      - name: fiscal_year
+        description: ISO week-numbering year.
+        data_tests: [not_null]
+      - name: fiscal_week
+        description: ISO week, 1 to 53.
+      - name: fiscal_period
+        description: 4-4-5 period, 1 to 12.
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+                quote: false
+      - name: fiscal_quarter
+        description: Fiscal quarter, 1 to 4, from the period.
+
+  - name: fct_store_daily_sales
+    description: >
+      One row per store-day: net sales, transactions, basket and labor
+      share, with the store's trailing 28-day average net sales. The window
+      is the day and the 27 calendar days before it; the first 27 days of
+      each store have a shorter window, marked by has_full_trailing_window.
+    data_tests:
+      - unique_combination:
+          arguments:
+            columns: [sales_date, store_id]
+    columns:
+      - name: sales_date
+        description: Trading day.
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_fiscal_date')
+                field: calendar_date
+      - name: store_id
+        description: Store key.
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_store')
+                field: store_id
+      - name: net_sales
+        description: Store net sales for the day, dollars.
+        data_tests: [not_null]
+      - name: transactions
+        description: Customer transactions.
+      - name: avg_basket
+        description: Net sales per transaction, dollars.
+      - name: labor_cost_pct
+        description: Labor cost as a fraction of net sales.
+      - name: trailing_28d_avg_net_sales
+        description: Mean daily net sales over the trailing window, dollars.
+        data_tests: [not_null]
+      - name: trailing_28d_days
+        description: Days in the trailing window, 1 to 28.
+      - name: has_full_trailing_window
+        description: True when the trailing window holds all 28 days.
+
+  - name: fct_department_margin_by_fiscal_period
+    description: >
+      One row per fiscal period and department, all stores together. Gross
+      margin dollars are each department-day's net sales times its margin
+      rate, summed; gross_margin_pct is margin dollars over net sales, so it
+      is weighted by sales. Built on deduplicated department rows. Injected
+      margin outliers are included, as they are in the canonical data. The
+      canonical files carry no promotion flag, so this mart does not split
+      promoted from regular sales.
+    data_tests:
+      - unique_combination:
+          arguments:
+            columns: [fiscal_year, fiscal_period, department_id]
+    columns:
+      - name: fiscal_year
+        description: ISO week-numbering year.
+        data_tests: [not_null]
+      - name: fiscal_period
+        description: 4-4-5 period, 1 to 12.
+        data_tests: [not_null]
+      - name: department_id
+        description: Department key, 1 to 10.
+        data_tests: [not_null]
+      - name: first_sales_date
+        description: First day of the period present in the data.
+      - name: last_sales_date
+        description: Last day of the period present in the data.
+      - name: days_in_data
+        description: Days of the period present in the data; short for the partial periods at either end.
+      - name: store_days
+        description: Department-store-day rows rolled up. Lower than days times 8 when a department row is missing.
+      - name: net_sales
+        description: Net sales, dollars.
+        data_tests: [not_null]
+      - name: units_sold
+        description: Units sold.
+      - name: gross_margin
+        description: Gross margin dollars.
+      - name: gross_margin_pct
+        description: Gross margin dollars over net sales.
+
+  - name: fct_anomaly_summary
+    description: >
+      One row per detection rule, store and calendar month with at least one
+      flag. Counts flagged store-days and splits them by severity.
+    data_tests:
+      - unique_combination:
+          arguments:
+            columns: [rule_id, store_id, flag_month]
+    columns:
+      - name: rule_id
+        description: Detection rule.
+        data_tests: [not_null]
+      - name: rule_group
+        description: scored or unscored, from the training figures in detection_quality.json.
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [scored, unscored]
+      - name: store_id
+        description: Store key.
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_store')
+                field: store_id
+      - name: flag_month
+        description: First day of the calendar month.
+        data_tests: [not_null]
+      - name: flag_count
+        description: Store-days the rule flagged for this store in the month.
+      - name: info_count
+        description: Flags at info severity.
+      - name: warning_count
+        description: Flags at warning severity.
+      - name: critical_count
+        description: Flags at critical severity.
+      - name: max_severity_score
+        description: Largest severity score among the flags.
