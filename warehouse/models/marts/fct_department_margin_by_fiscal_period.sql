@@ -60,15 +60,15 @@ by_period as (
 )
 
 select
-    fiscal_year,
-    fiscal_period,
-    department_id,
-    first_sales_date,
-    last_sales_date,
-    days_in_data,
-    store_days,
-    net_sales,
-    units_sold,
-    cast(round(gross_margin, 2) as decimal(14, 2)) as gross_margin,
-    round(gross_margin / nullif(cast(net_sales as double), 0), 4) as gross_margin_pct
+    cast(fiscal_year as integer) as fiscal_year,
+    cast(fiscal_period as integer) as fiscal_period,
+    cast(department_id as integer) as department_id,
+    cast(first_sales_date as date) as first_sales_date,
+    cast(last_sales_date as date) as last_sales_date,
+    cast(days_in_data as integer) as days_in_data,
+    cast(store_days as integer) as store_days,
+    cast(net_sales as decimal(18, 2)) as net_sales,
+    cast(units_sold as bigint) as units_sold,
+    cast(round(gross_margin, 2) as decimal(18, 2)) as gross_margin,
+    cast(round(gross_margin / nullif(cast(net_sales as double), 0), 4) as double) as gross_margin_pct
 from by_period

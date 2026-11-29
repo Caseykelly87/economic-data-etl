@@ -35,13 +35,13 @@ with_trailing as (
 )
 
 select
-    sales_date,
-    store_id,
-    net_sales,
-    transactions,
-    avg_basket,
-    labor_cost_pct,
-    cast(round(trailing_28d_avg_net_sales, 2) as decimal(14, 2)) as trailing_28d_avg_net_sales,
-    trailing_28d_days,
+    cast(sales_date as date) as sales_date,
+    cast(store_id as integer) as store_id,
+    cast(net_sales as decimal(18, 2)) as net_sales,
+    cast(transactions as integer) as transactions,
+    cast(avg_basket as double) as avg_basket,
+    cast(labor_cost_pct as double) as labor_cost_pct,
+    cast(round(trailing_28d_avg_net_sales, 2) as decimal(18, 2)) as trailing_28d_avg_net_sales,
+    cast(trailing_28d_days as integer) as trailing_28d_days,
     trailing_28d_days = 28 as has_full_trailing_window
 from with_trailing

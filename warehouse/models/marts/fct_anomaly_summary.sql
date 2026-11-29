@@ -41,15 +41,15 @@ monthly as (
 )
 
 select
-    monthly.rule_id,
-    rule_groups.rule_group,
-    monthly.store_id,
-    monthly.flag_month,
-    monthly.flag_count,
-    monthly.info_count,
-    monthly.warning_count,
-    monthly.critical_count,
-    monthly.max_severity_score
+    cast(monthly.rule_id as varchar) as rule_id,
+    cast(rule_groups.rule_group as varchar) as rule_group,
+    cast(monthly.store_id as integer) as store_id,
+    cast(monthly.flag_month as date) as flag_month,
+    cast(monthly.flag_count as bigint) as flag_count,
+    cast(monthly.info_count as bigint) as info_count,
+    cast(monthly.warning_count as bigint) as warning_count,
+    cast(monthly.critical_count as bigint) as critical_count,
+    cast(monthly.max_severity_score as double) as max_severity_score
 from monthly
 left join rule_groups
     on monthly.rule_id = rule_groups.rule_id
