@@ -182,7 +182,7 @@ def derive(
         (d, int(s)) in injected for d, s in zip(dept["date"], dept["store_id"])
     ]
     dept["promoted"] = active_promotion_mask(dept, promotions)
-    margin = {}
+    margin: dict[str, dict[str, object] | None] = {}
     for key, promoted in (("regular", False), ("promotion", True)):
         rows = dept[~dept["injected"] & (dept["promoted"] == promoted)]
         g = rows.groupby(["date", "store_id"])["gross_margin_pct"]

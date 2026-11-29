@@ -30,11 +30,13 @@ of what content downstream code emits.
 
 from __future__ import annotations
 
+import io
 import logging
 import os
 import sys
 
 import structlog
+from structlog.typing import Processor
 
 
 def _resolve_level() -> int:
@@ -69,17 +71,18 @@ def configure_logging() -> None:
 
     Called once at startup. Idempotent: calling twice is safe.
     """
-    try:
-        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-    except (AttributeError, ValueError):
-        pass
+    if isinstance(sys.stdout, io.TextIOWrapper):
+        try:
+            sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+        except ValueError:
+            pass
 
     level = _resolve_level()
     output_format = _resolve_format()
 
     timestamper = structlog.processors.TimeStamper(fmt="iso", utc=True)
 
-    shared_processors = [
+    shared_processors: list[Processor] = [
         structlog.contextvars.merge_contextvars,
         structlog.stdlib.add_log_level,
         _add_logger_name_safe,
@@ -90,6 +93,7 @@ def configure_logging() -> None:
         structlog.processors.format_exc_info,
     ]
 
+    renderer: Processor
     if output_format == "json":
         renderer = structlog.processors.JSONRenderer()
     else:

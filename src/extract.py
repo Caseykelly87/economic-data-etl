@@ -55,7 +55,7 @@ def _redacted(exc: requests.exceptions.RequestException):
     return type(exc)(redact_secrets(str(exc)), response=getattr(exc, "response", None))
 
 
-def compute_hash(data: dict) -> str:
+def compute_hash(data: object) -> str:
     """Create SHA256 hash of JSON data for revision detection."""
     encoded = json.dumps(data, sort_keys=True).encode()
     return hashlib.sha256(encoded).hexdigest()
