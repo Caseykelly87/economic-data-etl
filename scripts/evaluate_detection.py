@@ -47,7 +47,8 @@ Report keys
 * ``unlabelled_outlier_store_days``: clean store-days flagged only by
   unscored rules.
 * ``scope``: the injected types present, the two rule lists, the
-  matching unit.
+  matching unit, ``thresholds_derived_from_this_data`` (true) and a
+  one-sentence ``limits`` string, which the printed report repeats.
 * ``total_flags``, ``total_metric_rows``, ``flag_rate``: all rules.
 
 Exit code: 0 when the regression floor for the scored rules holds
@@ -84,6 +85,12 @@ SCORED_RULES: dict[str, tuple[str, ...]] = {
     "gross_margin_band": ("margin_outlier",),
 }
 UNSCORED_RULES: tuple[str, ...] = tuple(r for r in RULE_IDS if r not in SCORED_RULES)
+
+LIMITS = (
+    "The thresholds were derived from this same labelled sim data, with the "
+    "injected store-days excluded, so these figures are a regression check on "
+    "this sim, not an estimate of accuracy on real data."
+)
 
 # Regression floor. Far below what the rules reach on the sim's
 # structural anomalies; it exists to catch a broken rule, not to grade
@@ -214,6 +221,8 @@ def compute_metrics(
             "scored_rule_ids": list(SCORED_RULES),
             "unscored_rule_ids": list(UNSCORED_RULES),
             "global_and_false_positive_rate_cover": "scored_rules",
+            "thresholds_derived_from_this_data": True,
+            "limits": LIMITS,
         },
     }
 
@@ -229,7 +238,8 @@ def render_report(report: dict) -> str:
     g = report["global"]
     types = ", ".join(report["scope"]["injected_anomaly_types"]) or "none"
     lines = ["=" * 72, "Detection scored against the sim's injection log",
-             f"Injected anomaly types: {types}", "=" * 72, "",
+             f"Injected anomaly types: {types}", report["scope"]["limits"],
+             "=" * 72, "",
              "Rules scored against injected anomalies:",
              f"  {'rule':<28}{'targets':>8}{'TP':>6}{'recall':>8}{'FP':>6}{'other':>7}"]
     for rule_id, st in report["scored_rules"].items():

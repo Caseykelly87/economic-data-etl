@@ -396,6 +396,20 @@ class TestEvaluateDetectionScoring:
             "transactions_band", "yoy_comp", "revenue_zscore_28d",
         ]
 
+    def test_json_and_report_say_thresholds_came_from_this_data(self):
+        """The API and portal read the JSON, so the caveat has to be in it,
+        and the printed report repeats the same sentence."""
+        module, report = self._score(
+            flag_rows=[("2024-01-01", 1, "department_coverage")],
+            metric_pairs=[("2024-01-01", 1), ("2024-01-02", 1)],
+            log_rows=[("2024-01-01", 1, "missing_department")],
+        )
+        scope = report["scope"]
+        assert scope["thresholds_derived_from_this_data"] is True
+        assert "same labelled" in scope["limits"]
+        assert "not an estimate of accuracy" in scope["limits"]
+        assert scope["limits"] in module.render_report(report)
+
     def test_report_text_separates_the_groups_and_scopes_the_floor(self):
         module, report = self._score(
             flag_rows=[("2024-01-01", 1, "department_coverage")],
