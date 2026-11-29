@@ -108,13 +108,15 @@ names the rule and the file. Earlier outputs are left as they were.
 | `department_store_days_match_summary` | The store-days in the department files equal those in the store summaries: no store-day without department rows, no department rows without a store row. |
 | `non_negative_sales_and_counts` | Store sales and transactions, and department transactions and units, are present and not negative. |
 
-Parsing also enforces the required columns, typed cells and that every
-`store_id` exists in `dim_stores`.
+Parsing also enforces the required columns, typed cells, a field count
+equal to the header's on every data row, and that every `store_id`
+exists in `dim_stores`.
 
 Two things are deliberately not rejected, because the sim injects them
 and detection is measured on finding them: repeated department rows and
-a single missing department on a store-day that has others. Repeated `(date, store_id, department_id)` keys are
-logged as a warning with the files named. Department `net_sales` may be
+a single missing department on a store-day that has others. Repeated
+`(date, store_id, department_id)` keys are logged as a warning with the
+files named. Department `net_sales` may be
 negative for the same reason (an injected integrity breach can push a
 small department below zero).
 
@@ -129,7 +131,7 @@ bundled realism fixture, engine commit 46e29e5).
 | `store_daily_metrics.parquet` | store-day | 5,848 |
 | `department_daily_metrics.parquet` | store-day-department | 58,421 |
 | `dim_stores.parquet` | store | 8 |
-| `anomaly_flags.parquet` | one row per rule firing on a store-day | 447 |
+| `anomaly_flags.parquet` | one row per rule firing on a store-day | 476 |
 | `detection_quality.json` | evaluation summary | |
 
 Net sales: $225,516,853.87 in 2024, $231,189,103.51 in 2025,
@@ -145,10 +147,10 @@ missing rule, a missing threshold key or an unknown store profile.
 
 | Rule | Fires when | Band |
 |---|---|---|
-| `revenue_band` | daily sales / base revenue is outside the band | 1 ± 0.566 |
+| `revenue_band` | daily sales / base revenue is outside the band | [0.749, 1.566] |
 | `labor_pct_band` | labor cost % is outside the profile band | 0.1106 ± 0.0085, 0.1211 ± 0.0091, 0.1260 ± 0.0108 |
 | `avg_ticket_band` | average basket is outside the profile band | $38.97 ± 7.0%, $28.71 ± 7.3%, $32.74 ± 7.5% |
-| `transactions_band` | transactions / (base revenue / profile ticket center) is outside the band | 1 ± 0.602 |
+| `transactions_band` | transactions / (base revenue / profile ticket center) is outside the band | [0.761, 1.602] |
 | `yoy_comp` | sales / sales on the same weekday 364 days earlier is outside the band | [0.876, 1.245] |
 | `revenue_zscore_28d` | sales are this many standard deviations from the store's previous 28 days | 2.43 |
 | `department_coverage` | a store-day does not have exactly 10 department rows, or repeats a department | |
@@ -173,7 +175,9 @@ One method for every band, in `scripts/derive_thresholds.py`:
 3. Take the 0.1st and 99.9th percentiles (for the z-score rule, the
    99.8th percentile of |z|).
 4. Set the smallest band of the rule's own shape that holds that range,
-   rounded outward.
+   rounded outward. Where the rule does not fix a center (revenue,
+   transactions, yoy) the lower and upper bounds come from their own
+   tails, so a 50% drop in sales or traffic fires.
 
 So about 0.2% of ordinary store-days fall outside each value band by
 design. A department row counts as promoted when `promotions.csv` has
@@ -200,7 +204,11 @@ below the sim's smallest injected breach of $50.
 `scripts/evaluate_detection.py` reads the sim's `anomaly_log.csv`
 (297 injected store-days: 111 `integrity_breach`, 88
 `missing_department`, 69 `margin_outlier`, 29 `duplicate_row`). Nothing
-in `src/` reads it. The report has two parts.
+in `src/` reads it. The thresholds were derived from this same labelled
+data, so `detection_quality.json` carries
+`scope.thresholds_derived_from_this_data: true` and a one-sentence
+`scope.limits`, which the printed report repeats. The report has two
+parts.
 
 **Rules scored against injected anomalies.** Only the three department
 rules have an injected counterpart. Each is judged on the types it
@@ -226,14 +234,14 @@ the store-day happened to be injected:
 
 | Rule | Flagged store-days | Clean | Injected |
 |---|---:|---:|---:|
-| `revenue_band` | 6 | 6 | 0 |
+| `revenue_band` | 19 | 12 | 7 |
 | `labor_pct_band` | 64 | 11 | 53 |
 | `avg_ticket_band` | 10 | 10 | 0 |
-| `transactions_band` | 6 | 6 | 0 |
+| `transactions_band` | 22 | 12 | 10 |
 | `yoy_comp` | 18 | 12 | 6 |
 | `revenue_zscore_28d` | 19 | 11 | 8 |
 
-53 clean store-days are flagged only by these rules. All 53 labor flags
+61 clean store-days are flagged only by these rules. All 53 labor flags
 on injected days are missing-department days: the sim drops a
 department's sales and recomputes labor cost % against the lower total,
 which pushes it above the band.

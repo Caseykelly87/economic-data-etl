@@ -86,7 +86,7 @@ the API repository's `app/fixtures/`.
 | `department_daily_metrics.parquet` | `date`, `store_id`, `department_id` (int64), `net_sales`, `transactions` (int64), `units_sold` (int64), `gross_margin_pct` (float64, a fraction) |
 | `dim_stores.parquet` | `store_id`, `store_name`, `address`, `city`, `zip` (int64), `county_fips` (int64), `trade_area_profile`, `sqft` (int64), `open_date` (string `YYYY-MM-DD`), `base_daily_revenue` (float64) |
 | `anomaly_flags.parquet` | `date`, `store_id`, `rule_id`, `actual_value`, `expected_low`, `expected_high`, `distance_from_band`, `severity_score` (float64), `severity_level` (`info`, `warning`, `critical`) |
-| `detection_quality.json` | `global`, `by_anomaly_type`, `false_positive_rate`, `false_positives`, `negative_universe`, `flag_rate`, `total_flags`, `total_metric_rows`, `scored_rules`, `unscored_rules`, `unlabelled_outlier_store_days`, `scope`. `global` and the false-positive keys cover the three scored department rules only. |
+| `detection_quality.json` | `global`, `by_anomaly_type`, `false_positive_rate`, `false_positives`, `negative_universe`, `flag_rate`, `total_flags`, `total_metric_rows`, `scored_rules`, `unscored_rules`, `unlabelled_outlier_store_days`, `scope`. `global` and the false-positive keys cover the three scored department rules only; `scope.thresholds_derived_from_this_data` and `scope.limits` state that the bands came from the same labelled data. |
 
 `(date, store_id, department_id)` is not unique in the department
 parquet: the sim's `duplicate_row` anomaly repeats a row exactly, and
@@ -97,10 +97,10 @@ through from the sim unchanged (`store_name` included).
 
 | rule_id | Grain | Fires when | Config keys |
 |---|---|---|---|
-| `revenue_band` | store-day | `total_sales` outside `base_daily_revenue` ± `band_pct` | `band_pct` |
+| `revenue_band` | store-day | `total_sales / base_daily_revenue` outside `[ratio_lower, ratio_upper]` | `ratio_lower, ratio_upper` |
 | `labor_pct_band` | store-day | `labor_cost_pct` outside the profile center ± `half_width_pp` | `bands_by_profile.*.{center, half_width_pp}` |
 | `avg_ticket_band` | store-day | `avg_basket_size` outside the profile center ± `band_pct` | `bands_by_profile.*.{center, band_pct}` |
-| `transactions_band` | store-day | `transaction_count` outside `base_daily_revenue / ticket center` ± `band_pct` | `band_pct` |
+| `transactions_band` | store-day | `transaction_count / (base_daily_revenue / ticket center)` outside `[ratio_lower, ratio_upper]` | `ratio_lower, ratio_upper` |
 | `yoy_comp` | store-day | sales over sales 364 days earlier (same weekday) outside `[ratio_lower, ratio_upper]` | `ratio_lower, ratio_upper` |
 | `revenue_zscore_28d` | store-day | `|z|` of sales against the prior 28 rows for the store is at least the threshold | `window_days, min_history_days, zscore_threshold` |
 | `department_coverage` | department to store-day | row count is not `expected_row_count`, or a `department_id` repeats | `expected_row_count, detect_duplicates, severity_level` |
