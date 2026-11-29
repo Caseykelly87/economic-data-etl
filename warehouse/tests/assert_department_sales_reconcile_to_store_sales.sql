@@ -1,8 +1,11 @@
 -- Department net sales add up to the store's net sales on every store-day,
 -- within the reconciliation tolerance, except store-days the detection
--- layer flags as reconciliation breaks. Duplicate department rows are
--- already removed in staging, so a flagged duplicate day reconciles too;
--- the exception covers the injected integrity breaches.
+-- layer flags as reconciliation breaks. The exception covers every
+-- flagged store-day: the injected integrity breaches and the store-days
+-- with a duplicated department row. Staging removes the duplicate, so
+-- those days reconcile anyway, but this test would not notice if the
+-- deduplication were lost. The uniqueness test on
+-- stg_department_daily_metrics catches that.
 with department_totals as (
 
     select

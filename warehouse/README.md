@@ -101,9 +101,13 @@ returns the rows that break the rule:
 | `assert_detection_quality_counts_match_flags` | The training figures in `detection_quality.json` match the committed flags, rule by rule |
 | `assert_margin_mart_keeps_all_department_sales` | The fiscal period roll-up neither drops nor double counts department sales |
 
-On the committed data 111 store-days break the reconciliation rule,
-all of them flagged: the sim's injected integrity breaches. The
-duplicated department rows reconcile once staging removes them.
+The reconciliation exception covers all 140 store-days flagged
+`department_reconciliation`: the 111 injected integrity breaches, which
+are the only ones that fail the rule, and the 29 store-days with a
+duplicated department row. The duplicates reconcile once staging removes
+the extra copy, so the exception exempts them without needing to. This
+test cannot catch a lost deduplication; the uniqueness test on
+`stg_department_daily_metrics` does.
 
 ## Known gaps
 
