@@ -47,7 +47,8 @@ Severity bucketing for the band rules: ``info`` if score ≤ ``info_max``,
 distance past the nearer band edge expressed in band-half-widths. The
 ``gross_margin_band`` rule reuses this ladder. The
 ``revenue_zscore_28d`` rule uses its own bucketing on ``|z|`` itself
-(``info`` 2.5 to 3, ``warning`` 3 to 4, ``critical`` ≥ 4). The
+(``info`` from ``zscore_threshold``, 2.43 in the shipped config, up to
+3; ``warning`` 3 to 4; ``critical`` ≥ 4). The
 ``department_coverage`` and ``department_reconciliation`` structural
 rules do not produce a graded score; each emits the fixed severity
 declared in its config.
@@ -484,14 +485,14 @@ def _revenue_zscore_28d(
     ``total_sales`` are computed over the prior ``window_days``
     observations for that store (the current row is excluded from its
     own window, the same shape as ``yoy_comp`` comparing against an
-    independent T-365 row). A store-day fires when the resulting
+    independent row 364 days earlier). A store-day fires when the resulting
     ``|z|`` is at least ``zscore_threshold``.
 
     Semantics of ``min_history_days``: counts prior observations
     excluding the current row. With ``min_history_days=14`` a store's
     earliest evaluable day is its 15th observation; rows with fewer
     than 14 prior observations are silently skipped, the same way
-    ``yoy_comp`` silently skips dates without a T-365 row. Rows whose
+    ``yoy_comp`` silently skips dates without a T-364 row. Rows whose
     rolling stddev is zero or NaN are also skipped: z-score is
     undefined when the recent history is constant.
 
