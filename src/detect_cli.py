@@ -195,11 +195,6 @@ def run(
             department_metrics_path=str(department_metrics_path),
         )
 
-    if department_metrics_path is not None and promotions_path is None:
-        raise DetectionInputError(
-            "department rules need the promotions table (promotions_path)",
-            rule_id="gross_margin_band",
-        )
     if dim_stores_path is None and sim_output_root is None:
         raise DetectionInputError(
             "dim_stores needs either dim_stores_path or sim_output_root",
@@ -238,6 +233,11 @@ def run(
             reason="--skip-department-rules",
         )
     else:
+        if promotions_path is None:
+            raise DetectionInputError(
+                "department rules need the promotions table (promotions_path)",
+                rule_id="gross_margin_band",
+            )
         log.info(
             "reading_department_metrics_parquet",
             department_metrics_path=str(department_metrics_path),
@@ -250,8 +250,6 @@ def run(
         log.info(
             "department_metrics_loaded", row_count=len(department_metrics_df),
         )
-        # Checked at the top of run(): department rules come with promotions.
-        assert promotions_path is not None
         try:
             promotions_df = load_promotions(promotions_path)
         except SchemaValidationError as exc:

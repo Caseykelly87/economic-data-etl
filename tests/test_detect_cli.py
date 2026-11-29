@@ -341,6 +341,19 @@ def test_run_without_a_dim_stores_source_raises(tmp_path, rules_path):
     assert not (tmp_path / "flags").exists()
 
 
+def test_run_with_department_metrics_but_no_promotions_raises(tmp_path, rules_path):
+    """The Python entry point refuses department metrics without the
+    promotions table, with a typed error, and writes nothing."""
+    dept_rows = _dept_rows(date(2024, 6, 15), 1, list(range(1, 11)))
+    metrics_path, dim_path, dept_path = _write_detection_inputs(tmp_path, dept_rows)
+    with pytest.raises(DetectionInputError, match="promotions"):
+        detect_cli.run(
+            metrics_path, rules_path, tmp_path / "flags",
+            dim_stores_path=dim_path, department_metrics_path=dept_path,
+        )
+    assert not (tmp_path / "flags").exists()
+
+
 def test_cli_skip_department_rules_logs_a_warning_naming_the_rules(
     tmp_path, rules_path, capsys,
 ):
