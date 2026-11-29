@@ -15,11 +15,11 @@ One method for all band rules:
 
 Statistics per rule:
 
-* ``revenue_band``: total_sales / base_daily_revenue. Band centered on 1.
+* ``revenue_band``: total_sales / base_daily_revenue. Bounds free.
 * ``labor_pct_band``: labor_cost_pct per profile. Center and half-width free.
 * ``avg_ticket_band``: avg_basket_size per profile. Center and band_pct free.
 * ``transactions_band``: transaction_count / (base_daily_revenue / profile
-  ticket center), using the ticket centers derived above. Band centered on 1.
+  ticket center), using the ticket centers derived above. Bounds free.
 * ``yoy_comp``: total_sales / total_sales 364 days earlier. Bounds free.
 * ``revenue_zscore_28d``: |z| as the rule computes it; the threshold is the
   (1 - 2 x tail) percentile, the same two-sided tail mass.
@@ -110,7 +110,7 @@ def derive(
     r = open_clean["total_sales"] / open_clean["base_daily_revenue"]
     lo, hi = _q(r, lo_p), _q(r, hi_p)
     out["revenue_band"] = {
-        "band_pct": _ceil(max(1 - lo, hi - 1), 3), "observed": [lo, hi],
+        "ratio_lower": _floor(lo, 3), "ratio_upper": _ceil(hi, 3), "observed": [lo, hi],
     }
 
     # labor_pct_band and avg_ticket_band, per profile
@@ -142,7 +142,7 @@ def derive(
     r = open_clean["transaction_count"] / (open_clean["base_daily_revenue"] / centers)
     lo, hi = _q(r, lo_p), _q(r, hi_p)
     out["transactions_band"] = {
-        "band_pct": _ceil(max(1 - lo, hi - 1), 3), "observed": [lo, hi],
+        "ratio_lower": _floor(lo, 3), "ratio_upper": _ceil(hi, 3), "observed": [lo, hi],
     }
 
     # yoy_comp: both days clean

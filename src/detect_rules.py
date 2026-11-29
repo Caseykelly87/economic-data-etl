@@ -9,11 +9,12 @@ is pandas + numpy + the schema/exception contracts.
 Five statistical-band rules evaluate at store-day grain against the
 ``store_daily_metrics`` frame:
 
-* ``revenue_band``: total_sales vs ``base_daily_revenue`` ± ``band_pct``
+* ``revenue_band``: total_sales / ``base_daily_revenue`` outside
+  ``[ratio_lower, ratio_upper]``
 * ``labor_pct_band``: labor_cost_pct vs profile center ± ``half_width_pp``
 * ``avg_ticket_band``: avg_basket_size vs profile center ± ``band_pct``
-* ``transactions_band``: transaction_count vs ``base_daily_revenue / avg_ticket_center``
-  ± ``band_pct``
+* ``transactions_band``: transaction_count / (``base_daily_revenue /
+  avg_ticket_center``) outside ``[ratio_lower, ratio_upper]``
 * ``yoy_comp``: current sales over sales on the same weekday a year
   earlier (T-364) outside ``[ratio_lower, ratio_upper]``
 
@@ -134,10 +135,10 @@ def load_rules_config(path: Path) -> dict:
 # Threshold keys each enabled rule reads without a default. Rules not
 # listed here fall back to documented defaults for every key.
 _REQUIRED_RULE_KEYS: dict[str, tuple[str, ...]] = {
-    "revenue_band": ("band_pct",),
+    "revenue_band": ("ratio_lower", "ratio_upper"),
     "labor_pct_band": ("bands_by_profile",),
     "avg_ticket_band": ("bands_by_profile",),
-    "transactions_band": ("band_pct",),
+    "transactions_band": ("ratio_lower", "ratio_upper"),
     "yoy_comp": ("ratio_lower", "ratio_upper"),
     "gross_margin_band": ("regular", "promotion"),
 }
@@ -338,12 +339,13 @@ def _revenue_band(
     *, avg_ticket_centers: dict[str, float] | None = None,
 ) -> list[dict]:
     flags: list[dict] = []
-    band_pct = float(rule_cfg["band_pct"])
+    ratio_lower = float(rule_cfg["ratio_lower"])
+    ratio_upper = float(rule_cfg["ratio_upper"])
     for row in enriched.itertuples(index=False):
         expected = float(row.base_daily_revenue)
-        half_width = expected * band_pct
-        low = expected - half_width
-        high = expected + half_width
+        low = expected * ratio_lower
+        high = expected * ratio_upper
+        half_width = (high - low) / 2.0
         actual = float(row.total_sales)
         flag = _maybe_flag(
             d=row.date, store_id=int(row.store_id), rule_id="revenue_band",
@@ -418,7 +420,8 @@ def _transactions_band(
     *, avg_ticket_centers: dict[str, float] | None = None,
 ) -> list[dict]:
     flags: list[dict] = []
-    band_pct = float(rule_cfg["band_pct"])
+    ratio_lower = float(rule_cfg["ratio_lower"])
+    ratio_upper = float(rule_cfg["ratio_upper"])
     centers = avg_ticket_centers or {}
     for row in enriched.itertuples(index=False):
         if float(row.total_sales) == 0:
@@ -427,9 +430,9 @@ def _transactions_band(
         if center_ticket is None:
             continue
         expected = float(row.base_daily_revenue) / float(center_ticket)
-        half_width = expected * band_pct
-        low = expected - half_width
-        high = expected + half_width
+        low = expected * ratio_lower
+        high = expected * ratio_upper
+        half_width = (high - low) / 2.0
         actual = float(row.transaction_count)
         flag = _maybe_flag(
             d=row.date, store_id=int(row.store_id), rule_id="transactions_band",

@@ -112,7 +112,7 @@ def test_load_rules_config_unknown_profile_raises(tmp_path):
     bad = tmp_path / "bad.yaml"
     bad.write_text(
         "rules:\n"
-        "  revenue_band: { enabled: true, band_pct: 0.25 }\n"
+        "  revenue_band: { enabled: true, ratio_lower: 0.75, ratio_upper: 1.25 }\n"
         "  labor_pct_band:\n"
         "    enabled: true\n"
         "    bands_by_profile:\n"
@@ -284,14 +284,54 @@ def test_revenue_band_in_band_no_flag(sample_dim_stores_df, detection_rules_conf
     assert (result["rule_id"] == "revenue_band").sum() == 0
 
 
+def _revenue_edges(config: dict, base: float = 95000.0) -> tuple[float, float, float]:
+    cfg = config["rules"]["revenue_band"]
+    low, high = base * cfg["ratio_lower"], base * cfg["ratio_upper"]
+    return low, high, (high - low) / 2
+
+
+def test_revenue_band_half_of_expected_revenue_fires(
+    sample_dim_stores_df, detection_rules_config
+):
+    """A store-day at half its base revenue is a 50% collapse and must
+    flag with the configured bounds."""
+    rows = [_metric_row(date(2024, 6, 15), 1, 95000.0 * 0.5, 1250, 0.105)]
+    result = detect_rules.run_all_rules(
+        _metrics_df(rows), sample_dim_stores_df, detection_rules_config
+    )
+    flags = result[result["rule_id"] == "revenue_band"]
+    assert len(flags) == 1
+    low, _, _ = _revenue_edges(detection_rules_config)
+    assert flags["expected_low"].iloc[0] == pytest.approx(low)
+    assert flags["distance_from_band"].iloc[0] == pytest.approx(low - 47500.0)
+
+
+def test_revenue_band_lower_and_upper_bounds_are_independent(sample_dim_stores_df):
+    """ratio_lower and ratio_upper set each edge on its own: 0.80 and 1.60
+    of base 95000 give [76000, 152000]."""
+    cfg = {"rules": {r: {"enabled": False} for r in (
+        "labor_pct_band", "avg_ticket_band", "transactions_band", "yoy_comp",
+        "revenue_zscore_28d", "department_coverage", "gross_margin_band",
+        "department_reconciliation",
+    )}, "severity": {"info_max": 1.0, "warning_max": 2.0}}
+    cfg["rules"]["revenue_band"] = {"enabled": True, "ratio_lower": 0.80, "ratio_upper": 1.60}
+    rows = [
+        _metric_row(date(2024, 6, 15), 1, 75000.0, 1974, 0.105),   # below 76000
+        _metric_row(date(2024, 6, 16), 1, 150000.0, 3947, 0.105),  # inside
+    ]
+    flags = detect_rules.run_all_rules(_metrics_df(rows), sample_dim_stores_df, cfg)
+    assert flags["date"].tolist() == [date(2024, 6, 15)]
+    assert flags["expected_low"].iloc[0] == pytest.approx(76000.0)
+    assert flags["expected_high"].iloc[0] == pytest.approx(152000.0)
+    assert flags["severity_score"].iloc[0] == pytest.approx(1000.0 / 38000.0)
+
+
 def test_revenue_band_just_outside_lower_edge_info_severity(
     sample_dim_stores_df, detection_rules_config
 ):
-    # base 95000, lower edge 95000 x (1 - band_pct). 1000 past the edge
-    # scores 1000 / half_width, well under 1: info.
-    band_pct = detection_rules_config["rules"]["revenue_band"]["band_pct"]
-    actual = 95000.0 * (1 - band_pct) - 1000.0
-    rows = [_metric_row(date(2024, 6, 15), 1, actual, 974, 0.105)]
+    # 1000 below the lower edge scores 1000 / half_width, well under 1: info.
+    low, _, _ = _revenue_edges(detection_rules_config)
+    rows = [_metric_row(date(2024, 6, 15), 1, low - 1000.0, 974, 0.105)]
     result = detect_rules.run_all_rules(
         _metrics_df(rows), sample_dim_stores_df, detection_rules_config
     )
@@ -303,12 +343,9 @@ def test_revenue_band_just_outside_lower_edge_info_severity(
 def test_revenue_band_far_outside_critical_severity(
     sample_dim_stores_df, detection_rules_config
 ):
-    # A score above 2 needs a distance above 2 x half_width past the upper
-    # edge. (The lower edge is above 0 by less than one half_width, so only
-    # a high-side excursion can reach critical.)
-    band_pct = detection_rules_config["rules"]["revenue_band"]["band_pct"]
-    half_width = 95000.0 * band_pct
-    actual = 95000.0 + half_width + 2 * half_width + 1000.0
+    # A score above 2 needs a distance above 2 x half_width past an edge.
+    _, high, half_width = _revenue_edges(detection_rules_config)
+    actual = high + 2 * half_width + 1000.0
     rows = [_metric_row(date(2024, 6, 15), 1, actual, 7105, 0.105)]
     result = detect_rules.run_all_rules(
         _metrics_df(rows), sample_dim_stores_df, detection_rules_config
@@ -316,15 +353,13 @@ def test_revenue_band_far_outside_critical_severity(
     flags = result[result["rule_id"] == "revenue_band"]
     assert len(flags) == 1
     assert flags["severity_level"].iloc[0] == "critical"
-    assert flags["distance_from_band"].iloc[0] > 0
 
 
 def test_revenue_band_actual_above_upper_edge_fires(
     sample_dim_stores_df, detection_rules_config
 ):
-    # base 95000; the upper edge is 95000 x (1 + band_pct). 8000 above it fires.
-    band_pct = detection_rules_config["rules"]["revenue_band"]["band_pct"]
-    actual = 95000.0 * (1 + band_pct) + 8000.0
+    _, high, _ = _revenue_edges(detection_rules_config)
+    actual = high + 8000.0
     rows = [_metric_row(date(2024, 6, 15), 1, actual, 4210, 0.105)]
     result = detect_rules.run_all_rules(
         _metrics_df(rows), sample_dim_stores_df, detection_rules_config
@@ -448,6 +483,26 @@ def test_transactions_band_below_lower_edge_fires(
     flags = result[result["rule_id"] == "transactions_band"]
     assert len(flags) == 1
     assert flags["actual_value"].iloc[0] == pytest.approx(600.0)
+
+
+def test_transactions_band_half_of_expected_transactions_fires(
+    sample_dim_stores_df, detection_rules_config
+):
+    """Store 7 (value-market) at half its expected transaction count
+    flags against the configured lower bound."""
+    cfg = detection_rules_config["rules"]
+    center = cfg["avg_ticket_band"]["bands_by_profile"]["value-market"]["center"]
+    expected = 55000.0 / center
+    actual = round(expected * 0.5)
+    rows = [_metric_row(date(2024, 6, 15), 7, actual * center, actual, 0.120)]
+    result = detect_rules.run_all_rules(
+        _metrics_df(rows), sample_dim_stores_df, detection_rules_config
+    )
+    flags = result[result["rule_id"] == "transactions_band"]
+    assert len(flags) == 1
+    assert flags["expected_low"].iloc[0] == pytest.approx(
+        expected * cfg["transactions_band"]["ratio_lower"]
+    )
 
 
 def test_transactions_band_skipped_when_total_sales_zero(
@@ -952,11 +1007,10 @@ def test_department_reconciliation_skipped_without_department_frame(
 def test_severity_score_equals_distance_over_band_half_width(
     sample_dim_stores_df, detection_rules_config
 ):
-    # revenue_band: base 95000, half_width = 95000 x band_pct, lower edge
-    # 95000 - half_width. 8000 below the edge scores 8000 / half_width.
-    band_pct = detection_rules_config["rules"]["revenue_band"]["band_pct"]
-    half_width = 95000.0 * band_pct
-    rows = [_metric_row(date(2024, 6, 15), 1, 95000.0 - half_width - 8000.0, 789, 0.105)]
+    # revenue_band: 8000 below the lower edge scores 8000 / half_width,
+    # with half_width half the distance between the two edges.
+    low, _, half_width = _revenue_edges(detection_rules_config)
+    rows = [_metric_row(date(2024, 6, 15), 1, low - 8000.0, 789, 0.105)]
     result = detect_rules.run_all_rules(
         _metrics_df(rows), sample_dim_stores_df, detection_rules_config
     )

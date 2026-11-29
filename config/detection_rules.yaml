@@ -16,9 +16,9 @@
 # on the sim's default output (seed 42, 2024-01-01 to 2025-12-31). The
 # "observed" ranges quoted below are that command's output.
 #
-# The value bands carry no day-of-week or seasonal adjustment. Bands
-# centered on a fixed expectation (revenue, transactions) are symmetric,
-# so the wider tail sets both edges.
+# The value bands carry no day-of-week or seasonal adjustment. Where a
+# band's center is not fixed by the rule (revenue, transactions, yoy),
+# its lower and upper bounds are set independently from their own tails.
 #
 # Per-profile bands key off dim_stores.trade_area_profile; every store
 # in dim_stores must have one of these profiles.
@@ -26,9 +26,10 @@
 rules:
   revenue_band:
     enabled: true
-    # total_sales / base_daily_revenue, observed [0.750, 1.566];
-    # band 1 +/- 0.566.
-    band_pct: 0.566
+    # total_sales / base_daily_revenue, observed [0.750, 1.566]. Each
+    # bound comes from its own tail, so a 50% drop in sales fires.
+    ratio_lower: 0.749
+    ratio_upper: 1.566
 
   labor_pct_band:
     enabled: true
@@ -56,8 +57,9 @@ rules:
     enabled: true
     # expected count = base_daily_revenue / avg_ticket_band center for the
     # store's profile. transaction_count / expected, observed
-    # [0.762, 1.601]; band 1 +/- 0.602.
-    band_pct: 0.602
+    # [0.762, 1.601]; each bound from its own tail.
+    ratio_lower: 0.761
+    ratio_upper: 1.602
 
   yoy_comp:
     enabled: true

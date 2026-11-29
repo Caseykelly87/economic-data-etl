@@ -48,11 +48,15 @@ def _alternating(low=900.0, high=1100.0):
     return [low if i % 2 else high for i in range(DAYS)]
 
 
-def test_revenue_band_is_the_smallest_band_around_one_that_holds_clean_days():
+def test_revenue_bounds_are_the_observed_clean_range_on_each_side():
     metrics, dept, dim = _inputs(_alternating(950.0, 1200.0))
     out = derive_thresholds.derive(metrics, dept, dim, set(), RULES, NO_PROMOS, tail=0.0)
-    # Ratios 0.95 and 1.20 around a center of 1: the wider side is 0.20.
-    assert out["revenue_band"]["band_pct"] == pytest.approx(0.20)
+    # Ratios 0.95 and 1.20: each bound comes from its own tail.
+    assert out["revenue_band"]["ratio_lower"] == pytest.approx(0.95)
+    assert out["revenue_band"]["ratio_upper"] == pytest.approx(1.20)
+    # 950 / 40 rounds to 24 transactions against 25 expected: 0.96.
+    assert out["transactions_band"]["ratio_lower"] == pytest.approx(0.96)
+    assert out["transactions_band"]["ratio_upper"] == pytest.approx(1.20)
 
 
 def test_injected_store_days_do_not_widen_the_band():
@@ -61,7 +65,7 @@ def test_injected_store_days_do_not_widen_the_band():
     metrics, dept, dim = _inputs(sales)
     injected = {(START + timedelta(days=100), 1)}
     out = derive_thresholds.derive(metrics, dept, dim, injected, RULES, NO_PROMOS, tail=0.0)
-    assert out["revenue_band"]["band_pct"] == pytest.approx(0.20)
+    assert out["revenue_band"]["ratio_upper"] == pytest.approx(1.20)
     assert out["clean_store_days"] == DAYS - 1
 
 
