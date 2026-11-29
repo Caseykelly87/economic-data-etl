@@ -90,7 +90,7 @@ Marts (tables):
 Generic tests (`unique`, `not_null`, `relationships`,
 `accepted_values`, and `unique_combination` for multi-column keys in
 `tests/generic/`) are declared next to each model in the `_*.yml`
-files. Six singular tests in `tests/` state business rules; each
+files. Seven singular tests in `tests/` state business rules; each
 returns the rows that break the rule:
 
 | Test | Rule |
@@ -101,6 +101,7 @@ returns the rows that break the rule:
 | `assert_detection_quality_counts_match_flags` | The training figures in `detection_quality.json` match the committed flags, rule by rule |
 | `assert_margin_mart_keeps_all_department_sales` | The fiscal period roll-up neither drops nor double counts department sales |
 | `assert_department_margin_gap_is_confined_to_reconciliation_breaks` | The gap between the store mart's and the margin mart's net sales equals the department-versus-store differences on the flagged store-days, and nothing else |
+| `assert_trailing_28d_average_matches_its_window` | The trailing 28-day average equals a direct mean over the day and the 27 days before it, for one store on four probe days |
 
 The reconciliation exception covers all 140 store-days flagged
 `department_reconciliation`: the 111 injected integrity breaches, which
@@ -115,6 +116,10 @@ $456,705,055.34 and `fct_store_daily_sales` totals $456,705,957.38. The
 $902.04 difference is the integrity breaches: on those store-days the
 department rows deliberately do not add up to the store row. On every
 other store-day the two agree to the cent.
+
+`trailing_28d_avg_net_sales` averages the day and the 27 calendar days
+before it. The detection rule's rolling baseline uses the 28 rows before
+the day and leaves the day out, so the two "28-day" figures differ.
 
 ## Known gaps
 

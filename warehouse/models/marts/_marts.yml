@@ -65,6 +65,8 @@ models:
       share, with the store's trailing 28-day average net sales. The window
       is the day and the 27 calendar days before it; the first 27 days of
       each store have a shorter window, marked by has_full_trailing_window.
+      The detection rule's rolling baseline is a different window: it uses
+      the 28 rows before the day and leaves the day out.
     data_tests:
       - unique_combination:
           arguments:
