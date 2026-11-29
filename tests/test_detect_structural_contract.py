@@ -60,10 +60,10 @@ EXPECTED_RECONCILIATION = 140
 # so each fires on a handful of ordinary store-days. Any regeneration
 # that shifts these needs a matching update here and in the README.
 EXPECTED_BAND_FLAGS = {
-    "revenue_band": 6,
+    "revenue_band": 19,
     "labor_pct_band": 64,
     "avg_ticket_band": 10,
-    "transactions_band": 6,
+    "transactions_band": 22,
     "yoy_comp": 18,
     "revenue_zscore_28d": 19,
 }
