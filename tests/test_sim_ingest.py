@@ -205,3 +205,51 @@ def test_load_promotions_end_before_start_raises(tmp_path):
     )
     with pytest.raises(SchemaValidationError, match="ends before it starts"):
         sim_ingest.load_promotions(path)
+
+
+# ==========================================================
+# Rows whose field count differs from the header
+# ==========================================================
+
+_S_HEADER = "date_key,store_id,net_sales_total,transactions_total,labor_cost_pct\n"
+_D_HEADER = (
+    "date_key,store_id,department_id,net_sales,transactions,units_sold,"
+    "gross_margin_pct\n"
+)
+
+
+def _tree_with(tmp_path, summary_rows, department_rows=None):
+    day = tmp_path / "out" / "daily" / "2024" / "06" / "15"
+    day.mkdir(parents=True)
+    (day / "store_summary.csv").write_text(_S_HEADER + summary_rows, encoding="utf-8")
+    (day / "department_sales.csv").write_text(
+        _D_HEADER + (department_rows or ""), encoding="utf-8",
+    )
+    return tmp_path / "out"
+
+
+@pytest.mark.parametrize("bad_row, reason", [
+    ("2024-06-15,1,87400.00,2300\n", "last field missing"),
+    ("2024-06-15,1,87400.00\n", "cut early"),
+    ("2024-06-15,1,87400.00,2300,0.105,extra\n", "extra field"),
+])
+def test_store_summary_row_with_wrong_field_count_is_rejected(tmp_path, bad_row, reason):
+    root = _tree_with(tmp_path, "2024-06-15,2,1000.00,10,0.10\n" + bad_row)
+    with pytest.raises(SchemaValidationError) as excinfo:
+        list(sim_ingest.load_store_summaries(root))
+    assert excinfo.value.context["line"] == 3
+    assert excinfo.value.context["path"].endswith("store_summary.csv")
+    assert "field count" in str(excinfo.value)
+
+
+@pytest.mark.parametrize("bad_row", [
+    "2024-06-15,1,1,1000.00,50,1\n",                 # units cut, margin lost
+    "2024-06-15,1,1,1000.00\n",                       # cut early
+    "2024-06-15,1,1,1000.00,50,120,0.30,0.30\n",      # extra field
+])
+def test_department_row_with_wrong_field_count_is_rejected(tmp_path, bad_row):
+    root = _tree_with(tmp_path, "2024-06-15,1,1000.00,10,0.10\n", bad_row)
+    with pytest.raises(SchemaValidationError) as excinfo:
+        list(sim_ingest.load_department_sales(root))
+    assert excinfo.value.context["line"] == 2
+    assert "field count" in str(excinfo.value)

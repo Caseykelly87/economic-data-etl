@@ -230,7 +230,11 @@ def _read_store_summary(csv_path: Path) -> Iterator[StoreSummaryRecord]:
             )
 
         source_path = str(csv_path)
+        header_len = len(reader.fieldnames or [])
         for row in reader:
+            _check_field_count(
+                row, header_len, source_path, reader.line_num, "store_summary.csv",
+            )
             try:
                 yield StoreSummaryRecord(
                     date=date.fromisoformat(row["date_key"]),
@@ -240,7 +244,7 @@ def _read_store_summary(csv_path: Path) -> Iterator[StoreSummaryRecord]:
                     labor_cost_pct=_parse_optional_float(row["labor_cost_pct"]),
                     source_path=source_path,
                 )
-            except (ValueError, KeyError) as exc:
+            except (ValueError, KeyError, TypeError) as exc:
                 raise SchemaValidationError(
                     "unparseable row in store_summary.csv",
                     path=source_path,
@@ -263,7 +267,11 @@ def _read_department_sales(csv_path: Path) -> Iterator[DepartmentSalesRecord]:
             )
 
         source_path = str(csv_path)
+        header_len = len(reader.fieldnames or [])
         for row in reader:
+            _check_field_count(
+                row, header_len, source_path, reader.line_num, "department_sales.csv",
+            )
             try:
                 yield DepartmentSalesRecord(
                     date=date.fromisoformat(row["date_key"]),
@@ -275,13 +283,35 @@ def _read_department_sales(csv_path: Path) -> Iterator[DepartmentSalesRecord]:
                     gross_margin_pct=float(row["gross_margin_pct"]),
                     source_path=source_path,
                 )
-            except (ValueError, KeyError) as exc:
+            except (ValueError, KeyError, TypeError) as exc:
                 raise SchemaValidationError(
                     "unparseable row in department_sales.csv",
                     path=source_path,
                     row=row,
                     cause=str(exc),
                 ) from exc
+
+
+def _check_field_count(
+    row: dict, header_len: int, path: str, line: int, filename: str,
+) -> None:
+    """Reject a data row whose field count differs from the header.
+
+    csv.DictReader fills missing trailing fields with None and collects
+    extra ones under the key None, so a truncated or padded row would
+    otherwise parse: a cut-off last field becomes NaN, a number cut mid
+    field reads as a smaller number.
+    """
+    if None in row or None in row.values():
+        extra = row.get(None) or []
+        missing = sum(1 for v in row.values() if v is None)
+        raise SchemaValidationError(
+            f"row in {filename} has the wrong field count",
+            path=path,
+            line=line,
+            header_fields=header_len,
+            row_fields=header_len - missing + len(extra),
+        )
 
 
 def _parse_optional_float(raw: str) -> float:
