@@ -1,0 +1,29 @@
+name: knot_shore_warehouse
+version: "1.0.0"
+config-version: 2
+profile: knot_shore_warehouse
+
+model-paths: ["models"]
+test-paths: ["tests"]
+macro-paths: ["macros"]
+target-path: "target"
+clean-targets: ["target", "logs"]
+
+vars:
+  # Net sales per calendar year in the committed canonical files. The
+  # singular test assert_store_sales_match_canonical_totals checks the
+  # marts against these, so a change to the canonical data has to update
+  # them on purpose.
+  expected_net_sales_by_year:
+    "2024": 225516853.87
+    "2025": 231189103.51
+  # Dollars a store-day's department net sales may differ from its store
+  # net sales. Matches department_reconciliation in config/detection_rules.yaml.
+  reconciliation_tolerance: 1.00
+
+models:
+  knot_shore_warehouse:
+    staging:
+      +materialized: view
+    marts:
+      +materialized: table
