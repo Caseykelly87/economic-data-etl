@@ -104,7 +104,7 @@ names the rule and the file. Earlier outputs are left as they were.
 | `row_count_matches_source` | Each daily CSV, found by an independent recursive search, has as many data lines as rows were loaded from it. Catches files in folders the walker skips and rows the parser drops. |
 | `date_matches_folder` | Every row's `date_key` equals the date of its `daily/YYYY/MM/DD` folder, and the folder is a real date. |
 | `unique_store_day` | A `(date, store_id)` appears once in the store summaries. |
-| `no_date_gaps` | Each store has a row for every date between its own first and last date. |
+| `no_date_gaps` | Every store in `dim_stores` has a row on every date from the earliest to the latest date in the tree. |
 | `non_negative_sales_and_counts` | Store sales and transactions, and department transactions and units, are present and not negative. |
 
 Parsing also enforces the required columns, typed cells and that every

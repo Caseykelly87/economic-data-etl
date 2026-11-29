@@ -22,8 +22,8 @@ Rules
     A ``(date, store_id)`` pair appears at most once in the store
     summaries.
 ``no_date_gaps``
-    Each store has a store summary row for every date between its first
-    and last date.
+    Every store in ``dim_stores`` has a store summary row for every date
+    from the earliest to the latest date in the tree.
 ``non_negative_sales_and_counts``
     Store ``net_sales_total`` and ``transactions_total``, and department
     ``transactions`` and ``units_sold``, are present and not negative.
@@ -56,13 +56,13 @@ DEPARTMENT_SALES_FILENAME = "department_sales.csv"
 
 
 def validate_store_summaries(
-    records: Sequence[StoreSummaryRecord], root: Path,
+    records: Sequence[StoreSummaryRecord], root: Path, store_ids: Iterable[int],
 ) -> None:
     """Run every store-grain rule. Raises on the first violation."""
     check_row_counts(records, root, STORE_SUMMARY_FILENAME)
     check_dates_match_folders(records)
     check_unique_store_days(records)
-    check_no_date_gaps(records, root)
+    check_no_date_gaps(records, root, store_ids)
     check_non_negative(records, ("net_sales_total", "transactions_total"))
 
 
@@ -183,17 +183,29 @@ def check_unique_store_days(records: Iterable[StoreSummaryRecord]) -> None:
         seen[key] = r.source_path
 
 
-def check_no_date_gaps(records: Iterable[StoreSummaryRecord], root: Path) -> None:
-    """Rule ``no_date_gaps``."""
+def check_no_date_gaps(
+    records: Iterable[StoreSummaryRecord], root: Path, store_ids: Iterable[int],
+) -> None:
+    """Rule ``no_date_gaps``.
+
+    Every store in ``dim_stores`` needs a row on every date from the
+    earliest to the latest date in the tree. The sim writes every store
+    on every date, so a missing first or last day, or a store absent
+    from every file, is missing data.
+    """
+    records = list(records)
     dates_by_store: dict[int, set[date]] = defaultdict(set)
     for r in records:
         dates_by_store[r.store_id].add(r.date)
+    if not records:
+        return
+    first = min(r.date for r in records)
+    last = max(r.date for r in records)
+    expected_days = (last - first).days + 1
 
     daily_root = Path(root) / "daily"
-    for store_id in sorted(dates_by_store):
-        dates = dates_by_store[store_id]
-        first, last = min(dates), max(dates)
-        expected_days = (last - first).days + 1
+    for store_id in sorted(set(int(s) for s in store_ids)):
+        dates = dates_by_store.get(store_id, set())
         if len(dates) == expected_days:
             continue
         d = first
@@ -203,12 +215,13 @@ def check_no_date_gaps(records: Iterable[StoreSummaryRecord], root: Path) -> Non
             daily_root / f"{d:%Y}" / f"{d:%m}" / f"{d:%d}" / STORE_SUMMARY_FILENAME
         )
         raise DataQualityError(
-            "store has no store summary row for a date inside its range",
+            "store has no store summary row for a date in the input's range",
             rule="no_date_gaps",
             path=str(missing_path),
             store_id=store_id,
             missing_date=d.isoformat(),
             missing_days=expected_days - len(dates),
+            date_range=f"{first.isoformat()} to {last.isoformat()}",
         )
 
 

@@ -31,9 +31,9 @@ SHA-256 comparison of repeat runs for determinism.
   copy of the happy fixture in one way and asserting exit code 1, the
   rule name and file in the log, and that nothing was written. Also the
   deliberate exceptions (repeated department rows and negative
-  department sales are accepted), a store that starts later than the
-  others is not a gap, and a failed run leaves earlier outputs
-  byte-identical.
+  department sales are accepted), a store missing its first or last
+  day or absent from every file is a gap, and a failed run leaves
+  earlier outputs byte-identical.
 - `test_sim_ingest.py`, `test_sim_ingest_department.py`: the date-tree
   walk, parsing into typed records, required columns, missing files.
 - `test_sim_transform.py`, `test_sim_transform_department.py`:

@@ -205,11 +205,31 @@ def test_store_missing_a_day_inside_its_range_fails(sim_tree, tmp_path, capsys):
     assert str(Path("06") / "16" / "store_summary.csv") in logged
 
 
-def test_store_that_starts_later_is_not_a_gap(sim_tree, tmp_path):
-    # A store whose first row is on the second day has no gap: the rule
-    # only looks between a store's own first and last dates.
+def test_store_missing_the_first_day_is_a_gap(sim_tree, tmp_path, capsys):
+    # The sim writes every store on every date, so a store whose rows
+    # start a day late is missing data, not a late opening.
     _drop_line(_summary(sim_tree, "15"), "2024-06-15,8,")
-    assert _run_cli(sim_tree, tmp_path / "out") == 0
+    assert _run_cli(sim_tree, tmp_path / "out") == 1
+    logged = capsys.readouterr().out
+    assert "no_date_gaps" in logged
+    assert "2024-06-15" in logged
+
+
+def test_store_missing_the_last_day_is_a_gap(sim_tree, tmp_path, capsys):
+    _drop_line(_summary(sim_tree, "17"), "2024-06-17,3,")
+    assert _run_cli(sim_tree, tmp_path / "out") == 1
+    logged = capsys.readouterr().out
+    assert "no_date_gaps" in logged
+    assert str(Path("06") / "17" / "store_summary.csv") in logged
+
+
+def test_store_in_dim_stores_absent_from_every_file_is_a_gap(sim_tree, tmp_path, capsys):
+    for day in ("15", "16", "17"):
+        _drop_line(_summary(sim_tree, day), f"2024-06-{day},8,")
+    assert _run_cli(sim_tree, tmp_path / "out") == 1
+    logged = capsys.readouterr().out
+    assert "no_date_gaps" in logged
+    assert "'store_id': 8" in logged or "store_id=8" in logged
 
 
 # ---------------------------------------------------------------------------
