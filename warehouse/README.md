@@ -1,0 +1,117 @@
+# Warehouse: SQL models over the canonical files
+
+This folder is a dbt project that runs on DuckDB. dbt builds SQL models
+in dependency order and runs tests on them; DuckDB is an in-process
+analytical database that reads parquet files where they sit. Together
+they turn the five canonical files in `data/processed/canonical/` into a
+small set of tables that answer questions about sales, margin and
+anomalies, with the business rules written down as tests.
+
+## What it is not
+
+- It is not what the API or the portal read. Both still read the
+  canonical files. This layer is additive: removing it changes nothing
+  else in the platform.
+- It holds no data of its own. The sources are read in place, and the
+  DuckDB database file is a build product in `target/`, which git
+  ignores.
+- It is not the macro warehouse. The FRED, BLS and ERS marts are built
+  by `src/marts.py` in SQLite or Postgres.
+
+## Running it
+
+dbt needs its own virtual environment (see the header of
+`requirements-warehouse.txt` for why):
+
+```bash
+python -m venv .venv-warehouse
+source .venv-warehouse/bin/activate      # Windows: .venv-warehouse\Scripts\activate
+pip install -r requirements-warehouse.txt
+cd warehouse
+dbt build --profiles-dir .
+```
+
+`dbt build` creates the views and tables and runs every test after the
+model it covers. It writes `target/knot_shore.duckdb`. Two environment
+variables change the defaults:
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `KS_CANONICAL_DIR` | `../data/processed/canonical` | Folder holding the five canonical files |
+| `KS_DUCKDB_PATH` | `target/knot_shore.duckdb` | DuckDB database file to build into |
+
+To look at the result, open the file with the DuckDB CLI or Python:
+
+```python
+import duckdb
+con = duckdb.connect("target/knot_shore.duckdb", read_only=True)
+con.sql("select * from fct_anomaly_summary order by flag_count desc limit 5").show()
+```
+
+`dbt clean` removes `target/` and `logs/`.
+
+## Lineage
+
+Sources (read in place):
+
+- `canonical.store_daily_metrics` (parquet)
+- `canonical.department_daily_metrics` (parquet)
+- `canonical.dim_stores` (parquet)
+- `canonical.anomaly_flags` (parquet)
+- `canonical.detection_quality` (JSON)
+
+Staging (views, one per source, renaming and typing):
+
+- `stg_store_daily_metrics` from `store_daily_metrics`
+- `stg_department_daily_metrics` from `department_daily_metrics`; also
+  drops the sim's exact duplicate department rows (29 in the committed
+  data)
+- `stg_dim_stores` from `dim_stores`
+- `stg_anomaly_flags` from `anomaly_flags`
+- `stg_detection_quality` from `detection_quality`, flattened to one row
+  per evaluation set (training, holdout) and rule
+
+Marts (tables):
+
+- `dim_store` from `stg_dim_stores`
+- `dim_fiscal_date` from `stg_store_daily_metrics` (the date window),
+  with the sim's 4-4-5 fiscal calendar
+- `fct_store_daily_sales` from `stg_store_daily_metrics`: each
+  store-day with its trailing 28-day average net sales
+- `fct_department_margin_by_fiscal_period` from
+  `stg_department_daily_metrics` and `dim_fiscal_date`: chain-wide net
+  sales and sales-weighted gross margin per fiscal period and department
+- `fct_anomaly_summary` from `stg_anomaly_flags` and
+  `stg_detection_quality`: flags per rule, store and month, split by
+  severity
+
+## Tests
+
+Generic tests (`unique`, `not_null`, `relationships`,
+`accepted_values`, and `unique_combination` for multi-column keys in
+`tests/generic/`) are declared next to each model in the `_*.yml`
+files. Five singular tests in `tests/` state business rules; each
+returns the rows that break the rule:
+
+| Test | Rule |
+|---|---|
+| `assert_department_sales_reconcile_to_store_sales` | Department net sales add up to the store's net sales on every store-day, within $1, except store-days flagged `department_reconciliation` |
+| `assert_no_missing_store_days` | Every store has a row on every day of the window |
+| `assert_store_sales_match_canonical_totals` | Net sales are $225,516,853.87 in 2024 and $231,189,103.51 in 2025 (`vars` in `dbt_project.yml`) |
+| `assert_detection_quality_counts_match_flags` | The training figures in `detection_quality.json` match the committed flags, rule by rule |
+| `assert_margin_mart_keeps_all_department_sales` | The fiscal period roll-up neither drops nor double counts department sales |
+
+On the committed data 111 store-days break the reconciliation rule,
+all of them flagged: the sim's injected integrity breaches. The
+duplicated department rows reconcile once staging removes them.
+
+## Known gaps
+
+- The canonical department file has no promotion flag, so the margin
+  mart does not split promoted from regular sales. Detection reads
+  promotions from the sim tree directly; carrying a flag into the
+  canonical file would change its contents and every downstream hash.
+- The window starts on 2024-01-01, the first day of fiscal 2024, but its
+  last three days (2025-12-29 to 31) are fiscal 2026 period 1, so that
+  period holds 3 days. `days_in_data` shows how much of each period is
+  present.
