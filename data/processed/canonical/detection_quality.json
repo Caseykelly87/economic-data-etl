@@ -103,6 +103,11 @@
   "unlabelled_outlier_store_days": 61,
   "scope": {
     "matching": "store_day",
+    "window": {
+      "start": "2024-01-01",
+      "end": "2025-12-31"
+    },
+    "training_seed": 42,
     "injected_anomaly_types": [
       "duplicate_row",
       "integrity_breach",
@@ -124,6 +129,116 @@
     ],
     "global_and_false_positive_rate_cover": "scored_rules",
     "thresholds_derived_from_this_data": true,
-    "limits": "The thresholds were derived from this same labelled sim data, with the injected store-days excluded, so these figures are a regression check on this sim, not an estimate of accuracy on real data."
+    "limits": "The thresholds were fitted on the training seed's labelled sim data, with the injected store-days excluded, and are reported on that data and on a holdout seed they were not fitted on. The holdout has different anomaly counts, dates, stores and departments and its own clean-day distribution, so it tests against fitting to specific injected instances. It does not test other anomaly types, rates or magnitude ranges: the sim uses the same 5% rate, type weights and size ranges for every seed. Both sets of figures are a regression check on this sim, not an estimate of accuracy on real data."
+  },
+  "holdout": {
+    "seed": 43,
+    "window": {
+      "start": "2024-01-01",
+      "end": "2025-12-31"
+    },
+    "thresholds_refit": false,
+    "global": {
+      "injected_pairs": 313,
+      "matched_pairs": 313,
+      "recall": 1.0
+    },
+    "by_anomaly_type": {
+      "duplicate_row": {
+        "injected": 27,
+        "matched": 27,
+        "recall": 1.0
+      },
+      "integrity_breach": {
+        "injected": 133,
+        "matched": 133,
+        "recall": 1.0
+      },
+      "margin_outlier": {
+        "injected": 60,
+        "matched": 60,
+        "recall": 1.0
+      },
+      "missing_department": {
+        "injected": 93,
+        "matched": 93,
+        "recall": 1.0
+      }
+    },
+    "false_positive_rate": 0.0,
+    "false_positives": 0,
+    "negative_universe": 5535,
+    "flag_rate": 0.08378932968536251,
+    "total_flags": 490,
+    "total_metric_rows": 5848,
+    "scored_rules": {
+      "department_coverage": {
+        "target_anomaly_types": [
+          "missing_department",
+          "duplicate_row"
+        ],
+        "target_store_days": 120,
+        "flagged_store_days": 120,
+        "true_positives": 120,
+        "recall": 1.0,
+        "false_positives": 0,
+        "other_injected_store_days": 0
+      },
+      "department_reconciliation": {
+        "target_anomaly_types": [
+          "integrity_breach"
+        ],
+        "target_store_days": 133,
+        "flagged_store_days": 160,
+        "true_positives": 133,
+        "recall": 1.0,
+        "false_positives": 0,
+        "other_injected_store_days": 27
+      },
+      "gross_margin_band": {
+        "target_anomaly_types": [
+          "margin_outlier"
+        ],
+        "target_store_days": 60,
+        "flagged_store_days": 60,
+        "true_positives": 60,
+        "recall": 1.0,
+        "false_positives": 0,
+        "other_injected_store_days": 0
+      }
+    },
+    "unscored_rules": {
+      "revenue_band": {
+        "flagged_store_days": 10,
+        "on_clean_store_days": 5,
+        "on_injected_store_days": 5
+      },
+      "labor_pct_band": {
+        "flagged_store_days": 77,
+        "on_clean_store_days": 16,
+        "on_injected_store_days": 61
+      },
+      "avg_ticket_band": {
+        "flagged_store_days": 15,
+        "on_clean_store_days": 15,
+        "on_injected_store_days": 0
+      },
+      "transactions_band": {
+        "flagged_store_days": 8,
+        "on_clean_store_days": 3,
+        "on_injected_store_days": 5
+      },
+      "yoy_comp": {
+        "flagged_store_days": 20,
+        "on_clean_store_days": 9,
+        "on_injected_store_days": 11
+      },
+      "revenue_zscore_28d": {
+        "flagged_store_days": 20,
+        "on_clean_store_days": 17,
+        "on_injected_store_days": 3
+      }
+    },
+    "unlabelled_outlier_store_days": 61
   }
 }

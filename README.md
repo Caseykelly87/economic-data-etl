@@ -8,7 +8,8 @@ Two Python pipelines that share config, logging and CI:
   [Knot Shore simulation engine](https://github.com/Caseykelly87/Knot-shore-grocery-simulation-engine)
   (8 stores, 10 departments), checks it against a set of data quality
   rules, builds store-day and department-day parquet files, runs nine
-  anomaly rules and scores them against the sim's injection log. The
+  anomaly rules and scores them against the sim's injection log, both on
+  the seed the thresholds were fitted on and on a holdout seed. The
   output in `data/processed/canonical/` is what the
   [API](https://github.com/Caseykelly87/economic-data-api) serves and the
   [portal](https://knot-shore-portal.vercel.app) shows.
@@ -21,7 +22,11 @@ Two Python pipelines that share config, logging and CI:
 ```
 sim engine CSVs -> sim_cli (validate, transform) -> detect_cli (9 rules) -> canonical files -> API -> portal
 FRED / BLS / ERS -> extract -> transform -> raw -> staging -> marts -> API
+canonical files -> dbt on DuckDB (warehouse/) -> staging views -> marts and tests
 ```
+
+The last line is optional and additive: the API and portal read the
+canonical files, not the warehouse (see [Warehouse](#warehouse-sql-models)).
 
 Details (module map, column contracts, warehouse tables) are in
 [docs/architecture.md](docs/architecture.md).
@@ -45,6 +50,30 @@ python scripts/build_canonical_fixtures.py \
     --sim-output-root /path/to/sim/output \
     --output-dir data/processed/canonical
 ```
+
+The committed files also carry a holdout evaluation. To rebuild them
+exactly, generate two sim trees with the
+[sim engine](https://github.com/Caseykelly87/Knot-shore-grocery-simulation-engine)
+(run `init` and `backfill` with the same seed; the promotion schedule
+depends on the `init` seed), then pass both:
+
+```bash
+# in the sim engine checkout
+python -m knot_shore init --seed 42 --output ./out-seed42
+python -m knot_shore backfill --seed 42 --output ./out-seed42
+python -m knot_shore init --seed 43 --output ./out-seed43
+python -m knot_shore backfill --seed 43 --output ./out-seed43
+
+# in this repository
+python scripts/build_canonical_fixtures.py \
+    --sim-output-root /path/to/out-seed42 --training-seed 42 \
+    --holdout-sim-output-root /path/to/out-seed43 --holdout-seed 43 \
+    --output-dir data/processed/canonical
+```
+
+The holdout tree is read, never copied into the repository. Without the
+holdout options the four parquet files come out the same and
+`detection_quality.json` has no `holdout` block.
 
 The two steps it runs can also be run on their own:
 
@@ -70,7 +99,7 @@ Put the keys in a git-ignored `.env`:
 ```ini
 FRED_API_KEY=...
 BLS_API_KEY=...
-# DATABASE_URL=postgresql://user:password@host:5432/economic_data   (default: SQLite in data/)
+# DATABASE_URL=postgresql+psycopg2://user:password@host:5432/economic_data   (default: SQLite in data/)
 ```
 
 ```bash
@@ -132,7 +161,7 @@ bundled realism fixture, engine commit 3e5769f).
 | `department_daily_metrics.parquet` | store-day-department | 58,421 |
 | `dim_stores.parquet` | store | 8 |
 | `anomaly_flags.parquet` | one row per rule firing on a store-day | 476 |
-| `detection_quality.json` | evaluation summary | |
+| `detection_quality.json` | evaluation summary, training and holdout | |
 
 Net sales: $225,516,853.87 in 2024, $231,189,103.51 in 2025,
 $456,705,957.38 for both years. The department file is 59 rows short of
@@ -205,10 +234,10 @@ below the sim's smallest injected breach of $50.
 (297 injected store-days: 111 `integrity_breach`, 88
 `missing_department`, 69 `margin_outlier`, 29 `duplicate_row`). Nothing
 in `src/` reads it. The thresholds were derived from this same labelled
-data, so `detection_quality.json` carries
-`scope.thresholds_derived_from_this_data: true` and a one-sentence
-`scope.limits`, which the printed report repeats. The report has two
-parts.
+data (seed 42), so `detection_quality.json` carries
+`scope.thresholds_derived_from_this_data: true` and a `scope.limits`
+text, which the printed report repeats. The report has two parts for
+the training data, then the same figures for a holdout seed.
 
 **Rules scored against injected anomalies.** Only the three department
 rules have an injected counterpart. Each is judged on the types it
@@ -245,6 +274,34 @@ the store-day happened to be injected:
 on injected days are missing-department days: the sim drops a
 department's sales and recomputes labor cost % against the lower total,
 which pushes it above the band.
+
+**Holdout.** The same rules config, not refitted, run over a sim
+dataset generated with seed 43 over the same window and scored against
+that dataset's own anomaly log (313 injected store-days: 133
+`integrity_breach`, 93 `missing_department`, 60 `margin_outlier`, 27
+`duplicate_row`). It is stored under `holdout` in
+`detection_quality.json`.
+
+| Rule | Target store-days | True positives | Recall | False positives |
+|---|---:|---:|---:|---:|
+| `department_coverage` | 120 | 120 | 1.000 | 0 |
+| `department_reconciliation` | 133 | 133 | 1.000 | 0 |
+| `gross_margin_band` | 60 | 60 | 1.000 | 0 |
+
+Together they flag all 313 injected store-days and none of the 5,535
+clean ones. The six unscored rules flag 61 clean store-days between
+them, the same count as on the training seed.
+
+What the holdout does and does not test. Seed 43 has different anomaly
+counts, dates, stores and departments from seed 42, and its own sales,
+so a threshold fitted to particular injected days or to seed 42's
+clean-day spread would show it here. The sim uses the same 5% rate,
+the same type weights and the same size ranges (integrity offsets of
+$50 to $200 with a random sign; margin outliers at 1.05 to 1.30 times
+net sales or a fixed 5% cost) for every seed, so the holdout says
+nothing about other anomaly types, rates or sizes. Both sets of
+figures are a regression check on this sim, not an accuracy estimate
+for real data.
 
 ### Re-runs and failures
 
@@ -293,21 +350,52 @@ which pushes it above the band.
 - Inserts and updates are committed separately, so a crash during the
   load can leave it half done; the next run completes it.
 
-## Testing
+## Warehouse (SQL models)
 
-What CI runs (`.github/workflows/test.yml`, Python 3.12):
+`warehouse/` is a dbt project on DuckDB that reads the five canonical
+files in place and builds staging views and a few marts: a store
+dimension, a fiscal calendar, daily store sales with a trailing 28-day
+average, department margin by fiscal period, and an anomaly summary by
+rule, store and month. Business rules are dbt tests, for example that
+department sales reconcile to store sales except on flagged store-days
+and that yearly net sales equal the canonical totals. It needs its own
+environment:
 
 ```bash
-pip install -r requirements.txt
-ruff check src tests
-python -m pytest -q --cov=src --cov-report=term-missing --cov-fail-under=90
+python -m venv .venv-warehouse
+.venv-warehouse/bin/pip install -r requirements-warehouse.txt   # Windows: .venv-warehouse\Scripts\pip
+cd warehouse && ../.venv-warehouse/bin/dbt build --profiles-dir .
 ```
 
-No test makes a network call or opens a live database: HTTP is
-stubbed, and the warehouse tests run real SQL on in-memory SQLite.
-Postgres-only paths (`CREATE SCHEMA`, the date cast in staging) are
-not covered. See [__TESTING_NOTES.md](__TESTING_NOTES.md) for how the
-suite is organised.
+It is additive. The API and portal still read the canonical files, and
+the DuckDB file it builds stays in `warehouse/target/`, which git
+ignores. Lineage, tests and gaps are in
+[warehouse/README.md](warehouse/README.md).
+
+## Testing
+
+What CI runs (`.github/workflows/test.yml`, Python 3.12), in two jobs:
+
+```bash
+# tests, with a postgres:16 service container
+pip install -r requirements.txt
+ruff check src tests scripts
+mypy
+TEST_DATABASE_URL=postgresql+psycopg2://postgres:postgres@localhost:5432/etl_test \
+    python -m pytest -q --cov=src --cov-report=term-missing --cov-fail-under=90
+
+# warehouse, in its own environment
+pip install -r requirements-warehouse.txt
+cd warehouse && dbt build --profiles-dir .
+```
+
+No test makes a network call: HTTP is stubbed. The macro warehouse tests run
+real SQL on in-memory SQLite, and `tests/test_load_postgres.py` runs the
+load and mart build on a real Postgres. Those Postgres tests are skipped
+unless `TEST_DATABASE_URL` names a database whose name ends in `_test`
+or starts with `test_`, so a plain `pytest` needs no database. Docs-only changes do not trigger
+CI. See [__TESTING_NOTES.md](__TESTING_NOTES.md) for how the suite is
+organised.
 
 ## How this was built
 

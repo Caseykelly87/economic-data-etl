@@ -1,0 +1,198 @@
+version: 2
+
+models:
+  - name: stg_store_daily_metrics
+    description: >
+      One row per store-day from store_daily_metrics.parquet, renamed and
+      typed. Money is decimal(14, 2).
+    data_tests:
+      - unique_combination:
+          arguments:
+            columns: [sales_date, store_id]
+    columns:
+      - name: sales_date
+        description: Trading day.
+        data_tests: [not_null]
+      - name: store_id
+        description: Store key.
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('stg_dim_stores')
+                field: store_id
+      - name: net_sales
+        description: Store net sales for the day (sim net_sales_total), dollars.
+        data_tests: [not_null]
+      - name: transactions
+        description: Customer transactions for the day.
+        data_tests: [not_null]
+      - name: avg_basket
+        description: Net sales divided by transactions, dollars.
+      - name: labor_cost_pct
+        description: Labor cost as a fraction of net sales; null on a day with no sales.
+
+  - name: stg_department_daily_metrics
+    description: >
+      One row per store-day-department from department_daily_metrics.parquet,
+      renamed and typed. The sim injects exact duplicate department rows on
+      purpose (29 in the committed data); this model keeps one copy of each
+      with select distinct. The detection layer still sees and flags the
+      duplicates, because it reads the canonical file, not this model.
+    data_tests:
+      - unique_combination:
+          arguments:
+            columns: [sales_date, store_id, department_id]
+    columns:
+      - name: sales_date
+        description: Trading day.
+        data_tests: [not_null]
+      - name: store_id
+        description: Store key.
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('stg_dim_stores')
+                field: store_id
+      - name: department_id
+        description: Department key, 1 to 10.
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+                quote: false
+      - name: net_sales
+        description: Department net sales for the day, dollars. Can be negative after an injected integrity breach.
+        data_tests: [not_null]
+      - name: transactions
+        description: Transactions that included the department.
+      - name: units_sold
+        description: Units sold.
+      - name: gross_margin_pct
+        description: Gross margin as a fraction of net sales. Negative on loss-leader promotions and injected margin outliers.
+        data_tests: [not_null]
+
+  - name: stg_dim_stores
+    description: One row per store from dim_stores.parquet, renamed and typed.
+    columns:
+      - name: store_id
+        description: Store key.
+        data_tests: [unique, not_null]
+      - name: store_name
+        description: Display name.
+        data_tests: [not_null]
+      - name: zip_code
+        description: Five-digit ZIP code, as text.
+      - name: county_fips
+        description: Five-digit county FIPS code, as text.
+      - name: trade_area_profile
+        description: The store's trade area type, which sets its detection bands.
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [suburban-family, urban-dense, value-market]
+      - name: square_feet
+        description: Sales floor area.
+      - name: open_date
+        description: Date the store opened.
+      - name: base_daily_revenue
+        description: The sim's baseline daily net sales for the store, dollars.
+
+  - name: stg_anomaly_flags
+    description: One row per detection rule firing on a store-day, from anomaly_flags.parquet.
+    data_tests:
+      - unique_combination:
+          arguments:
+            columns: [flag_date, store_id, rule_id]
+    columns:
+      - name: flag_date
+        description: The flagged store-day's date.
+        data_tests: [not_null]
+      - name: store_id
+        description: Store key.
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('stg_dim_stores')
+                field: store_id
+      - name: rule_id
+        description: The rule that fired.
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values:
+                  - revenue_band
+                  - labor_pct_band
+                  - avg_ticket_band
+                  - transactions_band
+                  - yoy_comp
+                  - revenue_zscore_28d
+                  - department_coverage
+                  - gross_margin_band
+                  - department_reconciliation
+      - name: actual_value
+        description: The observed value the rule judged, in the rule's own unit.
+      - name: expected_low
+        description: Lower edge of the expected range (the baseline for the z-score rule).
+      - name: expected_high
+        description: Upper edge of the expected range (the baseline for the z-score rule).
+      - name: distance_from_band
+        description: How far the value sits outside the range, in the rule's unit.
+      - name: severity_score
+        description: Distance in band half-widths, or abs(z) for the z-score rule; 1.0 for the structural rules.
+      - name: severity_level
+        description: info, warning or critical.
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [info, warning, critical]
+
+  - name: stg_detection_quality
+    description: >
+      detection_quality.json flattened to one row per evaluation set and
+      rule. evaluation_set is training (the seed the thresholds were fitted
+      on) or holdout (a second seed scored with the same thresholds), when
+      the file has a holdout block.
+    data_tests:
+      - unique_combination:
+          arguments:
+            columns: [evaluation_set, rule_id]
+    columns:
+      - name: evaluation_set
+        description: training or holdout.
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [training, holdout]
+      - name: rule_id
+        description: Detection rule.
+        data_tests: [not_null]
+      - name: rule_group
+        description: scored (judged against injected anomalies) or unscored (unlabelled outliers only).
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [scored, unscored]
+      - name: flagged_store_days
+        description: Store-days the rule flagged.
+        data_tests: [not_null]
+      - name: target_store_days
+        description: Scored rules only. Injected store-days of the types the rule targets.
+      - name: true_positives
+        description: Scored rules only. Target store-days the rule flagged.
+      - name: false_positives
+        description: Scored rules only. Clean store-days the rule flagged.
+      - name: recall
+        description: Scored rules only. True positives over target store-days.
+      - name: on_clean_store_days
+        description: Unscored rules only. Flags on store-days with no injected anomaly.
+      - name: on_injected_store_days
+        description: Unscored rules only. Flags that happened to land on injected store-days.

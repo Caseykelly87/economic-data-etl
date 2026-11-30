@@ -1,0 +1,9 @@
+# Local DuckDB profile. The database file is a build product: it lives in
+# target/ (git-ignored) unless KS_DUCKDB_PATH points somewhere else.
+knot_shore_warehouse:
+  target: local
+  outputs:
+    local:
+      type: duckdb
+      path: "{{ env_var('KS_DUCKDB_PATH', 'target/knot_shore.duckdb') }}"
+      threads: 4

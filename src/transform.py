@@ -82,7 +82,7 @@ def parse_bls_batch(data: dict, series_map: dict) -> pd.DataFrame:
 def build_dim_series(
     fred_series: dict,
     bls_series: dict,
-    ers_series: dict = None,
+    ers_series: dict | None = None,
 ) -> pd.DataFrame:
     """
     Build a dimension table from the configured series mappings.
@@ -114,7 +114,7 @@ def build_dim_series(
 def combine_fact_tables(
     fred_frames: list,
     bls_frame: pd.DataFrame | None,
-    extra_frames: list = None,
+    extra_frames: list | None = None,
 ) -> pd.DataFrame:
     """
     Merge all per-series FRED DataFrames with the BLS batch DataFrame and any

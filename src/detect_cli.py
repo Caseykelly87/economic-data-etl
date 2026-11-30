@@ -195,10 +195,9 @@ def run(
             department_metrics_path=str(department_metrics_path),
         )
 
-    if department_metrics_path is not None and promotions_path is None:
+    if dim_stores_path is None and sim_output_root is None:
         raise DetectionInputError(
-            "department rules need the promotions table (promotions_path)",
-            rule_id="gross_margin_band",
+            "dim_stores needs either dim_stores_path or sim_output_root",
         )
 
     log.info("loading_rules_config", rules_path=str(rules_path))
@@ -209,7 +208,7 @@ def run(
         dim_stores = _read_checked_parquet(
             dim_stores_path, DIM_STORES_DETECTION_COLUMNS, "dim_stores",
         )
-    else:
+    elif sim_output_root is not None:
         log.info("loading_dim_stores", sim_output_root=str(sim_output_root))
         try:
             dim_stores = load_dim_stores(sim_output_root)
@@ -227,13 +226,18 @@ def run(
 
     department_metrics_df = None
     promotions_df = None
-    if skip_department_rules:
+    if department_metrics_path is None:
         log.warning(
             "department_rules_skipped",
             skipped_rules=list(DEPARTMENT_RULE_IDS),
             reason="--skip-department-rules",
         )
     else:
+        if promotions_path is None:
+            raise DetectionInputError(
+                "department rules need the promotions table (promotions_path)",
+                rule_id="gross_margin_band",
+            )
         log.info(
             "reading_department_metrics_parquet",
             department_metrics_path=str(department_metrics_path),

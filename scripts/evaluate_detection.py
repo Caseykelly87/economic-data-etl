@@ -29,6 +29,13 @@ Limits
   tolerances were chosen knowing the injected sizes. High recall on the
   four injected types is expected by construction; this is a regression
   check on this sim, not an accuracy estimate for real data.
+* With a holdout (``--holdout-*`` options) the same rules config, never
+  refitted, is scored on a second sim dataset generated with another seed
+  over the same window. That seed has different anomaly counts, dates,
+  stores and departments and its own clean-day distribution, so it tests
+  against fitting to specific injected instances. It does not test other
+  anomaly types, rates or magnitude ranges: the sim uses the same 5% rate,
+  type weights and size ranges for every seed.
 * Matching is per store-day.
 
 Report keys
@@ -47,20 +54,33 @@ Report keys
 * ``unlabelled_outlier_store_days``: clean store-days flagged only by
   unscored rules.
 * ``scope``: the injected types present, the two rule lists, the
-  matching unit, ``thresholds_derived_from_this_data`` (true) and a
-  one-sentence ``limits`` string, which the printed report repeats.
+  matching unit, the ``window`` (first and last date), the
+  ``training_seed`` (null when not given),
+  ``thresholds_derived_from_this_data`` (true: they are fitted on the
+  training data) and a ``limits`` string, which the printed report
+  repeats.
 * ``total_flags``, ``total_metric_rows``, ``flag_rate``: all rules.
+* ``holdout`` (only with the holdout options): ``seed``, ``window``,
+  ``thresholds_refit`` (false), then every key above except ``scope``,
+  with the same meaning, computed on the holdout dataset against its
+  own anomaly log.
 
 Exit code: 0 when the regression floor for the scored rules holds
-(recall >= 0.35 and false-positive rate <= 0.10), 1 otherwise. The JSON
-is written in both cases.
+(recall >= 0.35 and false-positive rate <= 0.10) on the training data
+and, when given, on the holdout; 1 otherwise. The JSON is written in
+both cases. 2 for a usage error, including a holdout whose window
+differs from the training window.
 
 How to run::
 
     python scripts/evaluate_detection.py \\
         --flags-path data/processed/canonical/anomaly_flags.parquet \\
         --anomaly-log-path /path/to/anomaly_log.csv \\
-        --metrics-path data/processed/canonical/store_daily_metrics.parquet
+        --metrics-path data/processed/canonical/store_daily_metrics.parquet \\
+        [--training-seed 42 --holdout-seed 43 --holdout-flags-path ... \\
+         --holdout-metrics-path ... --holdout-anomaly-log-path ...]
+
+``scripts/build_canonical_fixtures.py`` passes all of these itself.
 """
 
 from __future__ import annotations
@@ -91,6 +111,25 @@ LIMITS = (
     "injected store-days excluded, so these figures are a regression check on "
     "this sim, not an estimate of accuracy on real data."
 )
+LIMITS_WITH_HOLDOUT = (
+    "The thresholds were fitted on the training seed's labelled sim data, with "
+    "the injected store-days excluded, and are reported on that data and on a "
+    "holdout seed they were not fitted on. The holdout has different anomaly "
+    "counts, dates, stores and departments and its own clean-day distribution, "
+    "so it tests against fitting to specific injected instances. It does not "
+    "test other anomaly types, rates or magnitude ranges: the sim uses the same "
+    "5% rate, type weights and size ranges for every seed. Both sets of figures "
+    "are a regression check on this sim, not an estimate of accuracy on real "
+    "data."
+)
+
+# Keys of a full report that the holdout block repeats, with the same meaning,
+# for the holdout dataset.
+HOLDOUT_KEYS: tuple[str, ...] = (
+    "global", "by_anomaly_type", "false_positive_rate", "false_positives",
+    "negative_universe", "flag_rate", "total_flags", "total_metric_rows",
+    "scored_rules", "unscored_rules", "unlabelled_outlier_store_days",
+)
 
 # Regression floor. Far below what the rules reach on the sim's
 # structural anomalies; it exists to catch a broken rule, not to grade
@@ -116,13 +155,46 @@ def build_parser() -> argparse.ArgumentParser:
                    help="Path to store_daily_metrics.parquet (for FPR universe).")
     p.add_argument("--output-path", type=Path,
                    help="Optional path to write the JSON report to.")
+    p.add_argument("--training-seed", type=int,
+                   help="Seed the training sim tree was generated with (recorded "
+                        "in scope; required with a holdout).")
+    holdout = p.add_argument_group(
+        "holdout",
+        "A second sim dataset, generated with another seed over the same window "
+        "and run through detection with the same rules config. All four "
+        "options go together.",
+    )
+    holdout.add_argument("--holdout-flags-path", type=Path)
+    holdout.add_argument("--holdout-metrics-path", type=Path)
+    holdout.add_argument("--holdout-anomaly-log-path", type=Path)
+    holdout.add_argument("--holdout-seed", type=int)
     return p
 
 
-def load_inputs(args: argparse.Namespace) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
-    flags = pd.read_parquet(args.flags_path)
-    metrics = pd.read_parquet(args.metrics_path)
-    log = pd.read_csv(args.anomaly_log_path)
+def _holdout_requested(args: argparse.Namespace) -> bool:
+    """True when the holdout options are complete; exit 2 when partial."""
+    given = {
+        "--holdout-flags-path": args.holdout_flags_path,
+        "--holdout-metrics-path": args.holdout_metrics_path,
+        "--holdout-anomaly-log-path": args.holdout_anomaly_log_path,
+        "--holdout-seed": args.holdout_seed,
+    }
+    missing = [name for name, value in given.items() if value is None]
+    if len(missing) == len(given):
+        return False
+    if missing:
+        build_parser().error("holdout options go together; missing " + ", ".join(missing))
+    if args.training_seed is None:
+        build_parser().error("--training-seed is required with a holdout")
+    return True
+
+
+def load_inputs(
+    flags_path: Path, metrics_path: Path, anomaly_log_path: Path,
+) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+    flags = pd.read_parquet(flags_path)
+    metrics = pd.read_parquet(metrics_path)
+    log = pd.read_csv(anomaly_log_path)
     if "date_key" in log.columns:
         log["date"] = pd.to_datetime(log["date_key"]).dt.date
     elif "date" in log.columns:
@@ -217,6 +289,8 @@ def compute_metrics(
         "unlabelled_outlier_store_days": len((clean & unscored_flagged) - scored_flagged),
         "scope": {
             "matching": "store_day",
+            "window": _window(metrics),
+            "training_seed": None,
             "injected_anomaly_types": sorted(pairs_by_type),
             "scored_rule_ids": list(SCORED_RULES),
             "unscored_rule_ids": list(UNSCORED_RULES),
@@ -227,11 +301,66 @@ def compute_metrics(
     }
 
 
-def floor_holds(report: dict) -> bool:
+def _window(metrics: pd.DataFrame) -> dict[str, str | None]:
+    if metrics.empty:
+        return {"start": None, "end": None}
+    dates = pd.to_datetime(metrics["date"])
+    return {
+        "start": dates.min().date().isoformat(),
+        "end": dates.max().date().isoformat(),
+    }
+
+
+def compute_holdout(
+    flags: pd.DataFrame, metrics: pd.DataFrame, log: pd.DataFrame, *, seed: int,
+) -> dict:
+    """Score a holdout dataset against its own anomaly log.
+
+    The flags must come from the same rules config as the training run:
+    nothing is refitted. The block repeats the training report's figures
+    under the same key names, plus the seed and the window.
+    """
+    full = compute_metrics(flags, metrics, log)
+    block: dict[str, Any] = {
+        "seed": seed,
+        "window": full["scope"]["window"],
+        "thresholds_refit": False,
+    }
+    block.update({key: full[key] for key in HOLDOUT_KEYS})
+    return block
+
+
+def attach_holdout(report: dict, holdout: dict, *, training_seed: int) -> dict:
+    """Add the holdout block to a training report and rescope its caveat.
+
+    The training figures keep their keys and values. Raises ValueError when
+    the holdout covers a different window, because the two would then not be
+    comparable.
+    """
+    if holdout["window"] != report["scope"]["window"]:
+        raise ValueError(
+            f"holdout window {holdout['window']} differs from the training "
+            f"window {report['scope']['window']}"
+        )
+    report["holdout"] = holdout
+    report["scope"]["training_seed"] = training_seed
+    report["scope"]["limits"] = LIMITS_WITH_HOLDOUT
+    return report
+
+
+def _floor_holds_for(figures: dict) -> bool:
     return (
-        report["global"]["recall"] >= CONTRACT_GLOBAL_RECALL
-        and report["false_positive_rate"] <= CONTRACT_FPR
+        figures["global"]["recall"] >= CONTRACT_GLOBAL_RECALL
+        and figures["false_positive_rate"] <= CONTRACT_FPR
     )
+
+
+def floor_holds(report: dict) -> bool:
+    """The regression floor must hold on the training data and, when present,
+    on the holdout."""
+    if not _floor_holds_for(report):
+        return False
+    return "holdout" not in report or _floor_holds_for(report["holdout"])
 
 
 def render_report(report: dict) -> str:
@@ -267,17 +396,67 @@ def render_report(report: dict) -> str:
         f"  Clean store-days flagged only by these rules: "
         f"{report['unlabelled_outlier_store_days']}"
     )
-    status = "holds" if floor_holds(report) else "BROKEN"
+    status = "holds" if _floor_holds_for(report) else "BROKEN"
     lines += ["", f"Regression floor, scored rules only (recall >= {CONTRACT_GLOBAL_RECALL}, "
-              f"false-positive rate <= {CONTRACT_FPR}): {status}", "=" * 72]
+              f"false-positive rate <= {CONTRACT_FPR}): {status}"]
+    if "holdout" in report:
+        lines += _render_holdout(report["holdout"])
+    lines.append("=" * 72)
     return "\n".join(lines)
+
+
+def _render_holdout(h: dict) -> list[str]:
+    g = h["global"]
+    window = h["window"]
+    lines = ["", "-" * 72,
+             f"Holdout, seed {h['seed']}, {window['start']} to {window['end']} "
+             "(same rules config, thresholds not refitted):",
+             f"  {'rule':<28}{'targets':>8}{'TP':>6}{'recall':>8}{'FP':>6}"]
+    for rule_id, st in h["scored_rules"].items():
+        lines.append(
+            f"  {rule_id:<28}{st['target_store_days']:>8}{st['true_positives']:>6}"
+            f"{st['recall']:>8.3f}{st['false_positives']:>6}"
+        )
+    lines.append(
+        f"  Scored rules together: recall {g['recall']:.3f} "
+        f"({g['matched_pairs']} / {g['injected_pairs']} injected store-days), "
+        f"false-positive rate {h['false_positive_rate']:.4f} "
+        f"({h['false_positives']} / {h['negative_universe']} clean store-days)"
+    )
+    lines.append(f"  {'unscored rule':<28}{'flagged':>8}{'clean':>7}{'injected':>10}")
+    for rule_id, st in h["unscored_rules"].items():
+        lines.append(
+            f"  {rule_id:<28}{st['flagged_store_days']:>8}"
+            f"{st['on_clean_store_days']:>7}{st['on_injected_store_days']:>10}"
+        )
+    lines.append(
+        f"  Clean store-days flagged only by unscored rules: "
+        f"{h['unlabelled_outlier_store_days']}"
+    )
+    status = "holds" if _floor_holds_for(h) else "BROKEN"
+    lines.append(f"Regression floor on the holdout, scored rules only: {status}")
+    return lines
 
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    with_holdout = _holdout_requested(args)
 
-    flags, metrics, log = load_inputs(args)
-    report = compute_metrics(flags, metrics, log)
+    report = compute_metrics(
+        *load_inputs(args.flags_path, args.metrics_path, args.anomaly_log_path)
+    )
+    report["scope"]["training_seed"] = args.training_seed
+    if with_holdout:
+        holdout = compute_holdout(
+            *load_inputs(args.holdout_flags_path, args.holdout_metrics_path,
+                         args.holdout_anomaly_log_path),
+            seed=args.holdout_seed,
+        )
+        try:
+            attach_holdout(report, holdout, training_seed=args.training_seed)
+        except ValueError as exc:
+            print(f"evaluate_detection: {exc}", file=sys.stderr)
+            return 2
 
     print(render_report(report))
 

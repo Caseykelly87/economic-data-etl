@@ -120,17 +120,18 @@ def download_and_filter(url: str):
 
         # Header detection: find the row containing 'FIPS'
         temp_df = xl.parse(sheet, nrows=10, header=None)
-        header_row = None
-        fips_col_idx = None
+        header_row: int | None = None
+        fips_col_idx: int | None = None
 
-        for idx, row in temp_df.iterrows():
+        # header=None gives a RangeIndex, so the position is the row number.
+        for position, (_, row) in enumerate(temp_df.iterrows()):
             row_values = [str(v).lower() for v in row]
             if any("fips" in v for v in row_values):
-                header_row = idx
+                header_row = position
                 fips_col_idx = row_values.index(next(v for v in row_values if "fips" in v))
                 break
 
-        if header_row is None:
+        if header_row is None or fips_col_idx is None:
             continue
 
         # Load the sheet with the correct header

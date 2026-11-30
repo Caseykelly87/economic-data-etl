@@ -422,3 +422,198 @@ class TestEvaluateDetectionScoring:
         assert "Regression floor, scored rules only" in text
         assert "PASS" not in text
         assert "\u2014" not in text and "\u2013" not in text
+
+
+def _load_evaluate_module():
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("evaluate_detection", EVALUATE_SCRIPT)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _frames(flag_rows, metric_pairs, log_rows):
+    from datetime import date
+
+    flags = pd.DataFrame(
+        [{"date": date.fromisoformat(d), "store_id": s, "rule_id": r}
+         for d, s, r in flag_rows],
+        columns=["date", "store_id", "rule_id"],
+    )
+    metrics = pd.DataFrame(
+        [{"date": date.fromisoformat(d), "store_id": s} for d, s in metric_pairs]
+    )
+    log = pd.DataFrame(
+        [{"date": date.fromisoformat(d), "store_id": s, "anomaly_type": t}
+         for d, s, t in log_rows],
+        columns=["date", "store_id", "anomaly_type"],
+    )
+    log["store_id"] = log["store_id"].astype("Int64")
+    return flags, metrics, log
+
+
+_TWO_DAYS = [("2024-01-01", 1), ("2024-01-02", 1)]
+
+
+class TestHoldoutEvaluation:
+    """Thresholds are fitted on the training seed. A second seed, never used
+    for fitting, is scored against its own injection log with the same rules
+    config, so the holdout figures say how the fitted thresholds carry over."""
+
+    def _training(self, module):
+        return module.compute_metrics(*_frames(
+            [("2024-01-01", 1, "department_coverage")],
+            _TWO_DAYS,
+            [("2024-01-01", 1, "missing_department")],
+        ))
+
+    def test_holdout_is_scored_against_its_own_log(self):
+        module = _load_evaluate_module()
+        # Holdout: the injected day is 01-02, the rule fired on 01-01.
+        holdout = module.compute_holdout(
+            *_frames(
+                [("2024-01-01", 1, "department_coverage")],
+                _TWO_DAYS,
+                [("2024-01-02", 1, "missing_department")],
+            ),
+            seed=7,
+        )
+        assert holdout["seed"] == 7
+        assert holdout["window"] == {"start": "2024-01-01", "end": "2024-01-02"}
+        assert holdout["thresholds_refit"] is False
+        coverage = holdout["scored_rules"]["department_coverage"]
+        assert (coverage["true_positives"], coverage["target_store_days"]) == (0, 1)
+        assert coverage["false_positives"] == 1
+        assert holdout["global"]["recall"] == 0.0
+        assert holdout["false_positive_rate"] == 1.0
+        assert "scope" not in holdout
+
+    def test_holdout_counts_unscored_flags_as_unlabelled(self):
+        module = _load_evaluate_module()
+        holdout = module.compute_holdout(
+            *_frames(
+                [("2024-01-02", 1, "revenue_band")],
+                _TWO_DAYS,
+                [("2024-01-01", 1, "integrity_breach")],
+            ),
+            seed=7,
+        )
+        band = holdout["unscored_rules"]["revenue_band"]
+        assert (band["flagged_store_days"], band["on_clean_store_days"]) == (1, 1)
+        assert holdout["unlabelled_outlier_store_days"] == 1
+
+    def test_attaching_a_holdout_leaves_the_training_figures_alone(self):
+        module = _load_evaluate_module()
+        training = self._training(module)
+        before = json.loads(json.dumps(training))
+        holdout = module.compute_holdout(
+            *_frames([], _TWO_DAYS, [("2024-01-02", 1, "integrity_breach")]), seed=7,
+        )
+        report = module.attach_holdout(training, holdout, training_seed=42)
+        for key, value in before.items():
+            if key != "scope":
+                assert report[key] == value, key
+        assert report["holdout"] is holdout
+
+    def test_scope_says_fitted_on_training_and_reported_on_both(self):
+        module = _load_evaluate_module()
+        training = self._training(module)
+        holdout = module.compute_holdout(
+            *_frames([], _TWO_DAYS, [("2024-01-02", 1, "integrity_breach")]), seed=7,
+        )
+        report = module.attach_holdout(training, holdout, training_seed=42)
+        scope = report["scope"]
+        assert scope["thresholds_derived_from_this_data"] is True
+        assert scope["training_seed"] == 42
+        assert "training seed" in scope["limits"]
+        assert "holdout" in scope["limits"]
+        assert "not an estimate of accuracy" in scope["limits"]
+        assert "does not test other anomaly types" in scope["limits"]
+        text = module.render_report(report)
+        assert scope["limits"] in text
+        assert "Holdout, seed 7" in text
+
+    def test_holdout_must_cover_the_training_window(self):
+        import pytest
+
+        module = _load_evaluate_module()
+        training = self._training(module)
+        holdout = module.compute_holdout(
+            *_frames([], [("2024-01-01", 1)], []), seed=7,
+        )
+        with pytest.raises(ValueError, match="window"):
+            module.attach_holdout(training, holdout, training_seed=42)
+
+    def test_floor_is_checked_on_the_holdout_too(self):
+        module = _load_evaluate_module()
+        training = self._training(module)
+        assert module.floor_holds(training)
+        holdout = module.compute_holdout(
+            *_frames([], _TWO_DAYS, [("2024-01-02", 1, "integrity_breach")]), seed=7,
+        )
+        report = module.attach_holdout(training, holdout, training_seed=42)
+        assert not module.floor_holds(report)
+        assert "Regression floor on the holdout" in module.render_report(report)
+
+
+
+def _tree_with_log(source: Path, destination: Path, log_line: str) -> Path:
+    """Copy a sim fixture tree and add one anomaly_log.csv day file."""
+    import shutil
+
+    shutil.copytree(source, destination)
+    day = destination / "daily" / "2024" / "06" / "16"
+    (day / "anomaly_log.csv").write_text(
+        "date_key,store_id,department_id,anomaly_type,description\n" + log_line + "\n",
+        encoding="utf-8",
+    )
+    return destination
+
+
+class TestBuildWithHoldout:
+    def _run(self, *args: str) -> subprocess.CompletedProcess:
+        return subprocess.run(
+            [sys.executable, str(SCRIPT), *args],
+            capture_output=True, text=True, cwd=str(REPO_ROOT),
+        )
+
+    def test_holdout_adds_a_block_and_leaves_the_parquets_unchanged(self, tmp_path: Path):
+        training = _tree_with_log(
+            HAPPY_FIXTURE, tmp_path / "train",
+            "2024-06-16,2,3,integrity_breach,net_sales adjusted by +80.00",
+        )
+        holdout = _tree_with_log(
+            HAPPY_FIXTURE, tmp_path / "hold",
+            "2024-06-16,5,1,missing_department,Department 1 row omitted",
+        )
+        plain, with_holdout = tmp_path / "plain", tmp_path / "with_holdout"
+        assert self._run("--sim-output-root", str(training),
+                         "--output-dir", str(plain)).returncode == 0
+        result = self._run(
+            "--sim-output-root", str(training), "--output-dir", str(with_holdout),
+            "--training-seed", "42",
+            "--holdout-sim-output-root", str(holdout), "--holdout-seed", "43",
+        )
+        assert result.returncode in (0,), result.stderr
+        for name in ("store_daily_metrics.parquet", "department_daily_metrics.parquet",
+                     "dim_stores.parquet", "anomaly_flags.parquet"):
+            assert (plain / name).read_bytes() == (with_holdout / name).read_bytes(), name
+        assert sorted(p.name for p in with_holdout.iterdir()) == sorted(
+            p.name for p in plain.iterdir()
+        )
+        report = json.loads((with_holdout / "detection_quality.json").read_text("utf-8"))
+        assert report["holdout"]["seed"] == 43
+        assert report["holdout"]["global"]["injected_pairs"] == 1
+        # Each dataset is scored against its own log only.
+        assert list(report["holdout"]["by_anomaly_type"]) == ["missing_department"]
+        assert list(report["by_anomaly_type"]) == ["integrity_breach"]
+        assert report["global"]["injected_pairs"] == 1
+
+    def test_holdout_root_needs_both_seeds(self, tmp_path: Path):
+        result = self._run(
+            "--sim-output-root", str(HAPPY_FIXTURE), "--output-dir", str(tmp_path / "o"),
+            "--holdout-sim-output-root", str(HAPPY_FIXTURE),
+        )
+        assert result.returncode == 2
+        assert "--holdout-seed" in result.stderr
