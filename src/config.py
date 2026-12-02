@@ -133,6 +133,8 @@ ERS_CATEGORY_MAP = {
     "Dairy products": "ERS_FORECAST_DAIRY",
     "Fruits and vegetables": "ERS_FORECAST_FRUITS_VEG",
     "Nonalcoholic beverages and beverage materials": "ERS_FORECAST_BEVERAGES",
+    # The name ERS uses in the current outlook files.
+    "Nonalcoholic beverages": "ERS_FORECAST_BEVERAGES",
 }
 
 # ERS dimension entries (name -> series_id)

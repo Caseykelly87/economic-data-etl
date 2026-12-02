@@ -300,6 +300,17 @@ def test_parse_ers_long_layout_reads_annual_actuals_and_forecast_midpoints():
     assert result["date"].tolist() == sorted(result["date"].tolist())
 
 
+def test_parse_ers_long_layout_maps_the_current_beverages_name():
+    """ERS labels the beverages category "Nonalcoholic beverages"; it must
+    still land on the configured beverages series."""
+    result = transform.parse_ers_csv(
+        _ers_fixture("cpi_forecasts_2026_10.csv"), ERS_CATEGORY_MAP, 2024,
+    )
+    assert _ers_values(result, "ERS_FORECAST_BEVERAGES") == pytest.approx(
+        {2024: 2.0, 2025: 3.8, 2026: 4.2, 2027: 3.2}
+    )
+
+
 def test_parse_ers_long_layout_names_a_row_by_its_deepest_level():
     """A Beef and veal row sits under "Meats, poultry, and fish"; it must
     not be read as the parent category."""
