@@ -10,9 +10,12 @@ Two Python pipelines that share config, logging and CI:
   rules, builds store-day and department-day parquet files, runs nine
   anomaly rules and scores them against the sim's injection log, both on
   the seed the thresholds were fitted on and on a holdout seed. The
-  output in `data/processed/canonical/` is what the
-  [API](https://github.com/Caseykelly87/economic-data-api) serves and the
-  [portal](https://knot-shore-portal.vercel.app) shows.
+  output in `data/processed/canonical/` is the frozen two-year reference
+  that the [API](https://github.com/Caseykelly87/economic-data-api)
+  bundles and the [portal](https://knot-shore-portal.vercel.app) shows
+  offline. The same code can also write each business date to Postgres,
+  which is how the daily pipeline is designed to run (see
+  [Grocery database](#grocery-database)).
 - **Macro pipeline.** Pulls 10 FRED series, 13 BLS series and 8 USDA ERS
   food-price forecasts, loads them into a raw, staging and mart layer
   (SQLite by default, Postgres through `DATABASE_URL`). The API serves
@@ -20,16 +23,15 @@ Two Python pipelines that share config, logging and CI:
   price indexes.
 
 ```
-sim engine CSVs -> sim_cli (validate, transform) -> detect_cli (9 rules) -> canonical files -> API -> portal
+sim engine CSVs -> sim_cli (validate, transform) -> detect_cli (9 rules) -> canonical files
+sim engine CSVs -> grocery_cli (same validate, transform, detect) -> Postgres grocery.* -> API -> portal
 FRED / BLS / ERS -> extract -> transform -> raw -> staging -> marts -> API
-canonical files -> dbt on DuckDB (warehouse/) -> staging views -> marts and tests
+grocery.* landing tables -> dbt on Postgres (warehouse/) -> staging views -> marts and tests
 ```
 
-The last line is optional and additive: the API and portal read the
-canonical files, not the warehouse (see [Warehouse](#warehouse-sql-models)).
-
-Details (module map, column contracts, warehouse tables) are in
-[docs/architecture.md](docs/architecture.md).
+Details (module map, column contracts) are in
+[docs/architecture.md](docs/architecture.md); the database schema, load
+semantics and commands are in [docs/database.md](docs/database.md).
 
 ## Quick start
 
@@ -93,6 +95,24 @@ python -m src.detect_cli \
 `detect_cli` needs either `--department-metrics-path` (with
 `--promotions-path`) or `--skip-department-rules`. The second runs only
 the six store-day rules and logs a warning naming the three it skipped.
+
+### Grocery database
+
+The schema is managed by Alembic. Every command reads one variable,
+`DATABASE_URL` (`postgresql://`, `postgres://` or
+`postgresql+psycopg2://`; `sslmode` and other query parameters are kept):
+
+```bash
+export DATABASE_URL=postgresql://user:password@localhost:5432/knot_shore
+alembic upgrade head                                   # schemas grocery, ops and the macro tables
+python -m src.grocery_cli load-canonical               # the frozen window, from the committed files
+python -m src.grocery_cli run-daily --sim-output-root /path/to/sim/output   # every missing date through yesterday
+```
+
+`backfill --start D --end D` loads a range from a sim tree in one
+transaction, and `pending-dates` prints the dates `run-daily` would
+load. [docs/database.md](docs/database.md) has the tables, the load
+rules and how the database is tested against the canonical files.
 
 ### Macro pipeline
 
@@ -351,27 +371,29 @@ for real data.
   Pointing the pipeline at an empty database refetches everything.
 - Inserts and updates are committed separately, so a crash during the
   load can leave it half done; the next run completes it.
+- If one batch holds the same `(series_id, date)` twice, the last row
+  is kept.
 
 ## Warehouse (SQL models)
 
-`warehouse/` is a dbt project on DuckDB that reads the five canonical
-files in place and builds staging views and a few marts: a store
-dimension, a fiscal calendar, daily store sales with a trailing 28-day
-average, department margin by fiscal period, and an anomaly summary by
-rule, store and month. Business rules are dbt tests, for example that
+`warehouse/` is a dbt project on Postgres. Its sources are the
+`grocery.*` landing tables; it builds staging views (schema
+`grocery_staging`) and mart tables (schema `marts`): the two marts the
+API is designed to read, `department_summary` and `store_daily_sales`,
+plus a store dimension, a fiscal calendar, daily store sales with a
+trailing 28-day average, department margin by fiscal period and an
+anomaly summary. Business rules are dbt tests, for example that
 department sales reconcile to store sales except on flagged store-days
-and that yearly net sales equal the canonical totals. It needs its own
-environment:
+and that 2024 and 2025 net sales equal the canonical totals. It needs
+its own environment:
 
 ```bash
 python -m venv .venv-warehouse
 .venv-warehouse/bin/pip install -r requirements-warehouse.txt   # Windows: .venv-warehouse\Scripts\pip
-cd warehouse && ../.venv-warehouse/bin/dbt build --profiles-dir .
+cd warehouse && DATABASE_URL=postgresql://... ../.venv-warehouse/bin/python run_dbt.py build
 ```
 
-It is additive. The API and portal still read the canonical files, and
-the DuckDB file it builds stays in `warehouse/target/`, which git
-ignores. Lineage, tests and gaps are in
+Lineage, tests and why it targets Postgres only are in
 [warehouse/README.md](warehouse/README.md).
 
 ## Testing
@@ -381,22 +403,25 @@ What CI runs (`.github/workflows/test.yml`, Python 3.12), in two jobs:
 ```bash
 # tests, with a postgres:16 service container
 pip install -r requirements-dev.txt
-ruff check src tests scripts
+ruff check src tests scripts migrations warehouse
 mypy
-TEST_DATABASE_URL=postgresql+psycopg2://postgres:postgres@localhost:5432/etl_test \
+TEST_DATABASE_URL=postgresql://postgres:postgres@localhost:5432/etl_test ETL_FULL_DAILY_TEST=1 \
     python -m pytest -q --cov=src --cov-report=term-missing --cov-fail-under=90
 
-# warehouse, in its own environment
+# warehouse, in its own environment, against a migrated and loaded database
+DATABASE_URL=postgresql://postgres:postgres@localhost:5432/warehouse_test alembic upgrade head
+DATABASE_URL=... python -m src.grocery_cli load-canonical
 pip install -r requirements-warehouse.txt
-cd warehouse && dbt build --profiles-dir .
+cd warehouse && DATABASE_URL=... python run_dbt.py build
 ```
 
 No test makes a network call: HTTP is stubbed. The macro warehouse tests run
-real SQL on in-memory SQLite, and `tests/test_load_postgres.py` runs the
-load and mart build on a real Postgres. Those Postgres tests are skipped
-unless `TEST_DATABASE_URL` names a database whose name ends in `_test`
-or starts with `test_`, so a plain `pytest` needs no database. Docs-only changes do not trigger
-CI. See [__TESTING_NOTES.md](__TESTING_NOTES.md) for how the suite is
+real SQL on in-memory SQLite. The Postgres tests (migrations, the macro
+load, the grocery load) are skipped unless `TEST_DATABASE_URL` names a
+database whose name ends in `_test` or starts with `test_`, so a plain
+`pytest` needs no database. `ETL_FULL_DAILY_TEST=1` adds the test that
+loads all 731 days one at a time (about 80 seconds). Docs-only changes do
+not trigger CI. See [__TESTING_NOTES.md](__TESTING_NOTES.md) for how the suite is
 organised.
 
 ## How this was built

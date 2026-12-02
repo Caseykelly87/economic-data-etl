@@ -6,8 +6,8 @@ How the suite is organised and what counts as a good test here.
 
 Plain pytest: function-style tests, fixtures in `tests/conftest.py`,
 `unittest.mock` only for network calls, on-disk CSV trees for the
-grocery pipeline and in-memory SQLite for the macro warehouse, plus one
-Postgres file (below) that runs only when a test database is given. Run
+grocery pipeline and in-memory SQLite for the macro warehouse, plus
+Postgres files (below) that run only when a test database is given. Run
 `python -m pytest --collect-only -q` for the current test count.
 
 Tests are graded with three labels:
@@ -82,6 +82,21 @@ SHA-256 comparison of repeat runs for determinism.
   `TEST_DATABASE_URL` names a database whose name ends in `_test` or
   starts with `test_`, because each test drops and recreates the three warehouse schemas. CI
   runs it against a `postgres:16` service container.
+- `test_migrations_postgres.py`: `alembic upgrade head` creates every
+  table of the database contract with the exact columns, types, order,
+  nullability and indexes (read from `information_schema`), adopts macro
+  tables that already hold rows, and is a no-op the second time.
+- `test_grocery_load_postgres.py`: the grocery database load. The
+  database slice equals the canonical files to the bit after a one-batch
+  load, after daily runs that need both detection look-backs, and (with
+  `ETL_FULL_DAILY_TEST=1`) after all 731 days loaded one at a time;
+  re-loading a date changes only `load_id`; a failure mid-date rolls
+  back; `run-daily` gap-fills and reads only its own dates from the sim
+  tree. The sim tree is rebuilt from the canonical files by
+  `tests/canonical_tree.py`. The same guard as above applies.
+- `test_detect_range.py`: detection over a range with earlier rows as
+  history equals the batch run, for one range and for single days; a
+  history cut to the longest look-back does not.
 - `test_main.py`: the pipeline against SQLite with stubbed fetches: one
   failing FRED series, a failing BLS batch or an empty ERS parse still
   loads the other sources and exits 1; the second run uses the loaded
@@ -105,8 +120,13 @@ SHA-256 comparison of repeat runs for determinism.
   keys the API and portal read, including the `holdout` block, and
   checks that adding a holdout leaves the four parquets byte-identical.
 
+- `test_detection_quality_counts.py` requires the per-rule flagged
+  store-days in `detection_quality.json` to equal the committed flags,
+  with a rule that never fired compared as 0.
+
 The SQL models in `warehouse/` have their own tests, run by
-`dbt build`; see [warehouse/README.md](warehouse/README.md).
+`dbt build` against a loaded Postgres; see
+[warehouse/README.md](warehouse/README.md).
 
 ## Known gaps
 

@@ -117,15 +117,14 @@ department rows deliberately do not add up to the store row.
 
 ## Why Postgres only
 
-The project used to build the same models on DuckDB straight over the
-canonical parquet files. Keeping both targets was worth it only if the
-models stayed portable, with dialect differences confined to the
-sources. They did not: the date spine, ISO week functions, integer
-division, rounding of doubles and the JSON handling of
-`detection_quality.json` all differ between the two, and the JSON file
-is not a database table. The DuckDB target was retired; the figures it
-tested are the same on Postgres, and the check that the evaluation
-counts match the flags moved to `tests/test_detection_quality_counts.py`.
+The same models could run on DuckDB straight over the canonical parquet
+files, without a database. A second target is worth keeping only if the
+models stay portable, with dialect differences confined to the sources.
+They would not: the date spine, ISO week functions, integer division,
+rounding of doubles and the JSON handling of `detection_quality.json`
+all differ between the two, and the JSON file is not a database table.
+So there is one target. The check that the evaluation counts match the
+flags is a pytest (`tests/test_detection_quality_counts.py`).
 
 ## Known gaps
 

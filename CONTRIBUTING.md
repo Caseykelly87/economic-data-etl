@@ -22,22 +22,30 @@ Run what CI runs before opening a pull request (Python 3.12):
 
 ```bash
 pip install -r requirements-dev.txt
-ruff check src tests scripts
+ruff check src tests scripts migrations warehouse
 mypy
 python -m pytest -q --cov=src --cov-report=term-missing --cov-fail-under=90
 ```
 
 The Postgres tests run when `TEST_DATABASE_URL` names a throwaway
 database whose name ends in `_test` or starts with `test_`, for example
-`postgresql+psycopg2://postgres:postgres@localhost:5432/etl_test`; they
-drop and recreate the warehouse schemas in it.
+`postgresql://postgres:postgres@localhost:5432/etl_test`; they drop and
+recreate every schema the project owns in it. Set
+`ETL_FULL_DAILY_TEST=1` as well to run the 731-day daily-load test, as
+CI does.
 
-If you touch `warehouse/` or the canonical files, also build the SQL
-models in their own environment:
+A schema change is a new Alembic revision in `migrations/versions/`,
+never an edit to an applied one, with the contract test in
+`tests/test_migrations_postgres.py` updated in the same change.
+
+If you touch `warehouse/` or the landing tables, also build the SQL
+models in their own environment against a migrated, loaded database:
 
 ```bash
 pip install -r requirements-warehouse.txt   # in a separate virtual environment
-cd warehouse && dbt build --profiles-dir .
+DATABASE_URL=postgresql://... alembic upgrade head
+DATABASE_URL=postgresql://... python -m src.grocery_cli load-canonical
+cd warehouse && DATABASE_URL=postgresql://... python run_dbt.py build
 ```
 
 ## Merging
