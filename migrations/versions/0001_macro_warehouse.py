@@ -75,5 +75,8 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    for schema in ("public_analytics", "staging", "raw"):
-        op.execute(f"DROP SCHEMA IF EXISTS {schema} CASCADE")
+    # Deliberately does nothing. This revision adopts tables the macro
+    # pipeline may have created and filled before it existed, and other
+    # objects can live in these schemas, so rolling it back must not drop
+    # data it does not own. Drop the schemas by hand to remove them.
+    pass

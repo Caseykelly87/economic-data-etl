@@ -184,3 +184,26 @@ def test_upgrade_twice_is_a_no_op_and_downgrade_removes_the_grocery_schemas(engi
             "SELECT schema_name FROM information_schema.schemata"
         ))}
     assert not {"grocery", "ops"} & schemas
+
+
+def test_downgrade_leaves_the_macro_warehouse_and_its_rows_alone(engine):
+    """Revision 0001 adopts macro tables that may predate it, with rows
+    and with objects it never created, so rolling it back must not drop
+    them."""
+    from src.load import ensure_tables_exist
+
+    ensure_tables_exist(engine)
+    with engine.begin() as conn:
+        conn.execute(text(
+            "INSERT INTO raw.fact_economic_observations VALUES "
+            "('UNRATE', 'UNRATE', '2024-01-01', 3.7, 'FRED')"
+        ))
+        conn.execute(text("CREATE VIEW staging.someone_elses_view AS SELECT 1 AS x"))
+    url = engine.url.render_as_string(hide_password=False)
+    upgrade_database(url)
+    downgrade_database(url, "base")
+    with engine.connect() as conn:
+        assert conn.execute(text(
+            "SELECT count(*) FROM raw.fact_economic_observations"
+        )).scalar_one() == 1
+        assert conn.execute(text("SELECT x FROM staging.someone_elses_view")).scalar_one() == 1

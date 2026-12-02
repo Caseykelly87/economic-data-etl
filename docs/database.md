@@ -21,7 +21,8 @@ Alembic owns every table (`alembic.ini`, `migrations/`). Revision
 `0001` creates the macro warehouse (`raw`, `staging`,
 `public_analytics`, described in [architecture.md](architecture.md));
 it uses `IF NOT EXISTS`, so a database the macro pipeline has already
-written to is adopted with its rows. Revision `0002` creates the
+written to is adopted with its rows, and its downgrade does nothing, so
+rolling it back never drops data it did not create. Revision `0002` creates the
 following.
 
 `ops.pipeline_runs`, one row per command run:
