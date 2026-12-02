@@ -148,9 +148,11 @@ def test_bls_failure_still_loads_fred_and_ers_then_exits_1(pipeline, caplog):
 
 
 def test_ers_parsing_to_zero_rows_counts_as_a_failure(pipeline, caplog):
-    """A format change upstream makes the ERS parse return nothing; that
-    must not pass as a successful run."""
-    pipeline["ers"].return_value = {"rows": [{"Unexpected": "layout"}]}
+    """A readable file with none of the configured categories (renamed
+    upstream, say) must not pass as a successful run."""
+    pipeline["ers"].return_value = {"rows": [
+        {"Category": "Renamed category", "Year": "2025", "Forecast_Midpoint": "2.4"},
+    ]}
 
     with caplog.at_level(logging.ERROR):
         with pytest.raises(SystemExit) as excinfo:
@@ -159,6 +161,22 @@ def test_ers_parsing_to_zero_rows_counts_as_a_failure(pipeline, caplog):
     assert excinfo.value.code == 1
     assert "ERS" not in _loaded_sources(pipeline["engine"])
     assert "zero rows" in caplog.text
+
+
+def test_ers_unrecognised_layout_fails_with_the_layout_error(pipeline, caplog):
+    """A layout change upstream is reported as such, with the columns the
+    file held, and the other sources still load."""
+    pipeline["ers"].return_value = {"rows": [{"Unexpected": "layout"}]}
+
+    with caplog.at_level(logging.ERROR):
+        with pytest.raises(SystemExit) as excinfo:
+            main.run_pipeline()
+
+    assert excinfo.value.code == 1
+    assert "ERS" not in _loaded_sources(pipeline["engine"])
+    assert "FRED" in _loaded_sources(pipeline["engine"])
+    assert "layout not recognised" in caplog.text
+    assert "Unexpected" in caplog.text
 
 
 def test_every_source_failing_loads_nothing_and_exits_1(pipeline):

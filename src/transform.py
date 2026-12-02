@@ -201,7 +201,8 @@ def parse_ers_csv(data: dict, category_map: dict, start_year: int) -> pd.DataFra
       Forecast_Midpoint, Annual, Midpoint or the first other numeric column.
 
     Categories not in category_map are dropped. Each year becomes a date
-    of January 1st.
+    of January 1st. A file in neither layout, or a long file with no
+    annual or midpoint attributes, raises ValueError naming what it held.
 
     Parameters
     ----------
@@ -225,7 +226,11 @@ def parse_ers_csv(data: dict, category_map: dict, start_year: int) -> pd.DataFra
     if {"Top-level", "Attribute", "Value"}.issubset(df.columns):
         df = _ers_long_to_category_year(df)
     elif not {"Year", "Category"}.issubset(df.columns):
-        return pd.DataFrame(columns=_ERS_COLUMNS)
+        raise ValueError(
+            "ERS price outlook layout not recognised: expected Top-level, "
+            "Attribute and Value columns, or Category and Year; got "
+            f"{sorted(map(str, df.columns))}"
+        )
 
     return _ers_category_year_to_facts(df, category_map, start_year)
 
@@ -250,6 +255,12 @@ def _ers_long_to_category_year(df: pd.DataFrame) -> pd.DataFrame:
         "_rank": midpoint_year.notna().astype(int),
     })
     out = out.dropna(subset=["Category", "Year"])
+    if out.empty:
+        seen = sorted(set(attribute) - {""})[:10]
+        raise ValueError(
+            "ERS price outlook layout not recognised: no annual or "
+            f"forecast-midpoint attributes found; attributes include {seen}"
+        )
     out = out.sort_values("_rank", kind="stable")
     out = out.drop_duplicates(subset=["Category", "Year"], keep="first")
     return out.drop(columns="_rank")

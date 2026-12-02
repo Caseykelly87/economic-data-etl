@@ -246,11 +246,24 @@ def test_parse_ers_csv_empty_rows_returns_empty_dataframe():
     assert list(result.columns) == ["series_id", "series_name", "date", "value", "source"]
 
 
-def test_parse_ers_csv_missing_required_columns_returns_empty_dataframe():
-    """If 'Year' or 'Category' columns are absent the function must return an empty DataFrame."""
-    result = transform.parse_ers_csv({"rows": [{"Foo": "bar"}]}, ERS_CATEGORY_MAP_TEST, 2024)
-    assert isinstance(result, pd.DataFrame)
-    assert len(result) == 0
+def test_parse_ers_csv_unrecognised_layout_raises_and_names_the_columns():
+    """A file in neither known layout is an upstream change someone has to
+    look at; the error says what the file held instead of an empty parse."""
+    with pytest.raises(ValueError, match=r"layout not recognised.*'Foo'"):
+        transform.parse_ers_csv({"rows": [{"Foo": "bar"}]}, ERS_CATEGORY_MAP_TEST, 2024)
+
+
+def test_parse_ers_long_layout_without_annual_attributes_raises():
+    """Long-layout rows whose attributes carry no annual or forecast value
+    mean ERS renamed the attributes; that must fail loudly too."""
+    raw = {"rows": [{
+        "Top-level": "All food", "Aggregate": "", "Mid-level": "", "Low-level": "",
+        "Disaggregate": "", "Attribute": "Forecast 2026", "Unit": "Percent change",
+        "Value": "2.9",
+    }]}
+    expected = r"no annual or forecast-midpoint attributes.*Forecast 2026"
+    with pytest.raises(ValueError, match=expected):
+        transform.parse_ers_csv(raw, ERS_CATEGORY_MAP_TEST, 2024)
 
 
 def test_parse_ers_csv_sorted_oldest_first():
