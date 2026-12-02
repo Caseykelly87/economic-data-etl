@@ -526,6 +526,39 @@ def test_get_dynamic_ers_url_falls_back_on_failure(monkeypatch):
     assert url == extract._ERS_FALLBACK_URL
 
 
+def test_get_dynamic_ers_url_picks_the_outlook_csv_among_other_cpi_files(monkeypatch):
+    """The outlook page lists several CPI files whose names mention the
+    consumer price index; only the year-range "changes in" file is the
+    outlook. Hrefs as the page served them in November 2026, reordered so
+    the other files come first."""
+    hrefs = [
+        "/media/6464/historical-consumer-price-index-cpi-forecast-series.csv?v=86343",
+        "/media/6456/consumer-price-index-cpi-forecasts-previously-published-estimates.csv"
+        "?v=90386",
+        "/media/6462/annual-percent-changes-in-selected-consumer-price-indexes-1974-through-2025"
+        ".csv?v=60740",
+        "/media/6459/changes-in-consumer-price-indexes-2024-through-2027.xlsx?v=61352",
+        "/media/6460/changes-in-consumer-price-indexes-2024-through-2027.csv?v=81298",
+    ]
+    page = "\n".join(f'<a href="{href}">Download</a>' for href in hrefs)
+    response = MagicMock(status_code=200, text=page)
+    monkeypatch.setattr("requests.get", MagicMock(return_value=response))
+
+    url = extract.get_dynamic_ers_url()
+
+    assert url == (
+        "https://www.ers.usda.gov/media/6460/"
+        "changes-in-consumer-price-indexes-2024-through-2027.csv?v=81298"
+    )
+
+
+def test_get_dynamic_ers_url_falls_back_when_the_page_has_no_outlook_csv(monkeypatch):
+    response = MagicMock(status_code=200, text="<p>Summary findings, no files</p>")
+    monkeypatch.setattr("requests.get", MagicMock(return_value=response))
+
+    assert extract.get_dynamic_ers_url() == extract._ERS_FALLBACK_URL
+
+
 # ==========================================================
 # ERS Price Outlook Extraction Tests
 # ==========================================================

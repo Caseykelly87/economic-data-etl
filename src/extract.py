@@ -20,7 +20,7 @@ from src.config import (
     BLS_API_KEY,
     DATA_METADATA_DIR,
     DATA_RAW_DIR,
-    ERS_SUMMARY_URL,
+    ERS_OUTLOOK_URL,
     FRED_API_KEY,
 )
 
@@ -297,24 +297,28 @@ _ERS_BROWSER_HEADERS = {
 
 _ERS_FALLBACK_URL = (
     "https://www.ers.usda.gov/media/6460/"
-    "changes-in-consumer-price-indexes-2023-through-2026.csv"
+    "changes-in-consumer-price-indexes-2024-through-2027.csv"
+)
+
+# The outlook file is "changes in consumer price indexes, YYYY through
+# YYYY". The same page links other CPI files (the 1974-onward annual
+# history, the forecast history, archived estimates) that must not match.
+_ERS_OUTLOOK_CSV_HREF = re.compile(
+    r'href="([^"]*changes-in-consumer-price-indexes-\d{4}-through-\d{4}\.csv[^"]*)"',
+    re.IGNORECASE,
 )
 
 
 def get_dynamic_ers_url() -> str:
     """
     Scrape the ERS Food Price Outlook page to find the current CSV link.
-    ERS rotates media IDs on every monthly update.
+    The file name carries the year range, which moves each year.
     Returns the fallback URL if discovery fails.
     """
     try:
-        response = requests.get(ERS_SUMMARY_URL, headers=_ERS_BROWSER_HEADERS, timeout=10)
+        response = requests.get(ERS_OUTLOOK_URL, headers=_ERS_BROWSER_HEADERS, timeout=10)
         if response.status_code == 200:
-            match = re.search(
-                r'href="([^"]*(?:consumer.price.index|CPIforecast|cpi_forecast|changes-in-consumer)[^"]*\.csv[^"]*)"',
-                response.text,
-                re.IGNORECASE,
-            )
+            match = _ERS_OUTLOOK_CSV_HREF.search(response.text)
             if match:
                 raw = match.group(1)
                 url = raw if raw.startswith("http") else "https://www.ers.usda.gov" + raw
