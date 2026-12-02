@@ -63,13 +63,21 @@ DEPARTMENT_SALES_FILENAME = "department_sales.csv"
 
 
 def validate_store_summaries(
-    records: Sequence[StoreSummaryRecord], root: Path, store_ids: Iterable[int],
+    records: Sequence[StoreSummaryRecord],
+    root: Path,
+    store_ids: Iterable[int],
+    dates: Sequence[date] | None = None,
 ) -> None:
-    """Run every store-grain rule. Raises on the first violation."""
-    check_row_counts(records, root, STORE_SUMMARY_FILENAME)
+    """Run every store-grain rule. Raises on the first violation.
+
+    With ``dates`` (a ranged load), the row-count and gap rules cover
+    those dates only, and the gap rule spans the whole requested range.
+    """
+    check_row_counts(records, root, STORE_SUMMARY_FILENAME, dates)
     check_dates_match_folders(records)
     check_unique_store_days(records)
-    check_no_date_gaps(records, root, store_ids)
+    expected = (min(dates), max(dates)) if dates else None
+    check_no_date_gaps(records, root, store_ids, expected_range=expected)
     check_non_negative(records, ("net_sales_total", "transactions_total"))
 
 
@@ -77,9 +85,10 @@ def validate_department_sales(
     records: Sequence[DepartmentSalesRecord],
     root: Path,
     store_records: Sequence[StoreSummaryRecord],
+    dates: Sequence[date] | None = None,
 ) -> None:
     """Run every department-grain rule. Raises on the first violation."""
-    check_row_counts(records, root, DEPARTMENT_SALES_FILENAME)
+    check_row_counts(records, root, DEPARTMENT_SALES_FILENAME, dates)
     check_dates_match_folders(records)
     check_department_store_days(records, store_records, root)
     check_non_negative(records, ("transactions", "units_sold"))
@@ -124,11 +133,27 @@ def check_row_counts(
     records: Iterable[StoreSummaryRecord | DepartmentSalesRecord],
     root: Path,
     filename: str,
+    dates: Sequence[date] | None = None,
 ) -> None:
-    """Rule ``row_count_matches_source``."""
+    """Rule ``row_count_matches_source``.
+
+    Without ``dates`` every file of that name under ``daily/`` is found by
+    a recursive search. With ``dates`` the search runs inside each
+    requested date's folder, so folders outside the range are not read.
+    """
     loaded = Counter(str(Path(r.source_path)) for r in records)
     daily_root = Path(root) / "daily"
-    for csv_path in sorted(daily_root.rglob(filename)):
+    if dates is None:
+        candidates = sorted(daily_root.rglob(filename))
+    else:
+        candidates = [
+            path
+            for d in sorted(dates)
+            for path in sorted(
+                (daily_root / f"{d:%Y}" / f"{d:%m}" / f"{d:%d}").rglob(filename)
+            )
+        ]
+    for csv_path in candidates:
         expected = count_data_lines(csv_path)
         actual = loaded.get(str(csv_path), 0)
         if expected != actual:
@@ -194,23 +219,30 @@ def check_unique_store_days(records: Iterable[StoreSummaryRecord]) -> None:
 
 
 def check_no_date_gaps(
-    records: Iterable[StoreSummaryRecord], root: Path, store_ids: Iterable[int],
+    records: Iterable[StoreSummaryRecord],
+    root: Path,
+    store_ids: Iterable[int],
+    expected_range: tuple[date, date] | None = None,
 ) -> None:
     """Rule ``no_date_gaps``.
 
     Every store in ``dim_stores`` needs a row on every date from the
-    earliest to the latest date in the tree. The sim writes every store
-    on every date, so a missing first or last day, or a store absent
-    from every file, is missing data.
+    earliest to the latest date in the tree, or on every date of
+    ``expected_range`` when a ranged load passes one. The sim writes
+    every store on every date, so a missing first or last day, or a store
+    absent from every file, is missing data.
     """
     records = list(records)
     dates_by_store: dict[int, set[date]] = defaultdict(set)
     for r in records:
         dates_by_store[r.store_id].add(r.date)
-    if not records:
+    if expected_range is not None:
+        first, last = expected_range
+    elif not records:
         return
-    first = min(r.date for r in records)
-    last = max(r.date for r in records)
+    else:
+        first = min(r.date for r in records)
+        last = max(r.date for r in records)
     expected_days = (last - first).days + 1
 
     daily_root = Path(root) / "daily"

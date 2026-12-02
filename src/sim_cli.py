@@ -24,7 +24,9 @@ from __future__ import annotations
 import argparse
 import os
 import sys
+from datetime import date
 from pathlib import Path
+from typing import Sequence
 
 import pandas as pd
 import structlog
@@ -114,9 +116,16 @@ def build_dim_stores_frame(dim_stores: pd.DataFrame) -> pd.DataFrame:
 
 
 def build_outputs(
-    input_root: Path, *, include_departments: bool = True,
+    input_root: Path,
+    *,
+    include_departments: bool = True,
+    dates: Sequence[date] | None = None,
 ) -> dict[str, pd.DataFrame]:
     """Load, validate and transform the sim tree. Writes nothing.
+
+    With ``dates``, only those date folders are read and validated, and
+    every one of them must exist; the database load uses this to take one
+    business date, or a range, out of a tree that holds others.
 
     Returns a mapping of output file name to frame.
     """
@@ -125,21 +134,21 @@ def build_outputs(
     outputs = {DIM_STORES_OUTPUT_FILENAME: build_dim_stores_frame(dim_stores)}
 
     log.info("walking_store_summary_tree", input_root=str(input_root))
-    summaries = list(load_store_summaries(input_root))
+    summaries = list(load_store_summaries(input_root, dates=dates))
     log.info("ingestion_records_collected", record_count=len(summaries))
-    validate_store_summaries(summaries, input_root, dim_stores["store_id"])
+    validate_store_summaries(summaries, input_root, dim_stores["store_id"], dates)
     log.info("validation_passed", grain="store_day", record_count=len(summaries))
     outputs[OUTPUT_FILENAME] = build_store_daily_metrics(summaries, dim_stores)
 
     if include_departments:
         log.info("walking_department_sales_tree", input_root=str(input_root))
-        dept_records = list(load_department_sales(input_root))
+        dept_records = list(load_department_sales(input_root, dates=dates))
         log.info(
             "ingestion_records_collected",
             record_count=len(dept_records),
             grain="store_day_department",
         )
-        validate_department_sales(dept_records, input_root, summaries)
+        validate_department_sales(dept_records, input_root, summaries, dates)
         duplicates = find_duplicate_department_keys(dept_records)
         if duplicates:
             log.warning(
