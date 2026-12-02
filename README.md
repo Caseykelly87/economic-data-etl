@@ -251,6 +251,87 @@ The structural rules have no threshold to derive: 10 departments is
 what the sim always emits, and the $1 reconciliation tolerance sits
 below the sim's smallest injected breach of $50.
 
+### Threshold revision from 2026-01-01
+
+The rules config can change band thresholds from a date on
+(`revisions` in `config/detection_rules.yaml`). Each row is judged by the
+thresholds in force on its own business date, so 2024-2025 keeps the
+bands above and every canonical file is unchanged. One revision exists,
+effective 2026-01-01, for `gross_margin_band` (regular band only),
+`avg_ticket_band` and `labor_pct_band`.
+
+Why. The sim's realism layer moves prices, margins and labor cost with
+the economic series in its bundled fixture, which is real BLS data. From
+January 2026 those series left the range the 2024-2025 bands were fitted
+on:
+
+- Cereals and bakery CPI (`ERS_CEREALS`) rose 1.34% from December 2025 to
+  January 2026 (361.984 to 366.830). Center-store margin follows it,
+  down to 0.2598 to 0.2608, just under the regular floor of 0.262, so
+  almost every clean store-day got a `gross_margin_band` flag.
+- Food-at-home CPI (`ERS_FOOD_HOME`) rose 1.65% from December 2025 to
+  April 2026 and shelf prices follow it, so baskets sat above
+  `avg_ticket_band` (mean basket $33.96 in 2025, $34.70 in 2026 to date).
+- Average hourly earnings (`AVG_WAGES`) rose 1.05% over the same months,
+  and labor share crept above `labor_pct_band` (mean 0.1205 in 2025,
+  0.1225 in 2026).
+
+The fixture ends at 2026-04 and later months reuse its last values, so
+these levels stay flat from May 2026 until the fixture is refreshed.
+
+What surfaced it is the clean-day flag rate: how often each rule fires
+on store-days the sim did not inject anything into. In 2024-2025 that is
+about 0.4 to 0.5 a month per value rule. With the original bands, 2026
+ran far above it.
+
+How. The same clean-day 0.1% tail method, on 2026-01-01 to 2026-11-30
+(the latest full month) of the seed-42 sim output, with 2025 as history
+(`derive_thresholds.py --start 2026-01-01 --end 2026-11-30`; the full
+commands are in the config comment). New bands: regular margin
+[0.259, 0.541] (was [0.262, 0.548]); ticket centers 40.35, 29.71 and
+33.74 (were 38.97, 28.71, 32.74) with band_pct 0.065, 0.053 and 0.061;
+labor centers 0.1135, 0.1251 and 0.1302 (were 0.1106, 0.1211, 0.1260)
+with half-widths 0.0067, 0.0070 and 0.0081. The promotion margin band
+stays: every clean 2026 store-day still fits in it. `transactions_band`
+keeps the original ticket centers, so the revision does not move its
+expected transaction count.
+
+Result over 2026-01-01 to 2026-11-30, clean-day flags (seed 42 is the
+fitted seed; seed 43 was not refitted):
+
+| Rule | Seed 42 before | Seed 42 after | Seed 43 before | Seed 43 after |
+|---|---:|---:|---:|---:|
+| `gross_margin_band` | 1,914 | 0 | 2,203 | 0 |
+| `avg_ticket_band` | 109 | 5 | 111 | 19 |
+| `labor_pct_band` | 30 | 6 | 42 | 6 |
+| `revenue_band` | 5 | 5 | 2 | 2 |
+| `transactions_band` | 2 | 2 | 1 | 1 |
+| `yoy_comp` | 7 | 7 | 9 | 9 |
+| `revenue_zscore_28d` | 13 | 13 | 8 | 8 |
+| Clean store-days | 2,518 | 2,518 | 2,531 | 2,531 |
+
+The scored rules still find every injected anomaly in 2026 on both
+seeds: seed 42 coverage 52/52, reconciliation 71/71, margin 31/31;
+seed 43 coverage 61/61, reconciliation 50/50, margin 30/30. None of
+them flags a clean store-day after the revision.
+
+Limits. The fit drops injected store-days using the sim's injection
+labels, which real data would not have; the real-world equivalent is a
+fit on a trailing window of recent days. Eleven months is a short
+window. On seed 43, `avg_ticket_band` fires on 0.75% of clean store-days
+(19 of 2,531) where the method aims at about 0.2%, so the ticket band is
+tighter than the method intends out of sample. `detection_quality.json`
+is still the evaluation of the frozen 2024-2025 window and does not
+include these figures. To reproduce a column:
+
+```bash
+python -m knot_shore init --seed 43 --output out43        # in the sim checkout
+python -m knot_shore backfill --seed 43 --output out43 --start-date 2024-01-01 --days 1065
+python -m src.sim_cli --input-root out43 --output-dir m43
+python scripts/report_window_flags.py --metrics-dir m43 --sim-output-root out43 \
+    --start 2026-01-01 --end 2026-11-30 [--rules-path <config without revisions>]
+```
+
 ### What the evaluation measures
 
 `scripts/evaluate_detection.py` reads the sim's `anomaly_log.csv`

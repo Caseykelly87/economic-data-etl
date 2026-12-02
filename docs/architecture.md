@@ -23,7 +23,8 @@ macro warehouse tables and the error and logging conventions.
 | `src/migrate.py`, `migrations/` | Alembic migrations for every Postgres table, and a helper to run them from Python. |
 | `scripts/build_canonical_fixtures.py` | Runs `sim_cli`, `detect_cli` and the evaluation into a staging folder, then publishes all files. |
 | `scripts/evaluate_detection.py` | Scores the department rules against the sim's `anomaly_log.csv` and counts the value rules' flags as unlabelled outliers, for the training seed and, when given, a holdout seed scored with the same thresholds. |
-| `scripts/derive_thresholds.py` | Derives every band in the rules YAML from the clean store-days. With the evaluation, the only code that reads the anomaly log. |
+| `scripts/derive_thresholds.py` | Derives every band in the rules YAML from the clean store-days, over the whole data or a date window (for a dated revision). With the evaluation scripts, the only code that reads the anomaly log. |
+| `scripts/report_window_flags.py` | Clean-day flag counts per rule and month, and scored-rule recall, over a date window and a given rules config. |
 | `src/extract.py` | FRED, BLS and ERS clients: retry with backoff, key redaction, change-detected raw snapshots. |
 | `src/transform.py` | Raw payloads to the long format `series_id, series_name, date, value, source`. |
 | `src/load.py` | Schemas and raw tables (SQLite `ATTACH` per schema, or Postgres schemas), upsert, the FRED watermark query. |
@@ -126,6 +127,18 @@ ticket and transactions rules; `yoy_comp` skips days with no row 364
 days earlier; the z-score rule skips rows with fewer than 14 prior rows and
 windows with zero spread. The 28-row window counts rows, not calendar
 days, and mixes weekdays.
+
+Thresholds can change by date. The optional `revisions` list in the
+rules config gives each revision an `effective_from` date and the rule
+blocks it changes; `rule_periods()` turns the config into consecutive
+periods, each revision laid over the one before, keeping the keys it does
+not name. The five band rules (`revenue_band`, `labor_pct_band`,
+`avg_ticket_band`, `transactions_band`, `gross_margin_band`) are run per
+period on the rows dated inside it. `yoy_comp` and the z-score rule read
+earlier rows and the structural rules fit nothing, so they cannot be
+revised. `transactions_band` always takes its ticket centers from the
+original `avg_ticket_band` block. The one revision in force starts on
+2026-01-01; the README explains it.
 
 ## Macro warehouse
 

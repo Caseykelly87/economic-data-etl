@@ -87,7 +87,9 @@ For a range of business dates, `src/grocery_load.py`:
    pandas' rolling mean and deviation are running sums from the start of
    the series: a shorter history moves the z-score's last bits and the
    flags would no longer match the batch run. `dim_stores.csv` and
-   `promotions.csv` come from the sim tree.
+   `promotions.csv` come from the sim tree. Each row is judged by the
+   thresholds in force on its own date (the `revisions` in the rules
+   config), the same as in a batch run.
 4. in one transaction, takes an advisory lock, deletes the range's rows
    from the three daily tables, inserts the new ones, upserts
    `dim_stores` and replaces `promotions`.

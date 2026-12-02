@@ -94,6 +94,13 @@ SHA-256 comparison of repeat runs for determinism.
   back; `run-daily` gap-fills and reads only its own dates from the sim
   tree. The sim tree is rebuilt from the canonical files by
   `tests/canonical_tree.py`. The same guard as above applies.
+- `test_detect_revisions.py`: dated threshold revisions. A row is judged
+  by the band in force on its own date, a revision keeps the keys it does
+  not name, `transactions_band` keeps the original ticket centers, bad
+  revisions are config errors, and the shipped revision starts on
+  2026-01-01 and leaves the earlier bands alone.
+- `test_report_window_flags.py`: clean-day flag counts leave out injected
+  store-days and stay inside the window.
 - `test_detect_range.py`: detection over a range with earlier rows as
   history equals the batch run, for one range and for single days; a
   history cut to the longest look-back does not.

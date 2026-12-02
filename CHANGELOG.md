@@ -25,6 +25,14 @@ versions follow [Semantic Versioning](https://semver.org/).
   Postgres spellings run on psycopg2.
 - Warehouse marts `department_summary` and `store_daily_sales` for the
   API.
+- Dated threshold revisions in the rules config (`revisions`), with one
+  revision effective 2026-01-01 for the regular margin band and the
+  ticket and labor bands, fitted on 2026 sim data. 2024-2025 keeps its
+  bands; the canonical files are unchanged.
+- `derive_thresholds.py --start/--end` and `scripts/report_window_flags.py`
+  for fitting and checking thresholds on a date window.
+- `KS_READ_ROLE` for the warehouse: each `dbt build` grants a read role
+  select on the marts and usage on their schema.
 - Postgres tests for the migrations and the grocery load, including the
   731-day day-by-day equality with the canonical files
   (`ETL_FULL_DAILY_TEST=1`), and `docs/database.md`.
@@ -42,6 +50,13 @@ versions follow [Semantic Versioning](https://semver.org/).
 - The rules config must set `zscore_threshold`.
 
 ### Fixed
+- A run that ends outside the handled errors (Ctrl-C, a missing file, a
+  cancelled job) closes its `ops.pipeline_runs` row as failed; a row left
+  at `running` by a dead process is closed as `abandoned` by the next run,
+  and a second concurrent run exits 1.
+- Rolling back the first migration no longer drops the macro schemas.
+- Database errors are logged and stored as class and SQLSTATE only, and
+  the run `detail` is capped at 500 characters.
 - Empty FRED and BLS payloads parse to an empty typed frame instead of
   raising.
 - `upsert_observations` keeps the last row when one batch repeats a key,
