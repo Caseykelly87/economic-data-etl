@@ -1,3 +1,5 @@
+import re
+
 import pandas as pd
 
 
@@ -169,14 +171,37 @@ def combine_fact_tables(
     )
 
 
+# ERS's long layout: the category sits in the deepest non-empty level
+# column, each value is one (category, attribute) pair. Only two
+# attributes carry an annual percent change for a calendar year: the
+# published annual figure and the midpoint of the forecast interval.
+# ERS has spelt the latter "Mid point of prediction interval" and
+# "Midpoint of forecast interval".
+_ERS_LEVEL_COLUMNS = ("Disaggregate", "Low-level", "Mid-level", "Aggregate", "Top-level")
+_ERS_ANNUAL_ATTRIBUTE = re.compile(r"^Annual (\d{4})$", re.IGNORECASE)
+_ERS_MIDPOINT_ATTRIBUTE = re.compile(
+    r"^Mid ?point of (?:prediction|forecast) interval (\d{4})$", re.IGNORECASE,
+)
+_ERS_COLUMNS = ["series_id", "series_name", "date", "value", "source"]
+
+
 def parse_ers_csv(data: dict, category_map: dict, start_year: int) -> pd.DataFrame:
     """
     Parse an ERS CPI Forecasts dict (rows stored as list of dicts) into a normalised DataFrame.
 
-    Each row's 'Category' is mapped to a series_id via category_map; rows with
-    unmapped categories are silently dropped.  The 'Year' column produces a date
-    of January 1st of that year.  The value column is resolved in priority order:
-    Forecast_Midpoint → Annual → Midpoint → first other numeric column.
+    Two layouts are read:
+
+    - Long (what ERS publishes): hierarchy columns Top-level, Aggregate,
+      Mid-level, Low-level, Disaggregate, then Attribute, Unit, Value. A
+      row's category is its deepest non-empty level. "Annual YYYY" rows
+      give the published change for a year and "Midpoint of forecast
+      interval YYYY" rows the forecast; when both exist for a year the
+      published figure wins. Bounds, monthly and average rows are skipped.
+    - Wide: one row per Category and Year with the value in
+      Forecast_Midpoint, Annual, Midpoint or the first other numeric column.
+
+    Categories not in category_map are dropped. Each year becomes a date
+    of January 1st.
 
     Parameters
     ----------
@@ -193,13 +218,48 @@ def parse_ers_csv(data: dict, category_map: dict, start_year: int) -> pd.DataFra
     """
     rows = data.get("rows", [])
     if not rows:
-        return pd.DataFrame(columns=["series_id", "series_name", "date", "value", "source"])
+        return pd.DataFrame(columns=_ERS_COLUMNS)
 
     df = pd.DataFrame(rows)
 
-    if "Year" not in df.columns or "Category" not in df.columns:
-        return pd.DataFrame(columns=["series_id", "series_name", "date", "value", "source"])
+    if {"Top-level", "Attribute", "Value"}.issubset(df.columns):
+        df = _ers_long_to_category_year(df)
+    elif not {"Year", "Category"}.issubset(df.columns):
+        return pd.DataFrame(columns=_ERS_COLUMNS)
 
+    return _ers_category_year_to_facts(df, category_map, start_year)
+
+
+def _ers_long_to_category_year(df: pd.DataFrame) -> pd.DataFrame:
+    """Reduce the long layout to one Category, Year, Annual row per pair."""
+    levels = [c for c in _ERS_LEVEL_COLUMNS if c in df.columns]
+    category = pd.Series(pd.NA, index=df.index, dtype="object")
+    for col in reversed(levels):  # shallowest first, so deeper levels overwrite
+        named = df[col].fillna("").astype(str).str.strip() != ""
+        category = category.mask(named, df[col].astype(str).str.strip())
+
+    attribute = df["Attribute"].fillna("").astype(str).str.strip()
+    annual_year = attribute.str.extract(_ERS_ANNUAL_ATTRIBUTE, expand=False)
+    midpoint_year = attribute.str.extract(_ERS_MIDPOINT_ATTRIBUTE, expand=False)
+
+    out = pd.DataFrame({
+        "Category": category,
+        "Year": annual_year.fillna(midpoint_year),
+        "Annual": df["Value"],
+        # 0 for a published annual figure, 1 for a forecast midpoint
+        "_rank": midpoint_year.notna().astype(int),
+    })
+    out = out.dropna(subset=["Category", "Year"])
+    out = out.sort_values("_rank", kind="stable")
+    out = out.drop_duplicates(subset=["Category", "Year"], keep="first")
+    return out.drop(columns="_rank")
+
+
+def _ers_category_year_to_facts(
+    df: pd.DataFrame, category_map: dict, start_year: int,
+) -> pd.DataFrame:
+    """Turn Category/Year rows with a value column into the long fact frame."""
+    df = df.copy()
     df["Year"] = pd.to_numeric(df["Year"], errors="coerce")
     df = df[df["Year"] >= start_year].copy()
 
@@ -217,7 +277,7 @@ def parse_ers_csv(data: dict, category_map: dict, start_year: int) -> pd.DataFra
         value_col = candidate_cols[0] if candidate_cols else None
 
     if value_col is None:
-        return pd.DataFrame(columns=["series_id", "series_name", "date", "value", "source"])
+        return pd.DataFrame(columns=_ERS_COLUMNS)
 
     df["series_id"] = df["Category"].map(category_map)
     df = df.dropna(subset=["series_id"])
@@ -227,7 +287,7 @@ def parse_ers_csv(data: dict, category_map: dict, start_year: int) -> pd.DataFra
     df["source"] = "ERS"
 
     return (
-        df[["series_id", "series_name", "date", "value", "source"]]
+        df[_ERS_COLUMNS]
         .sort_values("date")
         .reset_index(drop=True)
     )

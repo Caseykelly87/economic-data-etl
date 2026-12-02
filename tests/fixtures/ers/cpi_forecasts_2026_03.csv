@@ -1,0 +1,14 @@
+Top-level,Aggregate,Mid-level,Low-level,Disaggregate,Attribute,Unit,Value
+All food,,,,,Relative importance,Percent,100
+All food,,,,,Year-over-year March 2025 to March 2026,Percent change,2.7
+All food,,,,,Annual 2023,Percent change,5.8
+All food,,,,,Annual 2024,Percent change,2.3
+All food,,,,,Annual 2025,Percent change,2.9
+All food,,,,,Lower bound of prediction interval 2026,Percent change,1.3
+All food,,,,,Mid point of prediction interval 2026,Percent change,2.9
+All food,,,,,Upper bound of prediction interval 2026,Percent change,4.6
+All food,Food at home,"Meats, poultry, and fish",,,Annual 2024,Percent change,1.7
+All food,Food at home,"Meats, poultry, and fish",,,Annual 2025,Percent change,4.7
+All food,Food at home,"Meats, poultry, and fish",,,Mid point of prediction interval 2026,Percent change,2.9
+All food,Food at home,"Meats, poultry, and fish",Meats,Beef and veal,Annual 2025,Percent change,11.6
+All food,Food at home,"Meats, poultry, and fish",Meats,Beef and veal,Mid point of prediction interval 2026,Percent change,6.3

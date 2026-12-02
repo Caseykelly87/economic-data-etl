@@ -1,0 +1,29 @@
+Top-level,Aggregate,Mid-level,Low-level,Disaggregate,Attribute,Unit,Value
+All food,,,,,Relative importance,Percent,100
+All food,,,,,Month-to-month September 2026 to October 2026,Percent change,0.4
+All food,,,,,September 2025 to October 2026,Percent change,2.9
+All food,,,,,Year-to-date avg. 2026 to avg. 2025,Percent change,2.7
+All food,,,,,Annual 2024,Percent change,2.3
+All food,,,,,Annual 2025,Percent change,2.9
+All food,,,,,20-year historical average,Percent change,3
+All food,,,,,Lower bound of forecast interval 2026,Percent change,2.7
+All food,,,,,Midpoint of forecast interval 2026,Percent change,2.9
+All food,,,,,Upper bound of forecast interval 2026,Percent change,3.1
+All food,,,,,Lower bound of forecast interval 2027,Percent change,-0.7
+All food,,,,,Midpoint of forecast interval 2027,Percent change,3
+All food,,,,,Upper bound of forecast interval 2027,Percent change,6.9
+All food,Food at home,,,,Relative importance,Percent,60.7
+All food,Food at home,,,,Annual 2024,Percent change,1.2
+All food,Food at home,,,,Annual 2025,Percent change,2.3
+All food,Food at home,,,,Midpoint of forecast interval 2026,Percent change,2.4
+All food,Food at home,,,,Midpoint of forecast interval 2027,Percent change,1.9
+All food,Food at home,Dairy products,,,Annual 2024,Percent change,-0.2
+All food,Food at home,Dairy products,,,Annual 2025,Percent change,0.8
+All food,Food at home,Dairy products,,,Midpoint of forecast interval 2026,Percent change,-0.1
+All food,Food at home,Dairy products,,,Midpoint of forecast interval 2027,Percent change,0.5
+All food,Food at home,Nonalcoholic beverages,,,Annual 2024,Percent change,2
+All food,Food at home,Nonalcoholic beverages,,,Annual 2025,Percent change,3.8
+All food,Food at home,Nonalcoholic beverages,,,Lower bound of forecast interval 2026,Percent change,3.9
+All food,Food at home,Nonalcoholic beverages,,,Midpoint of forecast interval 2026,Percent change,4.2
+All food,Food at home,Nonalcoholic beverages,,,Upper bound of forecast interval 2026,Percent change,4.5
+All food,Food at home,Nonalcoholic beverages,,,Midpoint of forecast interval 2027,Percent change,3.2
