@@ -187,13 +187,19 @@ def upsert_observations(df: pd.DataFrame, engine) -> dict:
     Upsert a fact DataFrame into raw.fact_economic_observations.
 
     Primary key: (series_id, date).
-    NaN values are stored as NULL.
+    NaN values are stored as NULL. When the batch holds the same key more
+    than once, the last row wins and the others are dropped before the
+    diff, so the insert cannot break the primary key.
 
     Returns
     -------
     dict with keys: inserted, updated, unchanged
     """
     stats = {"inserted": 0, "updated": 0, "unchanged": 0}
+
+    df = df.assign(_key_date=df["date"].map(_to_date_str))
+    df = df.drop_duplicates(subset=["series_id", "_key_date"], keep="last")
+    df = df.drop(columns="_key_date")
 
     # Diffs incoming rows against the full fact table pulled into memory:
     # the whole table is read, then iterrows() builds a per-row lookup. Cost
