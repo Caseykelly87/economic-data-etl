@@ -1,0 +1,369 @@
+"""Command-line entry point for the grocery database loads.
+
+Subcommands
+-----------
+``load-canonical``
+    Load the committed canonical parquet files (2024-01-01..2025-12-31)
+    as they are. Seeds an empty database without running the sim.
+``backfill --sim-output-root R --start D --end D``
+    Ingest, validate, detect and write ``D..D`` from a sim output tree in
+    one transaction.
+``run-daily --sim-output-root R [--through D] [--with-macro]``
+    Load every missing business date from the day after the last loaded
+    date through ``--through`` (default: yesterday in America/Chicago),
+    one transaction per date, stopping at the first failure.
+``pending-dates [--through D]``
+    Print, as one JSON line, the dates ``run-daily`` would load, so the
+    caller can generate them with the sim first.
+
+Every subcommand reads ``DATABASE_URL`` (see :mod:`src.db`) and every
+load records itself in ``ops.pipeline_runs``. ``--with-macro`` runs the
+macro refresh (``python -m src.main``) after the grocery load and
+records its outcome in the run row's ``macro_status`` without letting it
+change the exit code.
+
+Exit codes
+----------
+0
+    Success, including "nothing to load".
+1
+    A pipeline or database error; one ``*_failed`` log event names it.
+    Dates committed before the failure stay loaded.
+2
+    Usage error (argparse).
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import subprocess
+import sys
+from dataclasses import dataclass, field
+from datetime import date, datetime, timedelta
+from pathlib import Path
+from typing import Callable
+from zoneinfo import ZoneInfo
+
+import structlog
+from sqlalchemy.engine import Engine
+from sqlalchemy.exc import SQLAlchemyError
+
+from src.db import DatabaseUrlError, create_db_engine, database_url_from_env
+from src.detect_rules import load_rules_config
+from src.exceptions import DatabaseLoadError, DetectionError, SimIngestError
+from src.grocery_load import (
+    LoadCounts,
+    finish_run,
+    load_canonical,
+    load_sim_range,
+    loaded_date_bounds,
+    start_run,
+)
+from src.observability import configure_logging
+from src.sim_ingest import date_range
+
+BUSINESS_TIMEZONE = ZoneInfo("America/Chicago")
+REPO_ROOT = Path(__file__).resolve().parent.parent
+DEFAULT_RULES_PATH = REPO_ROOT / "config" / "detection_rules.yaml"
+DEFAULT_CANONICAL_DIR = REPO_ROOT / "data" / "processed" / "canonical"
+MACRO_TIMEOUT_SECONDS = 900
+
+# Errors a load reports as a failed run (exit 1) rather than a traceback.
+LOAD_ERRORS: tuple[type[Exception], ...] = (
+    SimIngestError, DetectionError, DatabaseLoadError, SQLAlchemyError, DatabaseUrlError,
+)
+
+log = structlog.get_logger(__name__)
+
+
+def yesterday_in_business_timezone(now: datetime | None = None) -> date:
+    """The day before today's date in America/Chicago."""
+    current = (now or datetime.now(BUSINESS_TIMEZONE)).astimezone(BUSINESS_TIMEZONE)
+    return current.date() - timedelta(days=1)
+
+
+@dataclass
+class RunOutcome:
+    run_id: int
+    status: str
+    date_from: date | None
+    date_to: date | None
+    counts: LoadCounts
+    detail: str | None
+
+
+@dataclass
+class WorkResult:
+    """What a load did: the dates it committed, its rows, and the error
+    that stopped it, if any."""
+
+    date_from: date | None = None
+    date_to: date | None = None
+    counts: LoadCounts = field(default_factory=LoadCounts)
+    detail: str | None = None
+    error: Exception | None = None
+
+
+def pending_dates(engine: Engine, through: date) -> list[date]:
+    """Dates from the day after the last loaded one through ``through``.
+
+    Raises :class:`DatabaseLoadError` on an empty database: the first
+    load is ``load-canonical`` or ``backfill``, which say where to start.
+    """
+    with engine.connect() as conn:
+        _, last = loaded_date_bounds(conn)
+    if last is None:
+        raise DatabaseLoadError(
+            "no grocery dates are loaded; run load-canonical or backfill first",
+        )
+    first = last + timedelta(days=1)
+    return date_range(first, through) if first <= through else []
+
+
+def run_macro_refresh() -> str:
+    """Run ``python -m src.main`` and return ``succeeded`` or ``failed``."""
+    try:
+        result = subprocess.run(
+            [sys.executable, "-m", "src.main"],
+            cwd=REPO_ROOT, timeout=MACRO_TIMEOUT_SECONDS, check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        log.error("macro_refresh_failed", error=str(exc), error_type=type(exc).__name__)
+        return "failed"
+    status = "succeeded" if result.returncode == 0 else "failed"
+    log.info("macro_refresh_finished", macro_status=status, exit_code=result.returncode)
+    return status
+
+
+def _run(
+    engine: Engine,
+    work: Callable[[int], WorkResult],
+    *,
+    with_macro: bool,
+    macro_runner: Callable[[], str],
+) -> RunOutcome:
+    """Record a run around ``work`` and close it with its outcome.
+
+    ``work`` gets the run id and writes its rows. A load error, raised or
+    returned, marks the run failed with the error in ``detail``; the
+    macro refresh still runs when asked, and its outcome never changes
+    the run's grocery status.
+    """
+    run_id = start_run(engine)
+    log.info("run_started", run_id=run_id)
+    try:
+        result = work(run_id)
+    except LOAD_ERRORS as exc:
+        result = WorkResult(error=exc)
+    status = "succeeded"
+    detail = result.detail
+    if result.error is not None:
+        status = "failed"
+        message = f"{type(result.error).__name__}: {result.error}"
+        detail = f"{detail}: {message}" if detail else message
+        log.error(
+            "grocery_load_failed", run_id=run_id,
+            error=str(result.error), error_type=type(result.error).__name__,
+        )
+    macro_status = macro_runner() if with_macro else "skipped"
+    finish_run(
+        engine, run_id, status=status, date_from=result.date_from, date_to=result.date_to,
+        counts=result.counts, macro_status=macro_status, detail=detail,
+    )
+    counts = result.counts
+    log.info(
+        "run_finished", run_id=run_id, status=status, macro_status=macro_status,
+        business_date_from=result.date_from.isoformat() if result.date_from else None,
+        business_date_to=result.date_to.isoformat() if result.date_to else None,
+        rows_store=counts.store, rows_department=counts.department, rows_flags=counts.flags,
+    )
+    return RunOutcome(run_id, status, result.date_from, result.date_to, counts, detail)
+
+
+def run_daily(
+    engine: Engine,
+    sim_output_root: Path,
+    through: date,
+    *,
+    rules_path: Path = DEFAULT_RULES_PATH,
+    with_macro: bool = False,
+    macro_runner: Callable[[], str] = run_macro_refresh,
+) -> RunOutcome:
+    """Gap-fill: load each missing date through ``through``, one
+    transaction per date, stopping at the first failure. Dates committed
+    before the failure stay loaded and are recorded in the run row."""
+
+    def work(run_id: int) -> WorkResult:
+        rules = load_rules_config(rules_path)
+        dates = pending_dates(engine, through)
+        if not dates:
+            return WorkResult(detail=f"up to date through {through.isoformat()}")
+        result = WorkResult()
+        for d in dates:
+            try:
+                result.counts += load_sim_range(engine, run_id, sim_output_root, d, d, rules)
+            except LOAD_ERRORS as exc:
+                result.detail = f"stopped at {d.isoformat()}"
+                result.error = exc
+                return result
+            result.date_from = result.date_from or d
+            result.date_to = d
+        return result
+
+    return _run(engine, work, with_macro=with_macro, macro_runner=macro_runner)
+
+
+def backfill(
+    engine: Engine,
+    sim_output_root: Path,
+    start: date,
+    end: date,
+    *,
+    rules_path: Path = DEFAULT_RULES_PATH,
+    with_macro: bool = False,
+    macro_runner: Callable[[], str] = run_macro_refresh,
+) -> RunOutcome:
+    """Load ``start..end`` from a sim output tree in one transaction."""
+
+    def work(run_id: int) -> WorkResult:
+        rules = load_rules_config(rules_path)
+        counts = load_sim_range(engine, run_id, sim_output_root, start, end, rules)
+        return WorkResult(start, end, counts)
+
+    return _run(engine, work, with_macro=with_macro, macro_runner=macro_runner)
+
+
+def load_canonical_files(
+    engine: Engine,
+    canonical_dir: Path = DEFAULT_CANONICAL_DIR,
+    *,
+    with_macro: bool = False,
+    macro_runner: Callable[[], str] = run_macro_refresh,
+) -> RunOutcome:
+    """Load the committed canonical files in one transaction."""
+
+    def work(run_id: int) -> WorkResult:
+        start, end, counts = load_canonical(engine, run_id, canonical_dir)
+        return WorkResult(start, end, counts, detail="canonical files")
+
+    return _run(engine, work, with_macro=with_macro, macro_runner=macro_runner)
+
+
+def _iso_date(value: str) -> date:
+    try:
+        return date.fromisoformat(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(f"not a YYYY-MM-DD date: {value!r}") from exc
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="grocery_cli",
+        description="Load the grocery pipeline's output into Postgres (DATABASE_URL).",
+    )
+    parser.add_argument("--verbose", action="store_true", help="Enable DEBUG-level logging.")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    def add_rules(p: argparse.ArgumentParser) -> None:
+        p.add_argument(
+            "--rules-path", type=Path, default=DEFAULT_RULES_PATH,
+            help="Detection rules YAML (default: config/detection_rules.yaml).",
+        )
+
+    def add_macro(p: argparse.ArgumentParser) -> None:
+        p.add_argument(
+            "--with-macro", action="store_true",
+            help=(
+                "After the grocery load, run the macro refresh (python -m src.main) "
+                "and record macro_status. Its failure does not change the exit code."
+            ),
+        )
+
+    canonical = sub.add_parser("load-canonical", help="Load the committed canonical files.")
+    canonical.add_argument(
+        "--canonical-dir", type=Path, default=DEFAULT_CANONICAL_DIR,
+        help="Folder holding the canonical parquet files.",
+    )
+    add_macro(canonical)
+
+    bf = sub.add_parser("backfill", help="Load a date range from a sim output tree.")
+    bf.add_argument("--sim-output-root", type=Path, required=True)
+    bf.add_argument("--start", type=_iso_date, required=True)
+    bf.add_argument("--end", type=_iso_date, required=True)
+    add_rules(bf)
+    add_macro(bf)
+
+    daily = sub.add_parser("run-daily", help="Load every missing date through --through.")
+    daily.add_argument("--sim-output-root", type=Path, required=True)
+    daily.add_argument(
+        "--through", type=_iso_date, default=None,
+        help="Last business date to load (default: yesterday in America/Chicago).",
+    )
+    add_rules(daily)
+    add_macro(daily)
+
+    pending = sub.add_parser("pending-dates", help="Print the dates run-daily would load.")
+    pending.add_argument("--through", type=_iso_date, default=None)
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if args.command == "backfill" and args.end < args.start:
+        parser.error("--end is before --start")
+    if args.verbose:
+        os.environ["LOG_LEVEL"] = "debug"
+    configure_logging()
+
+    try:
+        engine = create_db_engine(database_url_from_env())
+    except DatabaseUrlError as exc:
+        log.error("database_config_failed", error=str(exc))
+        return 1
+
+    try:
+        if args.command == "pending-dates":
+            through = args.through or yesterday_in_business_timezone()
+            try:
+                dates = pending_dates(engine, through)
+            except LOAD_ERRORS as exc:
+                log.error("pending_dates_failed", error=str(exc), error_type=type(exc).__name__)
+                return 1
+            print(json.dumps({
+                "start": dates[0].isoformat() if dates else None,
+                "end": dates[-1].isoformat() if dates else None,
+                "days": len(dates),
+            }))
+            return 0
+
+        try:
+            if args.command == "load-canonical":
+                outcome = load_canonical_files(
+                    engine, args.canonical_dir, with_macro=args.with_macro,
+                )
+            elif args.command == "backfill":
+                outcome = backfill(
+                    engine, args.sim_output_root, args.start, args.end,
+                    rules_path=args.rules_path, with_macro=args.with_macro,
+                )
+            else:
+                through = args.through or yesterday_in_business_timezone()
+                outcome = run_daily(
+                    engine, args.sim_output_root, through,
+                    rules_path=args.rules_path, with_macro=args.with_macro,
+                )
+        except SQLAlchemyError as exc:
+            # The run row itself could not be written (database down,
+            # migrations not applied).
+            log.error("run_bookkeeping_failed", error=str(exc), error_type=type(exc).__name__)
+            return 1
+        return 0 if outcome.status == "succeeded" else 1
+    finally:
+        engine.dispose()
+
+
+if __name__ == "__main__":
+    sys.exit(main())
