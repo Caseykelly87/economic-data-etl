@@ -460,9 +460,9 @@ for real data.
 
 `warehouse/` is a dbt project on Postgres. Its sources are the
 `grocery.*` landing tables; it builds staging views (schema
-`grocery_staging`) and mart tables (schema `marts`): the two marts the
-API is designed to read, `department_summary` and `store_daily_sales`,
-plus a store dimension, a fiscal calendar, daily store sales with a
+`grocery_staging`) and mart tables (schema `marts`): `department_summary`, which the
+API is designed to read when it is current, and `store_daily_sales`, which
+nothing reads yet, plus a store dimension, a fiscal calendar, daily store sales with a
 trailing 28-day average, department margin by fiscal period and an
 anomaly summary. Business rules are dbt tests, for example that
 department sales reconcile to store sales except on flagged store-days

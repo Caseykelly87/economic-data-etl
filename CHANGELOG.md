@@ -23,8 +23,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   only a given list of dates.
 - `src/db.py`: one `DATABASE_URL` rule for every entry point; the three
   Postgres spellings run on psycopg2.
-- Warehouse marts `department_summary` and `store_daily_sales` for the
-  API.
+- Warehouse marts `department_summary` and `store_daily_sales`. The API
+  reads only `department_summary`.
 - Dated threshold revisions in the rules config (`revisions`), with one
   revision effective 2026-01-01 for the regular margin band and the
   ticket and labor bands, fitted on 2026 sim data. 2024-2025 keeps its

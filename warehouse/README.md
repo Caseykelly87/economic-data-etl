@@ -8,9 +8,9 @@ mart tables from them, with the business rules written down as tests.
 
 ## What it is and is not
 
-- The API is designed to read two of its marts, `marts.department_summary` and
-  `marts.store_daily_sales`, when they exist, and computes the same
-  aggregates from the landing tables when they do not. Nothing else
+- The API is designed to read one of its marts, `marts.department_summary`,
+  when it is current, and computes the same aggregate from the landing
+  tables otherwise. Nothing reads `store_daily_sales` yet. Nothing else
   depends on the warehouse.
 - It holds no data of its own: every table can be rebuilt from the
   landing tables with `dbt build`.
