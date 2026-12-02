@@ -1,0 +1,211 @@
+# Grocery database
+
+The grocery pipeline can write its output to Postgres as well as to the
+canonical parquet files. The database load is a second sink on the same
+ingest, validate and detect code (`src/sim_cli.py`,
+`src/sim_validate.py`, `src/detect_rules.py`); nothing is computed a
+second way. This page covers the schema, how a load behaves, the
+commands, and how the database is tested against the canonical files.
+
+## Connection
+
+Every command reads `DATABASE_URL`. `postgresql://`, `postgres://` and
+`postgresql+psycopg2://` are accepted and all run on the psycopg2
+driver (`src/db.py`); query parameters such as `sslmode=require` are
+passed through. Any other scheme stops the command with a message that
+names only the scheme.
+
+## Schema
+
+Alembic owns every table (`alembic.ini`, `migrations/`). Revision
+`0001` creates the macro warehouse (`raw`, `staging`,
+`public_analytics`, described in [architecture.md](architecture.md));
+it uses `IF NOT EXISTS`, so a database the macro pipeline has already
+written to is adopted with its rows, and its downgrade does nothing, so
+rolling it back never drops data it did not create. Revision `0002` creates the
+following.
+
+`ops.pipeline_runs`, one row per command run:
+
+| Column | Type | Meaning |
+|---|---|---|
+| `run_id` | bigserial, primary key | Also the `load_id` on every row the run wrote |
+| `started_at`, `finished_at` | timestamptz | `finished_at` is null only while the run is going |
+| `status` | text | `running` while the command runs, then `succeeded` or `failed` |
+| `business_date_from`, `business_date_to` | date | Dates the run committed; null when it loaded none |
+| `rows_store`, `rows_department`, `rows_flags` | integer | Rows the run wrote |
+| `macro_status` | text | `succeeded`, `failed` or `skipped` |
+| `detail` | text | Why it failed (`interrupted by KeyboardInterrupt`, `abandoned`, an error), or a note such as "up to date through 2026-12-01" |
+
+`grocery` landing tables:
+
+| Table | Columns, in order |
+|---|---|
+| `store_daily_metrics` | `date`, `store_id`, `total_sales`, `transaction_count`, `avg_basket_size`, `labor_cost_pct`, `load_id`, `line_no` |
+| `department_daily_metrics` | `date`, `store_id`, `department_id`, `net_sales`, `transactions`, `units_sold`, `gross_margin_pct`, `load_id`, `line_no` |
+| `anomaly_flags` | `date`, `store_id`, `rule_id`, `actual_value`, `expected_low`, `expected_high`, `distance_from_band`, `severity_score`, `severity_level`, `load_id`, `line_no` |
+| `dim_stores` | `store_id` (primary key), `store_name`, `address`, `city`, `zip`, `county_fips`, `trade_area_profile`, `sqft`, `open_date`, `base_daily_revenue` |
+| `promotions` | `department_id`, `start_date`, `end_date` (inclusive), `load_id` |
+
+- Money and rates are `double precision`, so a value read back is the
+  same float the parquet file holds. NaN (`avg_basket_size` on a day with
+  no transactions, `labor_cost_pct` on a day with no sales) is stored as
+  NULL.
+- The three daily tables have no primary key and no uniqueness on
+  `(date, store_id, ...)`: the sim injects exact duplicate department
+  rows on purpose and detection is measured on finding them. Each has
+  an index on `(date)` and on `(store_id, date)`. `load_id` references
+  `ops.pipeline_runs`.
+- `line_no` is the row's 0-based position within its date in the order
+  the batch transform emits rows (store rows by store; department rows
+  by store and department, duplicates in file order; flags by store and
+  rule). `ORDER BY date, line_no` gives back the canonical file order.
+- `zip` and `county_fips` are 5-character zero-padded text.
+- `promotions` is the sim's chain-wide promotion schedule, the extra
+  input the `gross_margin_band` rule needs. It is replaced whole by each
+  load from a sim tree, so it holds the schedule that load's detection
+  used.
+
+"Data through" is `max(date)` in `grocery.store_daily_metrics`; the
+last run is the row with the highest `run_id`.
+
+## How a load behaves
+
+For a range of business dates, `src/grocery_load.py`:
+
+1. reads only those date folders from the sim output tree, and stops if
+   one is missing. Other folders in the tree are ignored: the sim's
+   `run --date D` also writes the six days before `D` and the date a
+   year earlier.
+2. runs the data quality rules over those dates, with the gap rule
+   covering the whole requested range.
+3. reads every store row already loaded before the range and runs the
+   nine rules over that history plus the range, keeping the range's
+   flags. Two rules look back: `yoy_comp` (the same weekday 364 days
+   earlier) and `revenue_zscore_28d` (the 28 rows before the day). The
+   history is every earlier row, not just the last 364 days, because
+   pandas' rolling mean and deviation are running sums from the start of
+   the series: a shorter history moves the z-score's last bits and the
+   flags would no longer match the batch run. `dim_stores.csv` and
+   `promotions.csv` come from the sim tree. Each row is judged by the
+   thresholds in force on its own date (the `revisions` in the rules
+   config), the same as in a batch run. A revision dated inside an
+   already loaded window does not change the flags of those dates until
+   they are reloaded with `backfill`.
+4. in one transaction, takes an advisory lock, deletes the range's rows
+   from the three daily tables, inserts the new ones, upserts
+   `dim_stores` and replaces `promotions`.
+
+A range that starts before the first loaded date, or after the day
+after the last one, is refused: either would change the history that
+dates already loaded were detected with, or leave a hole in it.
+Replacing dates inside the loaded window is allowed; later dates are
+not re-detected, which matters only if the replaced values differ.
+
+The commands record themselves in `ops.pipeline_runs`. The run row is
+written and closed in its own transactions, so a failed load is
+recorded even though its data rolled back. A command holds a
+session-level advisory lock for its whole run, and a second command
+started meanwhile exits 1 at once (`run_in_progress`). Because the lock belongs to the
+session, the daily job and the migrations must use a direct (non-pooled)
+connection; behind a transaction-mode pooler the lock would stay on a
+pooled server connection. If a run ends any
+other way (an unexpected exception, Ctrl-C, a cancelled job), its row is
+closed as `failed` with the dates it had committed before the error is
+raised again. If even that cannot happen (the process is killed or the
+database is gone), the row stays `running` until the next command, which
+holds the lock and so knows the owner is dead, closes it as `failed`
+with detail `abandoned`.
+
+## Commands
+
+From the repository root, with `DATABASE_URL` set:
+
+```bash
+alembic upgrade head
+
+python -m src.grocery_cli load-canonical [--canonical-dir data/processed/canonical]
+python -m src.grocery_cli backfill --sim-output-root R --start 2024-01-01 --end 2025-12-31
+python -m src.grocery_cli run-daily --sim-output-root R [--through YYYY-MM-DD] [--with-macro]
+python -m src.grocery_cli pending-dates [--through YYYY-MM-DD]
+```
+
+- `load-canonical` loads the four committed parquet files as they are,
+  in one transaction, without running the sim or detection. It is the
+  quickest way to seed a database with the frozen window.
+- `backfill` loads a date range from a sim tree in one transaction.
+- `run-daily` loads every date from the day after the last loaded one
+  through `--through`, which defaults to yesterday in America/Chicago.
+  Each date is its own transaction; the run stops at the first failure
+  and keeps the dates before it. An empty database is refused: seed it
+  with `load-canonical` or `backfill` first. Nothing to load is a
+  success.
+- `pending-dates` prints the dates `run-daily` would load as one JSON
+  line, `{"start": "2026-11-30", "end": "2026-12-01", "days": 2}`, or
+  nulls and 0, so a caller can generate them with the sim first.
+- `--with-macro` runs the macro refresh (`python -m src.main`) after the
+  grocery load and records its result in `macro_status`. A macro failure
+  does not change the exit code. Without the flag `macro_status` is
+  `skipped`.
+
+Exit codes: 0 success, 1 a pipeline or database error (one
+`grocery_load_failed`, `pending_dates_failed`, `database_config_failed`,
+`run_in_progress` or `run_bookkeeping_failed` log event names it), 2 a usage error. A database error is logged, and stored in `detail`, as its error class,
+the driver's class and the SQLSTATE only, never the driver's text (it
+names the host and role and can carry the statement); `detail` is cut
+to 500 characters. Logs
+are structlog lines, JSON when stdout is not a terminal; `run_finished`
+carries the run id, status and row counts.
+
+The sim tree must come from the sim's bundled realism fixture: leave
+`KNOT_SHORE_DB_URL` unset when running the sim for these loads.
+
+## How equality with the canonical files is tested
+
+`tests/test_detect_range.py` (no database) runs detection over the
+committed metrics as a single range and day by day with the rows before
+each day as history, and compares with the committed
+`anomaly_flags.parquet` to the bit. It also shows that a history cut to
+392 days changes the z-score flags in their last bits.
+
+`tests/test_grocery_load_postgres.py` runs against a real Postgres
+(`TEST_DATABASE_URL`, a database named `*_test` or `test_*`). It
+rebuilds the sim's daily CSVs from the canonical files
+(`tests/canonical_tree.py`, every float written by `repr` so it parses
+back to the same bits) and checks, reading the tables back with
+`ORDER BY date, line_no`:
+
+- a one-batch backfill of 2024-01-01 to 2025-12-31 equals the store,
+  department and flag files exactly: 5,848, 58,421 and 476 rows;
+- `load-canonical` equals them too;
+- 2024 in one batch, then 2025-01-01 to 2025-02-15 through `run-daily`
+  one day at a time, equals them over the whole span; those days need
+  both look-backs and both rules fire in them;
+- with `ETL_FULL_DAILY_TEST=1`, all 731 days loaded one at a time
+  produce exactly the 476 committed flags and equal the files (about 80
+  seconds);
+- re-loading a date leaves every value and `line_no` unchanged and only
+  moves `load_id`;
+- a failure while writing a date's flags rolls the date back to its
+  earlier rows and records the run as failed;
+- `run-daily` fills every missing date, reads only its own dates from a
+  tree that also holds year-ago, later and broken folders, stops at a
+  date with no folder and keeps the dates before it, and refuses an
+  empty database.
+
+## Checking a real sim tree by hand
+
+```bash
+# sim engine checkout, default realism fixture
+python -m knot_shore init --seed 42 --output out42
+python -m knot_shore backfill --seed 42 --output out42
+
+# this repository, against a scratch database
+export DATABASE_URL=postgresql://postgres@localhost:5432/verify_test
+alembic upgrade head
+python -m src.grocery_cli backfill --sim-output-root out42 --start 2024-01-01 --end 2024-01-01
+python -m src.grocery_cli run-daily --sim-output-root out42 --through 2025-12-31
+```
+
+Then compare the tables with the canonical files the way
+`assert_database_equals_canonical` in the test module does.

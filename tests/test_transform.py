@@ -390,3 +390,41 @@ def test_parse_bls_skips_the_m13_annual_average():
     df = transform.parse_bls_batch(data, {"CPI_URBAN": "CUUR0000SA0"})
     assert df["date"].tolist() == [pd.Timestamp("2024-12-01")]
     assert df["value"].tolist() == [315.6]
+
+
+# --- Empty payloads -------------------------------------------------------
+# A FRED series with no observations after the watermark, or a BLS batch
+# with no monthly rows, is a normal "nothing new" answer. It must parse to
+# an empty frame with the usual columns and dtypes so the run can combine
+# and load it, not raise a KeyError deep in pandas.
+
+EMPTY_COLUMNS = ["series_id", "series_name", "date", "value", "source"]
+
+
+def _assert_empty_typed(df):
+    assert list(df.columns) == EMPTY_COLUMNS
+    assert len(df) == 0
+    assert str(df["date"].dtype).startswith("datetime64")
+    assert df["value"].dtype == "float64"
+
+
+def test_parse_fred_with_no_observations_is_an_empty_typed_frame():
+    _assert_empty_typed(transform.parse_fred_observations({"observations": []}, "UNRATE", "UNRATE"))
+
+
+def test_parse_bls_with_no_series_is_an_empty_typed_frame():
+    _assert_empty_typed(transform.parse_bls_batch({"Results": {"series": []}}, {"X": "X"}))
+
+
+def test_parse_bls_with_only_non_monthly_periods_is_an_empty_typed_frame():
+    data = {"Results": {"series": [
+        {"seriesID": "X", "data": [{"year": "2024", "period": "M13", "value": "1"}]},
+    ]}}
+    _assert_empty_typed(transform.parse_bls_batch(data, {"X": "X"}))
+
+
+def test_empty_frames_combine_with_real_ones(raw_fred_json):
+    real = transform.parse_fred_observations(raw_fred_json, "UNRATE", "UNRATE")
+    empty = transform.parse_fred_observations({"observations": []}, "GDPC1", "GDP_REAL")
+    combined = transform.combine_fact_tables([real, empty], None)
+    assert len(combined) == len(real)

@@ -1,24 +1,24 @@
--- One row per store. Renames and types only; ZIP and county FIPS become
--- zero-padded text because they are codes, not quantities.
+-- One row per store. Renames and types only; ZIP and county FIPS are
+-- already zero-padded text in the landing table.
 with source as (
 
-    select * from {{ source('canonical', 'dim_stores') }}
+    select * from {{ source('grocery', 'dim_stores') }}
 
 ),
 
 renamed as (
 
     select
-        cast(store_id as integer)                   as store_id,
+        store_id,
         store_name,
         address,
         city,
-        lpad(cast(zip as varchar), 5, '0')          as zip_code,
-        lpad(cast(county_fips as varchar), 5, '0')  as county_fips,
+        zip                                         as zip_code,
+        county_fips,
         trade_area_profile,
-        cast(sqft as integer)                       as square_feet,
-        cast(open_date as date)                     as open_date,
-        cast(base_daily_revenue as decimal(14, 2))  as base_daily_revenue
+        sqft                                        as square_feet,
+        open_date,
+        cast(base_daily_revenue as numeric(14, 2))  as base_daily_revenue
     from source
 
 )

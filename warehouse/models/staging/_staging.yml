@@ -3,8 +3,8 @@ version: 2
 models:
   - name: stg_store_daily_metrics
     description: >
-      One row per store-day from store_daily_metrics.parquet, renamed and
-      typed. Money is decimal(14, 2).
+      One row per store-day from grocery.store_daily_metrics, renamed and
+      typed. Money is numeric(14, 2).
     data_tests:
       - unique_combination:
           arguments:
@@ -34,11 +34,12 @@ models:
 
   - name: stg_department_daily_metrics
     description: >
-      One row per store-day-department from department_daily_metrics.parquet,
+      One row per store-day-department from grocery.department_daily_metrics,
       renamed and typed. The sim injects exact duplicate department rows on
-      purpose (29 in the committed data); this model keeps one copy of each
-      with select distinct. The detection layer still sees and flags the
-      duplicates, because it reads the canonical file, not this model.
+      purpose (29 in the frozen window); this model keeps one copy of each
+      and counts the copies in source_row_count. The detection layer still
+      sees and flags the duplicates, because it runs on the load's own
+      frames, not on this model.
     data_tests:
       - unique_combination:
           arguments:
@@ -73,9 +74,12 @@ models:
       - name: gross_margin_pct
         description: Gross margin as a fraction of net sales. Negative on loss-leader promotions and injected margin outliers.
         data_tests: [not_null]
+      - name: source_row_count
+        description: How many identical landing rows this row stands for; 2 for an injected duplicate.
+        data_tests: [not_null]
 
   - name: stg_dim_stores
-    description: One row per store from dim_stores.parquet, renamed and typed.
+    description: One row per store from grocery.dim_stores, renamed and typed.
     columns:
       - name: store_id
         description: Store key.
@@ -102,7 +106,7 @@ models:
         description: The sim's baseline daily net sales for the store, dollars.
 
   - name: stg_anomaly_flags
-    description: One row per detection rule firing on a store-day, from anomaly_flags.parquet.
+    description: One row per detection rule firing on a store-day, from grocery.anomaly_flags.
     data_tests:
       - unique_combination:
           arguments:
@@ -152,47 +156,3 @@ models:
           - accepted_values:
               arguments:
                 values: [info, warning, critical]
-
-  - name: stg_detection_quality
-    description: >
-      detection_quality.json flattened to one row per evaluation set and
-      rule. evaluation_set is training (the seed the thresholds were fitted
-      on) or holdout (a second seed scored with the same thresholds), when
-      the file has a holdout block.
-    data_tests:
-      - unique_combination:
-          arguments:
-            columns: [evaluation_set, rule_id]
-    columns:
-      - name: evaluation_set
-        description: training or holdout.
-        data_tests:
-          - not_null
-          - accepted_values:
-              arguments:
-                values: [training, holdout]
-      - name: rule_id
-        description: Detection rule.
-        data_tests: [not_null]
-      - name: rule_group
-        description: scored (judged against injected anomalies) or unscored (unlabelled outliers only).
-        data_tests:
-          - not_null
-          - accepted_values:
-              arguments:
-                values: [scored, unscored]
-      - name: flagged_store_days
-        description: Store-days the rule flagged.
-        data_tests: [not_null]
-      - name: target_store_days
-        description: Scored rules only. Injected store-days of the types the rule targets.
-      - name: true_positives
-        description: Scored rules only. Target store-days the rule flagged.
-      - name: false_positives
-        description: Scored rules only. Clean store-days the rule flagged.
-      - name: recall
-        description: Scored rules only. True positives over target store-days.
-      - name: on_clean_store_days
-        description: Unscored rules only. Flags on store-days with no injected anomaly.
-      - name: on_injected_store_days
-        description: Unscored rules only. Flags that happened to land on injected store-days.

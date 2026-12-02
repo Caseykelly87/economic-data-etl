@@ -1,6 +1,22 @@
 import pandas as pd
 
 
+def empty_fact_frame() -> pd.DataFrame:
+    """A fact frame with no rows and the usual dtypes.
+
+    An empty payload is a normal answer (no FRED observations after the
+    watermark, a BLS batch with no monthly rows); returning this keeps the
+    columns and dtypes the rest of the run expects.
+    """
+    return pd.DataFrame({
+        "series_id": pd.Series([], dtype="object"),
+        "series_name": pd.Series([], dtype="object"),
+        "date": pd.Series([], dtype="datetime64[ns]"),
+        "value": pd.Series([], dtype="float64"),
+        "source": pd.Series([], dtype="object"),
+    })
+
+
 def parse_fred_observations(data: dict, series_id: str, series_name: str) -> pd.DataFrame:
     """
     Parse a raw FRED API response dict into a normalised DataFrame.
@@ -16,8 +32,11 @@ def parse_fred_observations(data: dict, series_id: str, series_name: str) -> pd.
 
     Returns
     -------
-    DataFrame with columns: series_id, series_name, date (datetime64), value (float64), source
+    DataFrame with columns: series_id, series_name, date (datetime64), value (float64), source.
+    Empty, with those columns and dtypes, when there are no observations.
     """
+    if not data["observations"]:
+        return empty_fact_frame()
     df = pd.DataFrame(data["observations"])[["date", "value"]]
 
     df["date"] = pd.to_datetime(df["date"])
@@ -55,7 +74,8 @@ def parse_bls_batch(data: dict, series_map: dict) -> pd.DataFrame:
     Returns
     -------
     DataFrame with columns: series_id, series_name, date (datetime64), value (float64), source
-    Sorted oldest-first by date.
+    Sorted oldest-first by date. Empty, with those columns and dtypes, when
+    the batch has no monthly observations.
     """
     id_to_name = {v: k for k, v in series_map.items()}
 
@@ -73,8 +93,11 @@ def parse_bls_batch(data: dict, series_map: dict) -> pd.DataFrame:
             for obs in series["data"]
             if _is_monthly_period(obs["period"])
         ]
-        frames.append(pd.DataFrame(rows))
+        if rows:
+            frames.append(pd.DataFrame(rows))
 
+    if not frames:
+        return empty_fact_frame()
     df = pd.concat(frames, ignore_index=True).sort_values("date").reset_index(drop=True)
     return df[["series_id", "series_name", "date", "value", "source"]]
 

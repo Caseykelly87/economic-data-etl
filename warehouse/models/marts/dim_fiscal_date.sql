@@ -14,9 +14,10 @@ with bounds as (
 date_spine as (
 
     select cast(spine.calendar_date as date) as calendar_date
-    from bounds,
-        unnest(generate_series(bounds.first_date, bounds.last_date, interval 1 day))
-            as spine(calendar_date)
+    from bounds
+    cross join lateral generate_series(
+        bounds.first_date, bounds.last_date, interval '1 day'
+    ) as spine(calendar_date)
 
 ),
 
@@ -24,8 +25,8 @@ iso_weeks as (
 
     select
         calendar_date,
-        isoyear(calendar_date) as fiscal_year,
-        weekofyear(calendar_date) as fiscal_week
+        cast(extract(isoyear from calendar_date) as integer) as fiscal_year,
+        cast(extract(week from calendar_date) as integer) as fiscal_week
     from date_spine
 
 ),
@@ -55,12 +56,12 @@ fiscal_periods as (
 )
 
 select
-    cast(calendar_date as date) as calendar_date,
-    cast(year(calendar_date) as integer) as calendar_year,
-    cast(month(calendar_date) as integer) as calendar_month,
-    cast(isodow(calendar_date) as integer) as iso_day_of_week,
-    cast(fiscal_year as integer) as fiscal_year,
-    cast(fiscal_week as integer) as fiscal_week,
-    cast(fiscal_period as integer) as fiscal_period,
-    cast((fiscal_period - 1) // 3 + 1 as integer) as fiscal_quarter
+    calendar_date,
+    cast(extract(year from calendar_date) as integer) as calendar_year,
+    cast(extract(month from calendar_date) as integer) as calendar_month,
+    cast(extract(isodow from calendar_date) as integer) as iso_day_of_week,
+    fiscal_year,
+    fiscal_week,
+    fiscal_period,
+    (fiscal_period - 1) / 3 + 1 as fiscal_quarter
 from fiscal_periods

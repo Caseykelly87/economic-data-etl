@@ -156,6 +156,19 @@ def test_load_rules_config_missing_threshold_key_is_a_config_error(tmp_path):
     assert excinfo.value.context["missing_keys"] == ["ratio_upper"]
 
 
+def test_load_rules_config_requires_the_fitted_zscore_threshold(tmp_path):
+    """The z-score threshold is fitted from the data (2.43 in the shipped
+    config), so a config without it is an error rather than a silent
+    fallback to some other value."""
+    path = _config_with(
+        tmp_path, "  revenue_zscore_28d: { enabled: true, window_days: 28 }",
+    )
+    with pytest.raises(DetectionConfigError) as excinfo:
+        detect_rules.load_rules_config(path)
+    assert excinfo.value.context["rule_id"] == "revenue_zscore_28d"
+    assert excinfo.value.context["missing_keys"] == ["zscore_threshold"]
+
+
 def test_load_rules_config_missing_profile_band_key_is_a_config_error(tmp_path):
     path = _config_with(
         tmp_path,

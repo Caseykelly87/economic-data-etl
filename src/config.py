@@ -3,6 +3,8 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
+from src.db import normalise_database_url
+
 load_dotenv()
 
 # Project Paths
@@ -10,10 +12,12 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 DATA_RAW_DIR = BASE_DIR / "data" / "raw"
 DATA_PROCESSED_DIR = BASE_DIR / "data" / "processed"
 
-# Database
-DATABASE_URL = os.getenv(
-    "DATABASE_URL",
-    "sqlite:///" + (BASE_DIR / "data" / "economic_data.db").as_posix(),
+# Database. Any accepted Postgres spelling is moved onto the psycopg2
+# driver (src/db.py); without the variable the macro pipeline uses a
+# local SQLite file.
+DATABASE_URL = normalise_database_url(
+    os.getenv("DATABASE_URL")
+    or "sqlite:///" + (BASE_DIR / "data" / "economic_data.db").as_posix()
 )
 
 # API Keys

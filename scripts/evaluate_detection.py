@@ -44,7 +44,9 @@ Report keys
   ``false_positives``, ``negative_universe``: scored rules only. Recall is
   the share of injected store-days flagged by at least one scored rule;
   the false-positive rate is the share of clean store-days flagged by at
-  least one scored rule.
+  least one scored rule. ``by_anomaly_type`` counts an injected store-day
+  of a type as matched only when a scored rule that targets that type
+  flagged it.
 * ``scored_rules``: per rule, its target anomaly types, target
   store-days, true positives (flagged target store-days), recall, false
   positives (flagged clean store-days) and other injected store-days it
@@ -237,14 +239,22 @@ def compute_metrics(
     )
 
     matched = injected & scored_flagged
-    by_type = {
-        t: {
+    # A type counts as matched only where a scored rule that targets it
+    # fired; a hit from another scored rule is not evidence for the type.
+    flagged_by_target_type: dict[str, set] = {}
+    for rule_id, targets in SCORED_RULES.items():
+        for t in targets:
+            flagged_by_target_type.setdefault(t, set()).update(
+                flagged_by_rule.get(rule_id, set())
+            )
+    by_type = {}
+    for t, p in sorted(pairs_by_type.items()):
+        hits = p & flagged_by_target_type.get(t, set())
+        by_type[t] = {
             "injected": len(p),
-            "matched": len(p & scored_flagged),
-            "recall": len(p & scored_flagged) / len(p) if p else 0.0,
+            "matched": len(hits),
+            "recall": len(hits) / len(p) if p else 0.0,
         }
-        for t, p in sorted(pairs_by_type.items())
-    }
     fps = clean & scored_flagged
 
     scored = {}

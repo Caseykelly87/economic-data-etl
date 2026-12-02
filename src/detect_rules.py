@@ -56,6 +56,8 @@ declared in its config.
 
 from __future__ import annotations
 
+import copy
+from dataclasses import dataclass
 from datetime import date, timedelta
 from pathlib import Path
 from typing import Any, Callable, Iterator, cast
@@ -129,8 +131,119 @@ def load_rules_config(path: Path) -> dict:
     _validate_profile_keys(rules.get("avg_ticket_band", {}), path,
                             rule_id="avg_ticket_band")
     _validate_required_keys(rules, path)
+    _validate_revisions(cfg, path)
 
     return cfg
+
+
+# ==============================================================================
+# Dated threshold revisions
+# ==============================================================================
+
+# Rules whose thresholds a revision may change. Each judges a row on its
+# own values, so the rows of each period can be evaluated apart.
+# yoy_comp and revenue_zscore_28d read earlier rows, and the structural
+# rules have nothing fitted, so they keep one setting throughout.
+REVISABLE_RULE_IDS: tuple[str, ...] = (
+    "revenue_band",
+    "labor_pct_band",
+    "avg_ticket_band",
+    "transactions_band",
+    "gross_margin_band",
+)
+
+
+@dataclass(frozen=True)
+class RulePeriod:
+    """The rule settings in force from ``start`` through ``end`` (inclusive;
+    ``None`` is open-ended)."""
+
+    start: date | None
+    end: date | None
+    rules: dict
+
+
+def rule_periods(rules_config: dict) -> list[RulePeriod]:
+    """Split the config's ``revisions`` into consecutive periods.
+
+    The first period runs until the day before the first revision and uses
+    the ``rules`` block as written. Each revision starts a new period: its
+    rule blocks are laid over the previous period's, key by key at the top
+    of each rule block (``regular``, ``bands_by_profile``, ...), and keys it
+    does not name are kept. With no revisions there is one open period.
+    """
+    revisions = rules_config.get("revisions") or []
+    periods: list[RulePeriod] = []
+    current = copy.deepcopy(rules_config["rules"])
+    start: date | None = None
+    for revision in revisions:
+        effective = _as_date(revision.get("effective_from"))
+        if effective is None:
+            raise DetectionConfigError("revision effective_from is not a date")
+        periods.append(RulePeriod(start, effective - timedelta(days=1), current))
+        current = copy.deepcopy(current)
+        for rule_id, block in (revision.get("rules") or {}).items():
+            current[rule_id] = {**current.get(rule_id, {}), **(block or {})}
+        start = effective
+    periods.append(RulePeriod(start, None, current))
+    return periods
+
+
+def _as_date(value: object) -> date | None:
+    if isinstance(value, date):
+        return value
+    if isinstance(value, str):
+        try:
+            return date.fromisoformat(value)
+        except ValueError:
+            return None
+    return None
+
+
+def _validate_revisions(cfg: dict, path: Path) -> None:
+    revisions = cfg.get("revisions")
+    if revisions is None:
+        return
+    if not isinstance(revisions, list):
+        raise DetectionConfigError("revisions must be a list", path=str(path))
+    previous: date | None = None
+    for i, revision in enumerate(revisions):
+        if not isinstance(revision, dict):
+            raise DetectionConfigError("revision must be a mapping", path=str(path), index=i)
+        effective = _as_date(revision.get("effective_from"))
+        if effective is None:
+            raise DetectionConfigError(
+                "revision effective_from must be a YYYY-MM-DD date",
+                path=str(path), index=i,
+            )
+        if previous is not None and effective <= previous:
+            raise DetectionConfigError(
+                "revision dates must be increasing", path=str(path), index=i,
+            )
+        previous = effective
+        blocks = revision.get("rules") or {}
+        if not isinstance(blocks, dict):
+            raise DetectionConfigError("revision rules must be a mapping", path=str(path))
+        bad = sorted(set(blocks) - set(REVISABLE_RULE_IDS))
+        if bad:
+            raise DetectionConfigError(
+                "rule cannot be revised", path=str(path), index=i, rule_ids=bad,
+                revisable=list(REVISABLE_RULE_IDS),
+            )
+    base_rules = cfg["rules"]
+    for period in rule_periods(cfg)[1:]:
+        _validate_required_keys(period.rules, path)
+        for rule_id in ("labor_pct_band", "avg_ticket_band"):
+            _validate_profile_keys(period.rules.get(rule_id, {}), path, rule_id=rule_id)
+            base_profiles = set((base_rules.get(rule_id) or {}).get("bands_by_profile") or {})
+            revised = set((period.rules.get(rule_id) or {}).get("bands_by_profile") or {})
+            missing = sorted(base_profiles - revised)
+            if missing:
+                raise DetectionConfigError(
+                    "revised rule has no band for a profile",
+                    path=str(path), rule_id=rule_id, effective_from=str(period.start),
+                    profiles=missing,
+                )
 
 
 # Threshold keys each enabled rule reads without a default. Rules not
@@ -141,6 +254,7 @@ _REQUIRED_RULE_KEYS: dict[str, tuple[str, ...]] = {
     "avg_ticket_band": ("bands_by_profile",),
     "transactions_band": ("ratio_lower", "ratio_upper"),
     "yoy_comp": ("ratio_lower", "ratio_upper"),
+    "revenue_zscore_28d": ("zscore_threshold",),
     "gross_margin_band": ("regular", "promotion"),
 }
 _REQUIRED_SUB_BAND_KEYS: dict[str, tuple[str, ...]] = {
@@ -251,7 +365,11 @@ def run_all_rules(
             orphan_store_ids=orphans,
         )
 
-    _check_store_profiles_have_bands(metrics_ids, dim_stores_df, rules_config)
+    periods = rule_periods(rules_config)
+    for period in periods:
+        _check_store_profiles_have_bands(
+            metrics_ids, dim_stores_df, {"rules": period.rules},
+        )
 
     enriched = metrics_df.merge(
         dim_stores_df[["store_id", "base_daily_revenue", "trade_area_profile"]],
@@ -261,10 +379,23 @@ def run_all_rules(
 
     severity_cfg = rules_config.get("severity", {"info_max": 1.0, "warning_max": 2.0})
     rules_cfg = rules_config["rules"]
+    # transactions_band's expected count uses the original ticket centers
+    # in every period: a revision of avg_ticket_band for price inflation
+    # must not move the expected number of transactions.
     avg_ticket_centers = _profile_to_avg_ticket(rules_config)
 
     flags: list[dict] = []
     for rule_id, rule_func in _RULE_FUNCS.items():
+        if rule_id in REVISABLE_RULE_IDS and len(periods) > 1:
+            for period in periods:
+                rule_cfg = period.rules.get(rule_id, {})
+                if not rule_cfg.get("enabled", False):
+                    continue
+                flags.extend(rule_func(
+                    enriched[_in_period(enriched["date"], period)], rule_cfg,
+                    severity_cfg, avg_ticket_centers=avg_ticket_centers,
+                ))
+            continue
         rule_cfg = rules_cfg.get(rule_id, {})
         if not rule_cfg.get("enabled", False):
             continue
@@ -288,9 +419,14 @@ def run_all_rules(
                 rule_id="gross_margin_band",
             )
         promoted = active_promotion_mask(department_metrics_df, promotions_df)
-        flags.extend(
-            _gross_margin_band(department_metrics_df, promoted, margin_cfg, severity_cfg)
-        )
+        for period in periods:
+            period_cfg = period.rules.get("gross_margin_band", {})
+            if not period_cfg.get("enabled", False):
+                continue
+            keep = _in_period(department_metrics_df["date"], period).to_numpy()
+            flags.extend(_gross_margin_band(
+                department_metrics_df[keep], promoted[keep], period_cfg, severity_cfg,
+            ))
 
     recon_cfg = rules_cfg.get("department_reconciliation", {})
     if recon_cfg.get("enabled", False) and department_metrics_df is not None:
@@ -299,6 +435,78 @@ def run_all_rules(
         )
 
     return _flags_to_frame(flags)
+
+
+def detect_range(
+    history_metrics_df: pd.DataFrame,
+    metrics_df: pd.DataFrame,
+    department_metrics_df: pd.DataFrame | None,
+    dim_stores_df: pd.DataFrame,
+    rules_config: dict,
+    *,
+    start: date,
+    end: date,
+    promotions_df: pd.DataFrame | None = None,
+) -> pd.DataFrame:
+    """Flags for the dates ``start`` through ``end``, using earlier store rows.
+
+    ``metrics_df`` and ``department_metrics_df`` hold the range's own
+    rows. ``history_metrics_df`` holds the store rows already loaded
+    before ``start``, which the two look-back rules need: ``yoy_comp``
+    reads the row 364 days back and ``revenue_zscore_28d`` the 28 rows
+    before the day. The department rules judge each store-day on its own
+    rows, so they need no history.
+
+    History has to be every loaded store row before ``start``, not only
+    the last 364 days. pandas computes a rolling mean and deviation with
+    running sums along the whole series, so where the series begins moves
+    the z-score's last few bits, and the flags would no longer equal a
+    batch run over the same data. With the full history they are equal
+    to the bit (``tests/test_detect_range.py``).
+
+    Returns flags for the range only, in the batch order
+    (``date, store_id, rule_id``).
+
+    Raises
+    ------
+    DetectionInputError
+        When a range row falls outside ``start..end``, or when history is
+        not empty and does not run up to the day before ``start``: a hole
+        would shift both look-back windows.
+    """
+    if end < start:
+        raise DetectionInputError(
+            "detection range ends before it starts",
+            start=start.isoformat(), end=end.isoformat(),
+        )
+    frames = [("store", metrics_df)]
+    if department_metrics_df is not None:
+        frames.append(("department", department_metrics_df))
+    for label, frame in frames:
+        if len(frame) and (min(frame["date"]) < start or max(frame["date"]) > end):
+            raise DetectionInputError(
+                f"{label} rows outside the range",
+                start=start.isoformat(), end=end.isoformat(),
+            )
+    history = history_metrics_df[history_metrics_df["date"] < start]
+    if len(history) and max(history["date"]) != start - timedelta(days=1):
+        raise DetectionInputError(
+            "history ends before the day before the range",
+            history_end=max(history["date"]).isoformat(),
+            start=start.isoformat(),
+        )
+
+    combined = pd.concat(
+        [history[list(metrics_df.columns)], metrics_df], ignore_index=True,
+    ).sort_values(["date", "store_id"], kind="mergesort").reset_index(drop=True)
+
+    flags = run_all_rules(
+        combined, dim_stores_df, rules_config,
+        department_metrics_df=department_metrics_df,
+        promotions_df=promotions_df,
+    )
+    in_range = (flags["date"] >= start) & (flags["date"] <= end)
+    return flags[in_range].reset_index(drop=True)
 
 
 def _check_store_profiles_have_bands(
@@ -506,7 +714,7 @@ def _revenue_zscore_28d(
     """
     window = int(rule_cfg.get("window_days", 28))
     min_periods = int(rule_cfg.get("min_history_days", 14))
-    threshold = float(rule_cfg.get("zscore_threshold", 2.5))
+    threshold = float(rule_cfg["zscore_threshold"])
 
     if len(enriched) == 0:
         return []
@@ -791,6 +999,16 @@ _RULE_FUNCS: dict[str, Callable[..., list[dict]]] = {
 # ==============================================================================
 # Helpers
 # ==============================================================================
+
+
+def _in_period(dates: pd.Series, period: RulePeriod) -> pd.Series:
+    """True for the dates inside ``period``."""
+    keep = pd.Series(True, index=dates.index)
+    if period.start is not None:
+        keep &= dates >= period.start
+    if period.end is not None:
+        keep &= dates <= period.end
+    return keep
 
 
 def _isnan(v: Any) -> bool:

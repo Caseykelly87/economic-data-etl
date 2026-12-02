@@ -1,88 +1,104 @@
-# Warehouse: SQL models over the canonical files
+# Warehouse: SQL models over the landing tables
 
-This folder is a dbt project that runs on DuckDB. dbt builds SQL models
-in dependency order and runs tests on them; DuckDB is an in-process
-analytical database that reads parquet files where they sit. Together
-they turn the five canonical files in `data/processed/canonical/` into a
-small set of tables that answer questions about sales, margin and
-anomalies, with the business rules written down as tests.
+This folder is a dbt project that runs on Postgres. dbt builds SQL models
+in dependency order and runs tests on them. Its sources are the
+`grocery.*` landing tables that the ETL's database load writes (see
+[docs/database.md](../docs/database.md)); it builds staging views and
+mart tables from them, with the business rules written down as tests.
 
-## What it is not
+## What it is and is not
 
-- It is not what the API or the portal read. Both still read the
-  canonical files. This layer is additive: removing it changes nothing
-  else in the platform.
-- It holds no data of its own. The sources are read in place, and the
-  DuckDB database file is a build product in `target/`, which git
-  ignores.
+- The API is designed to read one of its marts, `marts.department_summary`,
+  when it is current, and computes the same aggregate from the landing
+  tables otherwise. Nothing reads `store_daily_sales` yet. Nothing else
+  depends on the warehouse.
+- It holds no data of its own: every table can be rebuilt from the
+  landing tables with `dbt build`.
 - It is not the macro warehouse. The FRED, BLS and ERS marts are built
-  by `src/marts.py` in SQLite or Postgres.
+  by `src/marts.py` into `staging` and `public_analytics`.
 
 ## Running it
 
 dbt needs its own virtual environment (see the header of
-`requirements-warehouse.txt` for why):
+`requirements-warehouse.txt` for why), and the database needs the
+migrations and some loaded data:
 
 ```bash
 python -m venv .venv-warehouse
 source .venv-warehouse/bin/activate      # Windows: .venv-warehouse\Scripts\activate
 pip install -r requirements-warehouse.txt
 cd warehouse
-dbt build --profiles-dir .
+DATABASE_URL=postgresql://user:password@host:5432/dbname python run_dbt.py build
 ```
 
-`dbt build` creates the views and tables and runs every test after the
-model it covers. It writes `target/knot_shore.duckdb`. Two environment
-variables change the defaults:
+dbt-postgres takes the host, port, user, password and database as
+separate profile fields. `run_dbt.py` reads `DATABASE_URL` (the same
+setting, and the same three spellings, as the rest of the project), puts
+the parts in the `KS_PG_*` variables `profiles.yml` reads, and runs dbt
+with any arguments you give it. `sslmode` is taken from the URL's query
+string. `dbt build` creates the views and tables and runs every test
+after the model it covers; `python run_dbt.py clean` removes `target/`
+and `logs/`.
 
-| Variable | Default | Meaning |
-|---|---|---|
-| `KS_CANONICAL_DIR` | `../data/processed/canonical` | Folder holding the five canonical files |
-| `KS_DUCKDB_PATH` | `target/knot_shore.duckdb` | DuckDB database file to build into |
+## Read access
 
-To look at the result, open the file with the DuckDB CLI or Python:
+dbt drops and recreates the mart tables on every build, which also drops
+any grant made on them by hand. Set `KS_READ_ROLE` to the role that reads
+the marts (for example the API's read-only role) and every build grants
+it `select` on each mart table and `usage` on the `marts` schema:
 
-```python
-import duckdb
-con = duckdb.connect("target/knot_shore.duckdb", read_only=True)
-con.sql("select * from fct_anomaly_summary order by flag_count desc limit 5").show()
+```bash
+cd warehouse && DATABASE_URL=postgresql://... KS_READ_ROLE=api_reader python run_dbt.py build
 ```
 
-`dbt clean` removes `target/` and `logs/`.
+Unset, no grant is made. The name must be a lower-case identifier
+(`run_dbt.py` refuses anything else, because it is used unquoted in the
+`GRANT` statements). The role's access to the `grocery` landing tables
+and `ops.pipeline_runs` is not dbt's business: those tables are created
+once by the migrations, so a one-time grant at deploy time holds.
+
+## Schemas
+
+A macro (`macros/generate_schema_name.sql`) makes dbt use each folder's
+schema name as it is:
+
+| Schema | Holds |
+|---|---|
+| `grocery_staging` | staging views and the `detection_rule_groups` seed |
+| `marts` | mart tables |
 
 ## Lineage
 
-Sources (read in place):
+Sources (`grocery` schema, written by `python -m src.grocery_cli`):
+`store_daily_metrics`, `department_daily_metrics`, `dim_stores`,
+`anomaly_flags`.
 
-- `canonical.store_daily_metrics` (parquet)
-- `canonical.department_daily_metrics` (parquet)
-- `canonical.dim_stores` (parquet)
-- `canonical.anomaly_flags` (parquet)
-- `canonical.detection_quality` (JSON)
+Staging (views, renaming and typing; load bookkeeping dropped):
 
-Staging (views, one per source, renaming and typing):
+- `stg_store_daily_metrics`, `stg_dim_stores`, `stg_anomaly_flags`
+- `stg_department_daily_metrics`: also keeps one copy of each exact
+  duplicate department row (the sim injects them on purpose; 29 in the
+  frozen window) and counts the copies in `source_row_count`
 
-- `stg_store_daily_metrics` from `store_daily_metrics`
-- `stg_department_daily_metrics` from `department_daily_metrics`; also
-  drops the sim's exact duplicate department rows (29 in the committed
-  data)
-- `stg_dim_stores` from `dim_stores`
-- `stg_anomaly_flags` from `anomaly_flags`
-- `stg_detection_quality` from `detection_quality`, flattened to one row
-  per evaluation set (training, holdout) and rule
+Seed: `detection_rule_groups`, which rules are scored against injected
+anomalies (must match `scripts/evaluate_detection.py`; a pytest checks
+it).
 
 Marts (tables):
 
-- `dim_store` from `stg_dim_stores`
-- `dim_fiscal_date` from `stg_store_daily_metrics` (the date window),
-  with the sim's 4-4-5 fiscal calendar
-- `fct_store_daily_sales` from `stg_store_daily_metrics`: each
-  store-day with its trailing 28-day average net sales
-- `fct_department_margin_by_fiscal_period` from
-  `stg_department_daily_metrics` and `dim_fiscal_date`: chain-wide net
-  sales and sales-weighted gross margin per fiscal period and department
-- `fct_anomaly_summary` from `stg_anomaly_flags` and
-  `stg_detection_quality`: flags per rule, store and month, split by
+- `department_summary`: per department over the whole loaded window and
+  per calendar month: net sales, transactions, units, stores, days,
+  sales-weighted gross margin, revenue share and the duplicate rows
+  dropped. Read by the API.
+- `store_daily_sales`: each store-day as landed with the store's name,
+  trade area and flag counts by severity. Read by the API.
+- `dim_store`, and `dim_fiscal_date` with the sim's 4-4-5 fiscal calendar
+  over the loaded window
+- `fct_store_daily_sales`: each store-day with its trailing 28-day
+  average net sales
+- `fct_department_margin_by_fiscal_period`: chain-wide net sales and
+  sales-weighted gross margin per fiscal period and department
+- `fct_anomaly_summary`: flags per rule, store and month, split by
   severity
 
 ## Tests
@@ -96,38 +112,42 @@ returns the rows that break the rule:
 | Test | Rule |
 |---|---|
 | `assert_department_sales_reconcile_to_store_sales` | Department net sales add up to the store's net sales on every store-day, within $1, except store-days flagged `department_reconciliation` |
-| `assert_no_missing_store_days` | Every store has a row on every day of the window |
-| `assert_store_sales_match_canonical_totals` | Net sales are $225,516,853.87 in 2024 and $231,189,103.51 in 2025 (`vars` in `dbt_project.yml`) |
-| `assert_detection_quality_counts_match_flags` | The training figures in `detection_quality.json` match the committed flags, rule by rule |
+| `assert_no_missing_store_days` | Every store has a row on every day of the loaded window |
+| `assert_store_sales_match_canonical_totals` | Net sales are $225,516,853.87 in 2024 and $231,189,103.51 in 2025 (`vars` in `dbt_project.yml`); later years are not checked |
 | `assert_margin_mart_keeps_all_department_sales` | The fiscal period roll-up neither drops nor double counts department sales |
 | `assert_department_margin_gap_is_confined_to_reconciliation_breaks` | The gap between the store mart's and the margin mart's net sales equals the department-versus-store differences on the flagged store-days, and nothing else |
-| `assert_trailing_28d_average_matches_its_window` | The trailing 28-day average equals a direct mean over the day and the 27 days before it, for one store on four probe days |
+| `assert_trailing_28d_average_matches_its_window` | The trailing 28-day average equals a direct mean over the day and the 27 days before it, for every store on four probe days taken from the data; fails if the probes do not resolve |
+| `assert_department_summary_months_add_up_to_the_window` | Each department's month rows add up to its window row, and window revenue shares add up to 1 |
 
-The reconciliation exception covers all 140 store-days flagged
-`department_reconciliation`: the 111 injected integrity breaches, which
-are the only ones that fail the rule, and the 29 store-days with a
-duplicated department row. The duplicates reconcile once staging removes
-the extra copy, so the exception exempts them without needing to. This
-test cannot catch a lost deduplication; the uniqueness test on
-`stg_department_daily_metrics` does.
+The reconciliation exception covers all 140 store-days in the frozen
+window flagged `department_reconciliation`: the 111 injected integrity
+breaches, which are the only ones that fail the rule, and the 29
+store-days with a duplicated department row. The duplicates reconcile
+once staging removes the extra copy. This test cannot catch a lost
+deduplication; the uniqueness test on `stg_department_daily_metrics`
+does.
 
-The margin mart does not tie to the store mart. Its net sales total
+Over the frozen window the margin mart's net sales total
 $456,705,055.34 and `fct_store_daily_sales` totals $456,705,957.38. The
 $902.04 difference is the integrity breaches: on those store-days the
-department rows deliberately do not add up to the store row. On every
-other store-day the two agree to the cent.
+department rows deliberately do not add up to the store row.
 
-`trailing_28d_avg_net_sales` averages the day and the 27 calendar days
-before it. The detection rule's rolling baseline uses the 28 rows before
-the day and leaves the day out, so the two "28-day" figures differ.
+## Why Postgres only
+
+The same models could run on DuckDB straight over the canonical parquet
+files, without a database. A second target is worth keeping only if the
+models stay portable, with dialect differences confined to the sources.
+They would not: the date spine, ISO week functions, integer division,
+rounding of doubles and the JSON handling of `detection_quality.json`
+all differ between the two, and the JSON file is not a database table.
+So there is one target. The check that the evaluation counts match the
+flags is a pytest (`tests/test_detection_quality_counts.py`).
 
 ## Known gaps
 
-- The canonical department file has no promotion flag, so the margin
-  mart does not split promoted from regular sales. Detection reads
-  promotions from the sim tree directly; carrying a flag into the
-  canonical file would change its contents and every downstream hash.
-- The window starts on 2024-01-01, the first day of fiscal 2024, but its
-  last three days (2025-12-29 to 31) are fiscal 2026 period 1, so that
-  period holds 3 days. `days_in_data` shows how much of each period is
-  present.
+- The landed department rows carry no promotion flag, so the margin
+  mart does not split promoted from regular sales. Detection reads the
+  promotion schedule (`grocery.promotions`) separately.
+- The frozen window starts on 2024-01-01, the first day of fiscal 2024,
+  but its last three days (2025-12-29 to 31) are fiscal 2026 period 1.
+  `days_in_data` shows how much of each period is present.

@@ -1,0 +1,25 @@
+version: 2
+
+seeds:
+  - name: detection_rule_groups
+    description: >
+      Which detection rules are scored against the sim's injected anomalies
+      and which only count unlabelled outliers. Must match SCORED_RULES in
+      scripts/evaluate_detection.py; tests/test_warehouse_seed.py checks it.
+    config:
+      column_types:
+        rule_id: text
+        rule_group: text
+        target_anomaly_types: text
+    columns:
+      - name: rule_id
+        description: Detection rule.
+        data_tests: [unique, not_null]
+      - name: rule_group
+        description: scored or unscored.
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [scored, unscored]
+      - name: target_anomaly_types
+        description: Space-separated injected anomaly types a scored rule is judged on.

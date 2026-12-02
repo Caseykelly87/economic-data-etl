@@ -99,3 +99,18 @@ class DetectionInputError(DetectionError):
     a ``store_id`` referenced in the metrics frame absent from
     ``dim_stores``.
     """
+
+
+class DatabaseLoadError(Exception):
+    """Raised when a grocery database load cannot go ahead.
+
+    Covers: a load that would leave a hole in the loaded dates or start
+    before them, ``run-daily`` against an empty database, and a canonical
+    folder missing a file. Same message + ``**context`` pattern as the
+    other pipeline errors.
+    """
+
+    def __init__(self, message: str, **context: Any) -> None:
+        self.message = message
+        self.context = context
+        super().__init__(DetectionError._format(message, context))

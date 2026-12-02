@@ -16,10 +16,15 @@ macro warehouse tables and the error and logging conventions.
 | `src/detect_cli.py` | Detection CLI: reads the parquets and the rules YAML, writes `anomaly_flags.parquet`. |
 | `src/atomic_io.py` | Temp-file-then-`os.replace` parquet writer used by both CLIs. |
 | `src/schemas.py` | Column contracts, typed records, `RULE_IDS`, `SEVERITY_LEVELS`, `KNOWN_PROFILES`. |
-| `src/exceptions.py` | `SimIngestError` and `DetectionError` families. |
+| `src/exceptions.py` | `SimIngestError` and `DetectionError` families, and `DatabaseLoadError`. |
+| `src/db.py` | Reads `DATABASE_URL` and moves every accepted Postgres spelling onto the psycopg2 driver. |
+| `src/grocery_load.py` | Database sink: reads a date range from the sim tree, detects it with the loaded rows as history, and replaces those dates in the `grocery` landing tables in one transaction. |
+| `src/grocery_cli.py` | Database CLI: `load-canonical`, `backfill`, `run-daily`, `pending-dates`; records each run in `ops.pipeline_runs`. |
+| `src/migrate.py`, `migrations/` | Alembic migrations for every Postgres table, and a helper to run them from Python. |
 | `scripts/build_canonical_fixtures.py` | Runs `sim_cli`, `detect_cli` and the evaluation into a staging folder, then publishes all files. |
 | `scripts/evaluate_detection.py` | Scores the department rules against the sim's `anomaly_log.csv` and counts the value rules' flags as unlabelled outliers, for the training seed and, when given, a holdout seed scored with the same thresholds. |
-| `scripts/derive_thresholds.py` | Derives every band in the rules YAML from the clean store-days. With the evaluation, the only code that reads the anomaly log. |
+| `scripts/derive_thresholds.py` | Derives every band in the rules YAML from the clean store-days, over the whole data or a date window (for a dated revision). With the evaluation scripts, the only code that reads the anomaly log. |
+| `scripts/report_window_flags.py` | Clean-day flag counts per rule and month, and scored-rule recall, over a date window and a given rules config. |
 | `src/extract.py` | FRED, BLS and ERS clients: retry with backoff, key redaction, change-detected raw snapshots. |
 | `src/transform.py` | Raw payloads to the long format `series_id, series_name, date, value, source`. |
 | `src/load.py` | Schemas and raw tables (SQLite `ATTACH` per schema, or Postgres schemas), upsert, the FRED watermark query. |
@@ -28,7 +33,7 @@ macro warehouse tables and the error and logging conventions.
 | `src/config.py` | Paths, env vars, series catalogs, mart routing. |
 | `src/observability.py` | structlog setup shared with stdlib logging. |
 | `scripts/download_food_atlas.py` | One-off download of the USDA Food Environment Atlas for St. Louis County and City. Not used by either pipeline. |
-| `warehouse/` | dbt project on DuckDB: staging views and marts over the canonical files, with tests. Additive; nothing else reads it. See [warehouse/README.md](../warehouse/README.md). |
+| `warehouse/` | dbt project on Postgres: staging views and marts over the `grocery` landing tables, with tests. See [warehouse/README.md](../warehouse/README.md). |
 
 ## Grocery data flow
 
@@ -54,6 +59,11 @@ macro warehouse tables and the error and logging conventions.
 8. `build_canonical_fixtures.py` concatenates every
    `daily/*/*/*/anomaly_log.csv`, runs the evaluation and, if every step
    passed, moves the staged files into the output folder.
+
+The database load runs steps 1 to 5 and 7 on a date range instead of
+the whole tree (only those date folders are read), takes detection
+history from the database, and writes to Postgres instead of parquet.
+[database.md](database.md) describes it.
 
 ## Input contract (sim engine to ETL)
 
@@ -118,6 +128,18 @@ days earlier; the z-score rule skips rows with fewer than 14 prior rows and
 windows with zero spread. The 28-row window counts rows, not calendar
 days, and mixes weekdays.
 
+Thresholds can change by date. The optional `revisions` list in the
+rules config gives each revision an `effective_from` date and the rule
+blocks it changes; `rule_periods()` turns the config into consecutive
+periods, each revision laid over the one before, keeping the keys it does
+not name. The five band rules (`revenue_band`, `labor_pct_band`,
+`avg_ticket_band`, `transactions_band`, `gross_margin_band`) are run per
+period on the rows dated inside it. `yoy_comp` and the z-score rule read
+earlier rows and the structural rules fit nothing, so they cannot be
+revised. `transactions_band` always takes its ticket centers from the
+original `avg_ticket_band` block. The one revision in force starts on
+2026-01-01; the README explains it.
+
 ## Macro warehouse
 
 | Table | Columns | Key |
@@ -128,8 +150,10 @@ days, and mixes weekdays.
 | `public_analytics.mart_inflation`, `mart_labor_market`, `mart_gdp` | `series_id, observation_date, series_name, value, source` | `(series_id, observation_date)` |
 | `public_analytics.mart_economic_summary` | `series_id, series_name, source, latest_date, latest_value` | `series_id` |
 
-On SQLite each schema is a sibling database file attached under the
-schema name, so the same SQL runs on both dialects. Staging is a table,
+On Postgres these tables are created by the Alembic migrations
+(revision `0001`); the pipeline's own `CREATE ... IF NOT EXISTS` then
+finds them in place. On SQLite each schema is a sibling database file
+attached under the schema name, so the same SQL runs on both dialects. Staging is a table,
 not a view, because SQLite cannot define a view across attached
 databases. Domain routing is `MART_DOMAINS` in `src/config.py`; every
 series reaches `mart_economic_summary`.
@@ -143,16 +167,22 @@ landing page. The catalogs are in `src/config.py`.
 ## Errors
 
 - `SimIngestError`: `SchemaValidationError` (missing column, bad cell,
-  orphan store), `ReconciliationError` (missing file, or the row-count
-  rule), `DataQualityError` (the other validation rules). Every
+  orphan store), `ReconciliationError` (missing file, a requested date
+  with no folder, or the row-count rule), `DataQualityError` (the other validation rules). Every
   validation error carries `rule` and `path`.
 - `DetectionError`: `DetectionConfigError` (YAML structure, missing
   rule or key, unknown profile), `DetectionInputError` (missing or
   broken parquet, orphan store, store profile without a band, missing
   department metrics without the opt-out, department rules without
-  promotions, a missing or malformed promotions.csv).
+  promotions, a missing or malformed promotions.csv, history for a
+  ranged run that stops short of the range).
+- `DatabaseLoadError`: a load that would start before the loaded dates
+  or leave a hole after them, `run-daily` on an empty database, a
+  missing canonical file.
 
-Each CLI catches its base class once, logs it and exits 1.
+Each CLI catches its base class once, logs it and exits 1. `grocery_cli`
+also treats database errors this way and records the failure in the
+run's `ops.pipeline_runs` row.
 
 ## Logging
 

@@ -200,3 +200,45 @@ def test_latest_observation_dates_per_series_and_source(db_engine, sample_observ
         "UNRATE": "2024-02-01",
         "FEDFUNDS": "2024-01-01",
     }
+
+
+# ==========================================================
+# upsert_observations: repeated keys inside one batch
+# ==========================================================
+
+def _batch(rows):
+    return pd.DataFrame(
+        rows, columns=["series_id", "series_name", "date", "value", "source"],
+    ).assign(date=lambda d: pd.to_datetime(d["date"]))
+
+
+def test_upsert_observations_keeps_the_last_of_a_repeated_key(db_engine):
+    """A batch can carry the same (series_id, date) more than once, for
+    example when two frames for one series are combined. The batch keeps
+    the last row for the key instead of inserting both and failing on the
+    primary key."""
+    load.ensure_tables_exist(db_engine)
+    stats = load.upsert_observations(_batch([
+        ("UNRATE", "UNRATE", "2024-01-01", 3.7, "FRED"),
+        ("UNRATE", "UNRATE", "2024-01-01", 3.8, "FRED"),
+        ("UNRATE", "UNRATE", "2024-02-01", 3.9, "FRED"),
+    ]), db_engine)
+
+    with db_engine.connect() as conn:
+        rows = conn.execute(text(
+            "SELECT date, value FROM raw.fact_economic_observations ORDER BY date"
+        )).fetchall()
+    assert [(str(d)[:10], v) for d, v in rows] == [("2024-01-01", 3.8), ("2024-02-01", 3.9)]
+    assert stats == {"inserted": 2, "updated": 0, "unchanged": 0}
+
+
+def test_upsert_observations_repeated_key_against_an_existing_row_updates_once(db_engine):
+    load.ensure_tables_exist(db_engine)
+    load.upsert_observations(_batch([("UNRATE", "UNRATE", "2024-01-01", 3.7, "FRED")]), db_engine)
+
+    stats = load.upsert_observations(_batch([
+        ("UNRATE", "UNRATE", "2024-01-01", 3.6, "FRED"),
+        ("UNRATE", "UNRATE", "2024-01-01", 3.7, "FRED"),
+    ]), db_engine)
+
+    assert stats == {"inserted": 0, "updated": 0, "unchanged": 1}

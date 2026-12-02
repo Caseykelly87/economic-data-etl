@@ -1,11 +1,12 @@
 name: knot_shore_warehouse
-version: "1.0.0"
+version: "2.0.0"
 config-version: 2
 profile: knot_shore_warehouse
 
 model-paths: ["models"]
 test-paths: ["tests"]
 macro-paths: ["macros"]
+seed-paths: ["seeds"]
 target-path: "target"
 clean-targets: ["target", "logs"]
 
@@ -13,7 +14,7 @@ vars:
   # Net sales per calendar year in the committed canonical files. The
   # singular test assert_store_sales_match_canonical_totals checks the
   # marts against these, so a change to the canonical data has to update
-  # them on purpose.
+  # them on purpose. Later years (the daily loads) are not checked.
   expected_net_sales_by_year:
     "2024": 225516853.87
     "2025": 231189103.51
@@ -21,9 +22,25 @@ vars:
   # net sales. Matches department_reconciliation in config/detection_rules.yaml.
   reconciliation_tolerance: 1.00
 
+# The read role also needs to reach the schema the marts live in.
+on-run-end:
+  - "{% if env_var('KS_READ_ROLE', '') %}grant usage on schema marts to {{ env_var('KS_READ_ROLE') }}{% endif %}"
+
 models:
   knot_shore_warehouse:
     staging:
       +materialized: view
+      +schema: grocery_staging
     marts:
       +materialized: table
+      +schema: marts
+      # dbt recreates these tables on every build, which drops any grant
+      # made by hand. With KS_READ_ROLE set (for example the API's
+      # read-only role), each build grants it select again; unset, no
+      # grant is made. run_dbt.py checks the name is a plain identifier.
+      +grants:
+        select: "{{ [env_var('KS_READ_ROLE')] if env_var('KS_READ_ROLE', '') else [] }}"
+
+seeds:
+  knot_shore_warehouse:
+    +schema: grocery_staging

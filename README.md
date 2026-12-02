@@ -10,9 +10,12 @@ Two Python pipelines that share config, logging and CI:
   rules, builds store-day and department-day parquet files, runs nine
   anomaly rules and scores them against the sim's injection log, both on
   the seed the thresholds were fitted on and on a holdout seed. The
-  output in `data/processed/canonical/` is what the
-  [API](https://github.com/Caseykelly87/economic-data-api) serves and the
-  [portal](https://knot-shore-portal.vercel.app) shows.
+  output in `data/processed/canonical/` is the frozen two-year reference
+  that the [API](https://github.com/Caseykelly87/economic-data-api)
+  bundles and the [portal](https://knot-shore-portal.vercel.app) shows
+  offline. The same code can also write each business date to Postgres,
+  which is how the daily pipeline is designed to run (see
+  [Grocery database](#grocery-database)).
 - **Macro pipeline.** Pulls 10 FRED series, 13 BLS series and 8 USDA ERS
   food-price forecasts, loads them into a raw, staging and mart layer
   (SQLite by default, Postgres through `DATABASE_URL`). The API serves
@@ -20,25 +23,26 @@ Two Python pipelines that share config, logging and CI:
   price indexes.
 
 ```
-sim engine CSVs -> sim_cli (validate, transform) -> detect_cli (9 rules) -> canonical files -> API -> portal
+sim engine CSVs -> sim_cli (validate, transform) -> detect_cli (9 rules) -> canonical files
+sim engine CSVs -> grocery_cli (same validate, transform, detect) -> Postgres grocery.* -> API -> portal
 FRED / BLS / ERS -> extract -> transform -> raw -> staging -> marts -> API
-canonical files -> dbt on DuckDB (warehouse/) -> staging views -> marts and tests
+grocery.* landing tables -> dbt on Postgres (warehouse/) -> staging views -> marts and tests
 ```
 
-The last line is optional and additive: the API and portal read the
-canonical files, not the warehouse (see [Warehouse](#warehouse-sql-models)).
-
-Details (module map, column contracts, warehouse tables) are in
-[docs/architecture.md](docs/architecture.md).
+Details (module map, column contracts) are in
+[docs/architecture.md](docs/architecture.md); the database schema, load
+semantics and commands are in [docs/database.md](docs/database.md).
 
 ## Quick start
 
-Python 3.12. Dependencies are pinned in `requirements.txt`.
+Python 3.12. Runtime dependencies are pinned in `requirements.txt`; the
+test, lint and type-check tools are in `requirements-dev.txt`, which
+includes the runtime file.
 
 ```bash
 python -m venv .venv
 source .venv/bin/activate          # Windows: .venv\Scripts\activate
-pip install -r requirements.txt
+pip install -r requirements-dev.txt   # or requirements.txt to only run the pipeline
 ```
 
 ### Grocery pipeline
@@ -91,6 +95,24 @@ python -m src.detect_cli \
 `detect_cli` needs either `--department-metrics-path` (with
 `--promotions-path`) or `--skip-department-rules`. The second runs only
 the six store-day rules and logs a warning naming the three it skipped.
+
+### Grocery database
+
+The schema is managed by Alembic. Every command reads one variable,
+`DATABASE_URL` (`postgresql://`, `postgres://` or
+`postgresql+psycopg2://`; `sslmode` and other query parameters are kept):
+
+```bash
+export DATABASE_URL=postgresql://user:password@localhost:5432/knot_shore
+alembic upgrade head                                   # schemas grocery, ops and the macro tables
+python -m src.grocery_cli load-canonical               # the frozen window, from the committed files
+python -m src.grocery_cli run-daily --sim-output-root /path/to/sim/output   # every missing date through yesterday
+```
+
+`backfill --start D --end D` loads a range from a sim tree in one
+transaction, and `pending-dates` prints the dates `run-daily` would
+load. [docs/database.md](docs/database.md) has the tables, the load
+rules and how the database is tested against the canonical files.
 
 ### Macro pipeline
 
@@ -166,8 +188,9 @@ bundled realism fixture, engine commit 3e5769f).
 Net sales: $225,516,853.87 in 2024, $231,189,103.51 in 2025,
 $456,705,957.38 for both years. The department file is 59 rows short of
 8 x 10 x 731 because the sim drops a department on 88 store-days and
-duplicates one on 29. Store transactions total 13,476,137 and
-department units 36,543,939.
+duplicates one on 29. Store transactions total 13,476,137. Department
+units total 36,543,939 counting every row, and 36,529,014 once the 29
+exact duplicate rows are dropped.
 
 ### Detection rules
 
@@ -227,6 +250,87 @@ python scripts/derive_thresholds.py --metrics-dir /tmp/metrics \
 The structural rules have no threshold to derive: 10 departments is
 what the sim always emits, and the $1 reconciliation tolerance sits
 below the sim's smallest injected breach of $50.
+
+### Threshold revision from 2026-01-01
+
+The rules config can change band thresholds from a date on
+(`revisions` in `config/detection_rules.yaml`). Each row is judged by the
+thresholds in force on its own business date, so 2024-2025 keeps the
+bands above and every canonical file is unchanged. One revision exists,
+effective 2026-01-01, for `gross_margin_band` (regular band only),
+`avg_ticket_band` and `labor_pct_band`.
+
+Why. The sim's realism layer moves prices, margins and labor cost with
+the economic series in its bundled fixture, which is real BLS data. From
+January 2026 those series left the range the 2024-2025 bands were fitted
+on:
+
+- Cereals and bakery CPI (`ERS_CEREALS`) rose 1.34% from December 2025 to
+  January 2026 (361.984 to 366.830). Center-store margin follows it,
+  down to 0.2598 to 0.2608, just under the regular floor of 0.262, so
+  almost every clean store-day got a `gross_margin_band` flag.
+- Food-at-home CPI (`ERS_FOOD_HOME`) rose 1.65% from December 2025 to
+  April 2026 and shelf prices follow it, so baskets sat above
+  `avg_ticket_band` (mean basket $33.96 in 2025, $34.70 in 2026 to date).
+- Average hourly earnings (`AVG_WAGES`) rose 1.05% over the same months,
+  and labor share crept above `labor_pct_band` (mean 0.1205 in 2025,
+  0.1225 in 2026).
+
+The fixture ends at 2026-04 and later months reuse its last values, so
+these levels stay flat from May 2026 until the fixture is refreshed.
+
+What surfaced it is the clean-day flag rate: how often each rule fires
+on store-days the sim did not inject anything into. In 2024-2025 that is
+about 0.4 to 0.5 a month per value rule. With the original bands, 2026
+ran far above it.
+
+How. The same clean-day 0.1% tail method, on 2026-01-01 to 2026-11-30
+(the latest full month) of the seed-42 sim output, with 2025 as history
+(`derive_thresholds.py --start 2026-01-01 --end 2026-11-30`; the full
+commands are in the config comment). New bands: regular margin
+[0.259, 0.541] (was [0.262, 0.548]); ticket centers 40.35, 29.71 and
+33.74 (were 38.97, 28.71, 32.74) with band_pct 0.065, 0.053 and 0.061;
+labor centers 0.1135, 0.1251 and 0.1302 (were 0.1106, 0.1211, 0.1260)
+with half-widths 0.0067, 0.0070 and 0.0081. The promotion margin band
+stays: every clean 2026 store-day still fits in it. `transactions_band`
+keeps the original ticket centers, so the revision does not move its
+expected transaction count.
+
+Result over 2026-01-01 to 2026-11-30, clean-day flags (seed 42 is the
+fitted seed; seed 43 was not refitted):
+
+| Rule | Seed 42 before | Seed 42 after | Seed 43 before | Seed 43 after |
+|---|---:|---:|---:|---:|
+| `gross_margin_band` | 1,914 | 0 | 2,203 | 0 |
+| `avg_ticket_band` | 109 | 5 | 111 | 19 |
+| `labor_pct_band` | 30 | 6 | 42 | 6 |
+| `revenue_band` | 5 | 5 | 2 | 2 |
+| `transactions_band` | 2 | 2 | 1 | 1 |
+| `yoy_comp` | 7 | 7 | 9 | 9 |
+| `revenue_zscore_28d` | 13 | 13 | 8 | 8 |
+| Clean store-days | 2,518 | 2,518 | 2,531 | 2,531 |
+
+The scored rules still find every injected anomaly in 2026 on both
+seeds: seed 42 coverage 52/52, reconciliation 71/71, margin 31/31;
+seed 43 coverage 61/61, reconciliation 50/50, margin 30/30. None of
+them flags a clean store-day after the revision.
+
+Limits. The fit drops injected store-days using the sim's injection
+labels, which real data would not have; the real-world equivalent is a
+fit on a trailing window of recent days. Eleven months is a short
+window. On seed 43, `avg_ticket_band` fires on 0.75% of clean store-days
+(19 of 2,531) where the method aims at about 0.2%, so the ticket band is
+tighter than the method intends out of sample. `detection_quality.json`
+is still the evaluation of the frozen 2024-2025 window and does not
+include these figures. To reproduce a column:
+
+```bash
+python -m knot_shore init --seed 43 --output out43        # in the sim checkout
+python -m knot_shore backfill --seed 43 --output out43 --start-date 2024-01-01 --days 1065
+python -m src.sim_cli --input-root out43 --output-dir m43
+python scripts/report_window_flags.py --metrics-dir m43 --sim-output-root out43 \
+    --start 2026-01-01 --end 2026-11-30 [--rules-path <config without revisions>]
+```
 
 ### What the evaluation measures
 
@@ -349,27 +453,29 @@ for real data.
   Pointing the pipeline at an empty database refetches everything.
 - Inserts and updates are committed separately, so a crash during the
   load can leave it half done; the next run completes it.
+- If one batch holds the same `(series_id, date)` twice, the last row
+  is kept.
 
 ## Warehouse (SQL models)
 
-`warehouse/` is a dbt project on DuckDB that reads the five canonical
-files in place and builds staging views and a few marts: a store
-dimension, a fiscal calendar, daily store sales with a trailing 28-day
-average, department margin by fiscal period, and an anomaly summary by
-rule, store and month. Business rules are dbt tests, for example that
+`warehouse/` is a dbt project on Postgres. Its sources are the
+`grocery.*` landing tables; it builds staging views (schema
+`grocery_staging`) and mart tables (schema `marts`): `department_summary`, which the
+API is designed to read when it is current, and `store_daily_sales`, which
+nothing reads yet, plus a store dimension, a fiscal calendar, daily store sales with a
+trailing 28-day average, department margin by fiscal period and an
+anomaly summary. Business rules are dbt tests, for example that
 department sales reconcile to store sales except on flagged store-days
-and that yearly net sales equal the canonical totals. It needs its own
-environment:
+and that 2024 and 2025 net sales equal the canonical totals. It needs
+its own environment:
 
 ```bash
 python -m venv .venv-warehouse
 .venv-warehouse/bin/pip install -r requirements-warehouse.txt   # Windows: .venv-warehouse\Scripts\pip
-cd warehouse && ../.venv-warehouse/bin/dbt build --profiles-dir .
+cd warehouse && DATABASE_URL=postgresql://... ../.venv-warehouse/bin/python run_dbt.py build
 ```
 
-It is additive. The API and portal still read the canonical files, and
-the DuckDB file it builds stays in `warehouse/target/`, which git
-ignores. Lineage, tests and gaps are in
+Lineage, tests and why it targets Postgres only are in
 [warehouse/README.md](warehouse/README.md).
 
 ## Testing
@@ -378,23 +484,27 @@ What CI runs (`.github/workflows/test.yml`, Python 3.12), in two jobs:
 
 ```bash
 # tests, with a postgres:16 service container
-pip install -r requirements.txt
-ruff check src tests scripts
+pip install -r requirements-dev.txt
+ruff check src tests scripts migrations warehouse
 mypy
-TEST_DATABASE_URL=postgresql+psycopg2://postgres:postgres@localhost:5432/etl_test \
+TEST_DATABASE_URL=postgresql://postgres:postgres@localhost:5432/etl_test \
     python -m pytest -q --cov=src --cov-report=term-missing --cov-fail-under=90
 
-# warehouse, in its own environment
+# warehouse, in its own environment, against a migrated and loaded database
+DATABASE_URL=postgresql://postgres:postgres@localhost:5432/warehouse_test alembic upgrade head
+DATABASE_URL=... python -m src.grocery_cli load-canonical
 pip install -r requirements-warehouse.txt
-cd warehouse && dbt build --profiles-dir .
+cd warehouse && DATABASE_URL=... python run_dbt.py build
 ```
 
 No test makes a network call: HTTP is stubbed. The macro warehouse tests run
-real SQL on in-memory SQLite, and `tests/test_load_postgres.py` runs the
-load and mart build on a real Postgres. Those Postgres tests are skipped
-unless `TEST_DATABASE_URL` names a database whose name ends in `_test`
-or starts with `test_`, so a plain `pytest` needs no database. Docs-only changes do not trigger
-CI. See [__TESTING_NOTES.md](__TESTING_NOTES.md) for how the suite is
+real SQL on in-memory SQLite. The Postgres tests (migrations, the macro
+load, the grocery load) are skipped unless `TEST_DATABASE_URL` names a
+database whose name ends in `_test` or starts with `test_`, so a plain
+`pytest` needs no database. `ETL_FULL_DAILY_TEST=1` adds the test that
+loads all 731 days one at a time (about 80 seconds, about three minutes under
+coverage); CI leaves it out and runs the shorter daily-load test that
+covers both detection look-backs. Docs-only changes do not trigger CI. See [__TESTING_NOTES.md](__TESTING_NOTES.md) for how the suite is
 organised.
 
 ## How this was built

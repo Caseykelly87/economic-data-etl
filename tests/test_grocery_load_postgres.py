@@ -1,0 +1,497 @@
+"""The grocery database load against a real PostgreSQL.
+
+The business rules:
+
+* the database slice for a window equals the committed canonical files
+  (rows, order through ``line_no``, values to the bit), whether the
+  window is loaded in one batch or one day at a time;
+* re-loading a date changes nothing but ``load_id``;
+* a failure part way through a date leaves the database as it was;
+* ``run-daily`` fills every missing date after the last loaded one, and
+  reads only its own dates from a sim folder that holds others.
+
+The sim tree is rebuilt from the canonical files (tests/canonical_tree.py)
+because CI has no sim checkout.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+from datetime import date
+from pathlib import Path
+
+import pandas as pd
+import pytest
+from sqlalchemy import text
+
+from src import grocery_load
+from src.db import create_db_engine
+from src.grocery_cli import (
+    backfill,
+    load_canonical_files,
+    main,
+    pending_dates,
+    run_daily,
+    yesterday_in_business_timezone,
+)
+from src.migrate import upgrade_database
+from src.schemas import (
+    ANOMALY_FLAG_COLUMNS,
+    DEPARTMENT_DAILY_METRICS_COLUMNS,
+    STORE_DAILY_METRICS_COLUMNS,
+)
+from src.sim_ingest import date_range
+from tests import canonical_tree
+from tests.canonical_tree import DEPARTMENT, FLAGS, STORE, canonical_slice, write_tree
+from tests.postgres_support import reset_database, url_or_skip
+
+pytestmark = pytest.mark.postgres
+
+WINDOW_START, WINDOW_END = date(2024, 1, 1), date(2025, 12, 31)
+
+
+def _no_macro() -> str:
+    raise AssertionError("the macro refresh must not run without --with-macro")
+
+
+@pytest.fixture
+def engine():
+    url = url_or_skip()
+    eng = create_db_engine(url)
+    reset_database(eng)
+    upgrade_database(url)
+    yield eng
+    reset_database(eng)
+    eng.dispose()
+
+
+@pytest.fixture(scope="module")
+def window_tree(tmp_path_factory) -> Path:
+    """The whole frozen window as a sim tree, built once per module."""
+    root = tmp_path_factory.mktemp("sim") / "output"
+    return write_tree(root, date_range(WINDOW_START, WINDOW_END))
+
+
+def _table(engine, table: str, columns: tuple[str, ...], start: date, end: date) -> pd.DataFrame:
+    with engine.connect() as conn:
+        rows = conn.execute(text(
+            f"SELECT {', '.join(columns)} FROM grocery.{table} "
+            "WHERE date BETWEEN :s AND :e ORDER BY date, line_no"
+        ), {"s": start, "e": end}).fetchall()
+    df = pd.DataFrame(rows, columns=list(columns))
+    for column in df.columns:
+        if column not in ("date", "rule_id", "severity_level"):
+            df[column] = pd.to_numeric(df[column])
+    return df
+
+
+def assert_database_equals_canonical(engine, start: date, end: date) -> None:
+    """Rows, order (date, line_no) and values to the bit."""
+    for table, columns, frame in (
+        ("store_daily_metrics", STORE_DAILY_METRICS_COLUMNS, STORE),
+        ("department_daily_metrics", DEPARTMENT_DAILY_METRICS_COLUMNS, DEPARTMENT),
+        ("anomaly_flags", ANOMALY_FLAG_COLUMNS, FLAGS),
+    ):
+        pd.testing.assert_frame_equal(
+            _table(engine, table, columns, start, end),
+            canonical_slice(frame, start, end),
+            check_dtype=False, check_exact=True, obj=table,
+        )
+
+
+def _scalar(engine, sql: str, **params):
+    with engine.connect() as conn:
+        return conn.execute(text(sql), params).scalar_one()
+
+
+def _last_run(engine) -> dict:
+    with engine.connect() as conn:
+        row = conn.execute(text(
+            "SELECT * FROM ops.pipeline_runs ORDER BY run_id DESC LIMIT 1"
+        )).mappings().one()
+    return dict(row)
+
+
+def test_backfill_of_the_window_in_one_batch_equals_the_canonical_files(engine, window_tree):
+    outcome = backfill(engine, window_tree, WINDOW_START, WINDOW_END, macro_runner=_no_macro)
+
+    assert outcome.status == "succeeded"
+    assert (outcome.counts.store, outcome.counts.department, outcome.counts.flags) == (
+        5848, 58421, 476,
+    )
+    assert_database_equals_canonical(engine, WINDOW_START, WINDOW_END)
+    run = _last_run(engine)
+    assert run["status"] == "succeeded" and run["macro_status"] == "skipped"
+    assert (run["business_date_from"], run["business_date_to"]) == (WINDOW_START, WINDOW_END)
+    assert (run["rows_store"], run["rows_department"], run["rows_flags"]) == (5848, 58421, 476)
+    assert _scalar(engine, "SELECT count(DISTINCT load_id) FROM grocery.anomaly_flags") == 1
+
+
+def test_dim_stores_and_promotions_are_landed(engine, window_tree):
+    backfill(engine, window_tree, date(2024, 1, 1), date(2024, 1, 3), macro_runner=_no_macro)
+    with engine.connect() as conn:
+        stores = conn.execute(text(
+            "SELECT store_id, zip, county_fips, open_date FROM grocery.dim_stores ORDER BY 1"
+        )).fetchall()
+    assert len(stores) == 8
+    assert stores[0] == (1, "63122", "29189", date(2009, 4, 15))
+    promos = pd.read_csv(canonical_tree.PROMOTIONS)
+    assert _scalar(engine, "SELECT count(*) FROM grocery.promotions") == len(promos)
+
+
+def test_load_canonical_equals_the_canonical_files(engine):
+    outcome = load_canonical_files(engine, macro_runner=_no_macro)
+    assert outcome.status == "succeeded"
+    assert_database_equals_canonical(engine, WINDOW_START, WINDOW_END)
+    assert _scalar(engine, "SELECT max(date) FROM grocery.store_daily_metrics") == WINDOW_END
+
+
+def test_daily_runs_after_a_year_match_the_batch_through_both_lookbacks(engine, window_tree):
+    """2024 in one batch, then 2025-01-01..2025-02-15 one day per
+    transaction: every 2025 day has its yoy_comp row (364 days back) and a
+    full 28-row z-score window in the database, and the result still
+    equals the canonical files."""
+    backfill(engine, window_tree, WINDOW_START, date(2024, 12, 31), macro_runner=_no_macro)
+    outcome = run_daily(engine, window_tree, date(2025, 2, 15), macro_runner=_no_macro)
+
+    assert outcome.status == "succeeded"
+    assert (outcome.date_from, outcome.date_to) == (date(2025, 1, 1), date(2025, 2, 15))
+    assert_database_equals_canonical(engine, WINDOW_START, date(2025, 2, 15))
+    rules = set(_table(
+        engine, "anomaly_flags", ("date", "rule_id"), date(2025, 1, 1), date(2025, 2, 15),
+    )["rule_id"])
+    assert {"yoy_comp", "revenue_zscore_28d"} <= rules
+    assert _scalar(
+        engine, "SELECT count(DISTINCT load_id) FROM grocery.store_daily_metrics"
+    ) == 2
+
+
+@pytest.mark.skipif(
+    os.environ.get("ETL_FULL_DAILY_TEST") != "1",
+    reason="set ETL_FULL_DAILY_TEST=1 to load all 731 days one at a time (several minutes)",
+)
+def test_every_day_of_the_window_loaded_one_at_a_time_equals_the_canonical_files(
+    engine, window_tree,
+):
+    backfill(engine, window_tree, WINDOW_START, WINDOW_START, macro_runner=_no_macro)
+    outcome = run_daily(engine, window_tree, WINDOW_END, macro_runner=_no_macro)
+    assert outcome.status == "succeeded"
+    assert _scalar(engine, "SELECT count(*) FROM grocery.anomaly_flags") == 476
+    assert_database_equals_canonical(engine, WINDOW_START, WINDOW_END)
+
+
+def test_reloading_a_date_changes_nothing_but_the_load_id(engine, window_tree):
+    backfill(engine, window_tree, WINDOW_START, date(2024, 3, 31), macro_runner=_no_macro)
+    columns = STORE_DAILY_METRICS_COLUMNS + ("line_no",)
+    before = _table(engine, "store_daily_metrics", columns, WINDOW_START, date(2024, 3, 31))
+    flags_before = _scalar(engine, "SELECT count(*) FROM grocery.anomaly_flags")
+
+    outcome = backfill(
+        engine, window_tree, date(2024, 3, 31), date(2024, 3, 31), macro_runner=_no_macro,
+    )
+
+    assert outcome.status == "succeeded"
+    after = _table(engine, "store_daily_metrics", columns, WINDOW_START, date(2024, 3, 31))
+    pd.testing.assert_frame_equal(before, after, check_exact=True)
+    assert _scalar(engine, "SELECT count(*) FROM grocery.anomaly_flags") == flags_before
+    assert _scalar(
+        engine, "SELECT count(*) FROM grocery.department_daily_metrics WHERE date = :d",
+        d=date(2024, 3, 31),
+    ) == len(DEPARTMENT[DEPARTMENT["date"] == date(2024, 3, 31)])
+    assert _scalar(
+        engine, "SELECT min(load_id) FROM grocery.store_daily_metrics WHERE date = :d",
+        d=date(2024, 3, 31),
+    ) == outcome.run_id
+    assert_database_equals_canonical(engine, WINDOW_START, date(2024, 3, 31))
+
+
+def test_a_failure_part_way_through_a_date_rolls_the_date_back(
+    engine, window_tree, monkeypatch,
+):
+    """Store and department rows are written, then the flag insert fails:
+    the date keeps its earlier rows and the run is recorded as failed."""
+    day = date(2024, 2, 1)
+    first = backfill(engine, window_tree, WINDOW_START, day, macro_runner=_no_macro)
+    original_records = grocery_load._records
+
+    def failing_records(df, columns, run_id):
+        if columns == ANOMALY_FLAG_COLUMNS:
+            raise grocery_load.DatabaseLoadError("simulated failure while writing flags")
+        return original_records(df, columns, run_id)
+
+    monkeypatch.setattr(grocery_load, "_records", failing_records)
+    outcome = backfill(engine, window_tree, day, day, macro_runner=_no_macro)
+
+    assert outcome.status == "failed"
+    assert "simulated failure" in (outcome.detail or "")
+    run = _last_run(engine)
+    assert run["status"] == "failed" and run["finished_at"] is not None
+    assert _scalar(engine, "SELECT count(DISTINCT load_id) FROM grocery.store_daily_metrics") == 1
+    assert _scalar(
+        engine, "SELECT min(load_id) FROM grocery.department_daily_metrics WHERE date = :d",
+        d=day,
+    ) == first.run_id
+    assert_database_equals_canonical(engine, WINDOW_START, day)
+
+
+def test_run_daily_fills_every_missing_date_then_has_nothing_to_do(engine, window_tree):
+    backfill(engine, window_tree, WINDOW_START, date(2024, 6, 30), macro_runner=_no_macro)
+    assert pending_dates(engine, date(2024, 7, 5)) == date_range(
+        date(2024, 7, 1), date(2024, 7, 5),
+    )
+
+    filled = run_daily(engine, window_tree, date(2024, 7, 5), macro_runner=_no_macro)
+    again = run_daily(engine, window_tree, date(2024, 7, 5), macro_runner=_no_macro)
+
+    assert (filled.date_from, filled.date_to, filled.counts.store) == (
+        date(2024, 7, 1), date(2024, 7, 5), 40,
+    )
+    assert again.status == "succeeded" and again.counts.store == 0
+    assert again.date_from is None and "up to date" in (again.detail or "")
+    assert pending_dates(engine, date(2024, 7, 5)) == []
+    assert_database_equals_canonical(engine, WINDOW_START, date(2024, 7, 5))
+
+
+def test_run_daily_reads_only_its_own_dates_from_a_folder_holding_others(
+    engine, tmp_path,
+):
+    """A sim run writes its anchor, the six days before it and the date a
+    year earlier. run-daily loads only the missing business dates, takes
+    history from the database, and is not upset by the other folders:
+    here a year-ago folder, later dates, and a broken folder past --through."""
+    root = write_tree(tmp_path / "output", date_range(WINDOW_START, date(2024, 1, 31)))
+    canonical_tree.write_day(root, date(2025, 1, 10))
+    for d in date_range(date(2024, 2, 1), date(2024, 2, 7)):
+        canonical_tree.write_day(root, d)
+    broken = root / "daily" / "2024" / "02" / "07" / "store_summary.csv"
+    broken.write_text("garbage\n")
+    backfill(engine, root, WINDOW_START, date(2024, 1, 31), macro_runner=_no_macro)
+    # Remove the batch's own folders: history must come from the database.
+    for d in date_range(date(2024, 1, 2), date(2024, 1, 31)):
+        shutil.rmtree(root / "daily" / f"{d:%Y}" / f"{d:%m}" / f"{d:%d}")
+
+    outcome = run_daily(engine, root, date(2024, 2, 6), macro_runner=_no_macro)
+
+    assert outcome.status == "succeeded"
+    assert (outcome.date_from, outcome.date_to) == (date(2024, 2, 1), date(2024, 2, 6))
+    assert _scalar(engine, "SELECT max(date) FROM grocery.store_daily_metrics") == date(2024, 2, 6)
+    assert _scalar(
+        engine, "SELECT count(*) FROM grocery.store_daily_metrics WHERE date > :d",
+        d=date(2024, 2, 6),
+    ) == 0
+    assert_database_equals_canonical(engine, WINDOW_START, date(2024, 2, 6))
+
+
+def test_run_daily_stops_at_a_missing_date_and_keeps_the_dates_before_it(engine, tmp_path):
+    root = write_tree(tmp_path / "output", date_range(WINDOW_START, date(2024, 1, 12)))
+    backfill(engine, root, WINDOW_START, date(2024, 1, 10), macro_runner=_no_macro)
+
+    outcome = run_daily(engine, root, date(2024, 1, 14), macro_runner=_no_macro)
+
+    assert outcome.status == "failed"
+    assert (outcome.date_from, outcome.date_to) == (date(2024, 1, 11), date(2024, 1, 12))
+    assert "stopped at 2024-01-13" in (outcome.detail or "")
+    assert "no folder for a requested date" in (outcome.detail or "")
+    assert _scalar(engine, "SELECT max(date) FROM grocery.store_daily_metrics") == date(
+        2024, 1, 12,
+    )
+
+
+def test_run_daily_on_an_empty_database_is_refused(engine, window_tree):
+    outcome = run_daily(engine, window_tree, date(2024, 1, 5), macro_runner=_no_macro)
+    assert outcome.status == "failed"
+    assert "load-canonical or backfill first" in (outcome.detail or "")
+
+
+@pytest.mark.parametrize("start, end, message", [
+    (date(2024, 1, 20), date(2024, 1, 21), "hole after the last loaded date"),
+    (date(2023, 12, 31), date(2024, 1, 2), "starts before the first loaded date"),
+])
+def test_backfill_refuses_a_range_that_breaks_the_history(
+    engine, window_tree, start, end, message,
+):
+    backfill(engine, window_tree, WINDOW_START, date(2024, 1, 10), macro_runner=_no_macro)
+    outcome = backfill(engine, window_tree, start, end, macro_runner=_no_macro)
+    assert outcome.status == "failed" and message in (outcome.detail or "")
+
+
+def test_macro_status_is_recorded_without_failing_the_grocery_load(engine, window_tree):
+    backfill(engine, window_tree, WINDOW_START, date(2024, 1, 5), macro_runner=_no_macro)
+    outcome = run_daily(
+        engine, window_tree, date(2024, 1, 6), with_macro=True, macro_runner=lambda: "failed",
+    )
+    assert outcome.status == "succeeded"
+    assert _last_run(engine)["macro_status"] == "failed"
+
+
+def test_cli_run_daily_exit_codes_and_pending_dates(engine, window_tree, monkeypatch, capsys):
+    url = engine.url.render_as_string(hide_password=False)
+    monkeypatch.setenv("DATABASE_URL", url)
+    assert main(["pending-dates", "--through", "2024-01-03"]) == 1
+    assert main([
+        "backfill", "--sim-output-root", str(window_tree),
+        "--start", "2024-01-01", "--end", "2024-01-02",
+    ]) == 0
+    capsys.readouterr()
+    assert main(["pending-dates", "--through", "2024-01-05"]) == 0
+    assert json.loads(capsys.readouterr().out) == {
+        "start": "2024-01-03", "end": "2024-01-05", "days": 3,
+    }
+    assert main([
+        "run-daily", "--sim-output-root", str(window_tree), "--through", "2024-01-05",
+    ]) == 0
+    assert main([
+        "run-daily", "--sim-output-root", str(window_tree / "missing"),
+        "--through", "2024-01-06",
+    ]) == 1
+    assert _last_run(engine)["status"] == "failed"
+
+
+def test_yesterday_is_taken_in_america_chicago():
+    from datetime import datetime, timezone
+
+    # 03:00 UTC on 2026-12-02 is still 2026-12-01 in Chicago.
+    assert yesterday_in_business_timezone(
+        datetime(2026, 12, 2, 3, 0, tzinfo=timezone.utc),
+    ) == date(2026, 11, 30)
+    assert yesterday_in_business_timezone(
+        datetime(2026, 12, 2, 7, 0, tzinfo=timezone.utc),
+    ) == date(2026, 12, 1)
+
+
+# --- Run bookkeeping when a run dies -----------------------------------------
+# The API reports the latest ops.pipeline_runs row as "last run", so a row
+# must never stay at running after its process has gone.
+
+
+def test_an_interrupt_mid_run_closes_the_row_with_what_was_committed(
+    engine, window_tree, monkeypatch,
+):
+    backfill(engine, window_tree, WINDOW_START, date(2024, 1, 5), macro_runner=_no_macro)
+    real_load = grocery_load.load_sim_range
+    calls = []
+
+    def load_then_interrupt(*args, **kwargs):
+        calls.append(args[3])
+        if len(calls) == 2:
+            raise KeyboardInterrupt
+        return real_load(*args, **kwargs)
+
+    monkeypatch.setattr("src.grocery_cli.load_sim_range", load_then_interrupt)
+    with pytest.raises(KeyboardInterrupt):
+        run_daily(engine, window_tree, date(2024, 1, 9), macro_runner=_no_macro)
+
+    run = _last_run(engine)
+    assert run["status"] == "failed" and run["finished_at"] is not None
+    assert "KeyboardInterrupt" in run["detail"]
+    assert (run["business_date_from"], run["business_date_to"]) == (
+        date(2024, 1, 6), date(2024, 1, 6),
+    )
+    assert run["rows_store"] == 8
+
+
+def test_an_unexpected_error_closes_the_row_and_is_raised(engine, window_tree, tmp_path):
+    backfill(engine, window_tree, WINDOW_START, date(2024, 1, 2), macro_runner=_no_macro)
+    with pytest.raises(FileNotFoundError):
+        run_daily(
+            engine, window_tree, date(2024, 1, 3),
+            rules_path=tmp_path / "missing.yaml", macro_runner=_no_macro,
+        )
+    run = _last_run(engine)
+    assert run["status"] == "failed" and "FileNotFoundError" in run["detail"]
+
+
+def test_a_row_left_running_by_a_dead_process_is_closed_as_abandoned(engine, window_tree):
+    with engine.begin() as conn:
+        dead = conn.execute(text(
+            "INSERT INTO ops.pipeline_runs (started_at, status) "
+            "VALUES (now() - interval '1 hour', 'running') RETURNING run_id"
+        )).scalar_one()
+
+    outcome = backfill(engine, window_tree, WINDOW_START, date(2024, 1, 2), macro_runner=_no_macro)
+
+    with engine.connect() as conn:
+        row = conn.execute(text(
+            "SELECT status, detail, finished_at FROM ops.pipeline_runs WHERE run_id = :r"
+        ), {"r": dead}).one()
+    assert (row[0], row[1]) == ("failed", "abandoned") and row[2] is not None
+    assert outcome.status == "succeeded"
+
+
+def test_a_second_run_while_one_is_live_is_refused_and_touches_nothing(engine, window_tree):
+    """A live run holds a session lock; a second run must not start, and
+    must not close the live run's row as abandoned."""
+    with engine.connect() as holder:
+        holder.execute(text("SELECT pg_advisory_lock(:k)"), {"k": grocery_load.RUN_LOCK_KEY})
+        live = holder.execute(text(
+            "INSERT INTO ops.pipeline_runs (started_at, status) "
+            "VALUES (now(), 'running') RETURNING run_id"
+        )).scalar_one()
+        holder.commit()
+        with pytest.raises(grocery_load.RunInProgressError):
+            backfill(engine, window_tree, WINDOW_START, date(2024, 1, 2), macro_runner=_no_macro)
+        holder.execute(text("SELECT pg_advisory_unlock(:k)"), {"k": grocery_load.RUN_LOCK_KEY})
+        holder.commit()
+    with engine.connect() as conn:
+        rows = conn.execute(text("SELECT run_id, status FROM ops.pipeline_runs")).fetchall()
+    assert rows == [(live, "running")]
+
+
+def test_cli_exits_1_when_another_run_is_live(engine, window_tree, monkeypatch):
+    monkeypatch.setenv("DATABASE_URL", engine.url.render_as_string(hide_password=False))
+    with engine.connect() as holder:
+        holder.execute(text("SELECT pg_advisory_lock(:k)"), {"k": grocery_load.RUN_LOCK_KEY})
+        code = main([
+            "backfill", "--sim-output-root", str(window_tree),
+            "--start", "2024-01-01", "--end", "2024-01-01",
+        ])
+        holder.execute(text("SELECT pg_advisory_unlock(:k)"), {"k": grocery_load.RUN_LOCK_KEY})
+    assert code == 1
+
+
+# --- Database errors in logs and in the run row --------------------------------
+# A driver error's text names the host and role and can carry kilobytes of
+# SQL and parameters. Logs and ops.pipeline_runs.detail get the error class
+# and SQLSTATE instead.
+
+
+def test_a_dropped_connection_mid_load_is_recorded_without_sql_or_host(
+    engine, window_tree, monkeypatch, capsys,
+):
+    backfill(engine, window_tree, WINDOW_START, date(2024, 1, 2), macro_runner=_no_macro)
+    real_replace = grocery_load.replace_dates
+
+    def drop_connection(conn, *args, **kwargs):
+        conn.execute(text("SELECT pg_terminate_backend(pg_backend_pid())"))
+        return real_replace(conn, *args, **kwargs)
+
+    monkeypatch.setattr(grocery_load, "replace_dates", drop_connection)
+    monkeypatch.setenv("LOG_FORMAT", "json")
+    from src.observability import configure_logging
+
+    configure_logging()
+    outcome = run_daily(engine, window_tree, date(2024, 1, 3), macro_runner=_no_macro)
+
+    assert outcome.status == "failed"
+    detail = _last_run(engine)["detail"]
+    logs = capsys.readouterr().out
+    for text_ in (detail, logs):
+        assert "SELECT" not in text_ and "INSERT" not in text_
+        assert "localhost" not in text_ and 'user "' not in text_
+    assert "OperationalError" in detail and len(detail) <= grocery_load.DETAIL_MAX_CHARS
+    assert "sqlstate" in logs
+
+
+def test_a_bad_host_is_reported_without_the_host_or_the_role(monkeypatch, capsys):
+    monkeypatch.setenv(
+        "DATABASE_URL", "postgresql://secret_role:pw@no-such-host.invalid:5432/app_db",
+    )
+    monkeypatch.setenv("LOG_FORMAT", "json")
+    assert main(["pending-dates"]) == 1
+    assert main(["run-daily", "--sim-output-root", "x", "--through", "2026-01-01"]) == 1
+    out = capsys.readouterr().out
+    assert "OperationalError" in out
+    for leaked in ("secret_role", "no-such-host", "app_db", "pw@"):
+        assert leaked not in out

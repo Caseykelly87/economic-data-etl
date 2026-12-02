@@ -7,6 +7,68 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- Postgres schema under Alembic (`alembic.ini`, `migrations/`): revision
+  `0001` for the macro warehouse tables, revision `0002` for the
+  `grocery` landing tables (store, department and flag rows with
+  `load_id` and `line_no`, `dim_stores`, `promotions`) and
+  `ops.pipeline_runs`.
+- `src/grocery_cli.py` with `load-canonical`, `backfill`, `run-daily`
+  and `pending-dates`: writes the grocery output to Postgres, one
+  transaction per load or per business date, records every run, and can
+  run the macro refresh afterwards (`--with-macro`) without its failure
+  failing the grocery load.
+- Detection over a date range with the loaded rows as history
+  (`detect_range`), equal to the batch run to the bit.
+- Ranged ingest: the sim tree walkers and data quality rules can read
+  only a given list of dates.
+- `src/db.py`: one `DATABASE_URL` rule for every entry point; the three
+  Postgres spellings run on psycopg2.
+- Warehouse marts `department_summary` and `store_daily_sales`. The API
+  reads only `department_summary`.
+- Dated threshold revisions in the rules config (`revisions`), with one
+  revision effective 2026-01-01 for the regular margin band and the
+  ticket and labor bands, fitted on 2026 sim data. 2024-2025 keeps its
+  bands; the canonical files are unchanged.
+- `derive_thresholds.py --start/--end` and `scripts/report_window_flags.py`
+  for fitting and checking thresholds on a date window.
+- `KS_READ_ROLE` for the warehouse: each `dbt build` grants a read role
+  select on the marts and usage on their schema.
+- Postgres tests for the migrations and the grocery load, including the
+  731-day day-by-day equality with the canonical files
+  (`ETL_FULL_DAILY_TEST=1`), and `docs/database.md`.
+
+### Changed
+- The warehouse runs on Postgres over the landing tables
+  (`warehouse/run_dbt.py`, schemas `grocery_staging` and `marts`); the
+  DuckDB target and its file sources are gone. `requirements-warehouse.txt`
+  pins dbt-postgres.
+- `requirements.txt` holds only runtime pins; test and lint tools are in
+  `requirements-dev.txt`.
+- `by_anomaly_type` in the evaluation counts a store-day as matched only
+  when a rule that targets its type fired. The committed
+  `detection_quality.json` is unchanged by this.
+- The rules config must set `zscore_threshold`.
+
+### Fixed
+- A run that ends outside the handled errors (Ctrl-C, a missing file, a
+  cancelled job) closes its `ops.pipeline_runs` row as failed; a row left
+  at `running` by a dead process is closed as `abandoned` by the next run,
+  and a second concurrent run exits 1.
+- Rolling back the first migration no longer drops the macro schemas.
+- Database errors are logged and stored as class and SQLSTATE only, and
+  the run `detail` is capped at 500 characters.
+- Empty FRED and BLS payloads parse to an empty typed frame instead of
+  raising.
+- `upsert_observations` keeps the last row when one batch repeats a key,
+  instead of failing on the primary key.
+- The warehouse trailing-average test resolves its probe days from the
+  data, and the canonical totals test ignores years it does not list.
+- The README's department units figure says it counts the duplicate
+  rows.
+
+## [1.1.0] - 2026-11-29
+
+### Added
 - `warehouse/`: a dbt project on DuckDB that reads the five canonical
   files in place and builds staging views, a store dimension, a fiscal
   calendar, daily store sales with a trailing 28-day average, department

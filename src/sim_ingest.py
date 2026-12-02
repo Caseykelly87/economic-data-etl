@@ -11,9 +11,9 @@ in without any change to downstream ``sim_transform`` or ``sim_cli``.
 from __future__ import annotations
 
 import csv
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
-from typing import Iterator
+from typing import Iterator, Sequence
 
 import pandas as pd
 
@@ -27,8 +27,60 @@ from src.schemas import (
 )
 
 
-def load_store_summaries(root: Path) -> Iterator[StoreSummaryRecord]:
+def date_range(start: date, end: date) -> list[date]:
+    """Every date from ``start`` through ``end``, inclusive."""
+    if end < start:
+        raise ValueError(f"start {start.isoformat()} is after end {end.isoformat()}")
+    return [start + timedelta(days=i) for i in range((end - start).days + 1)]
+
+
+def date_dir(root: Path, d: date) -> Path:
+    """``{root}/daily/YYYY/MM/DD``, the sim's folder for one date."""
+    return Path(root) / "daily" / f"{d:%Y}" / f"{d:%m}" / f"{d:%d}"
+
+
+def _date_dirs(root: Path, dates: Sequence[date] | None) -> list[Path]:
+    """The date folders to read, in date order.
+
+    Without ``dates``, every ``daily/YYYY/MM/DD`` folder in the tree. With
+    ``dates``, exactly those folders: other folders in the tree (the sim's
+    ``run`` also writes the six days before its anchor and the date a year
+    earlier) are not read, and a requested date with no folder raises.
+    """
+    daily_root = Path(root) / "daily"
+    if not daily_root.is_dir():
+        raise ReconciliationError(
+            "sim engine output has no daily/ subtree",
+            path=str(daily_root),
+        )
+    if dates is not None:
+        dirs = []
+        for d in sorted(dates):
+            folder = date_dir(root, d)
+            if not folder.is_dir():
+                raise ReconciliationError(
+                    "sim output has no folder for a requested date",
+                    path=str(folder),
+                    missing_date=d.isoformat(),
+                )
+            dirs.append(folder)
+        return dirs
+
+    date_dirs = sorted(p for p in daily_root.glob("????/??/??") if p.is_dir())
+    if not date_dirs:
+        raise ReconciliationError(
+            "no date directories found under daily/",
+            path=str(daily_root),
+        )
+    return date_dirs
+
+
+def load_store_summaries(
+    root: Path, dates: Sequence[date] | None = None,
+) -> Iterator[StoreSummaryRecord]:
     """Walk ``{root}/daily/{YYYY}/{MM}/{DD}/`` and yield one record per CSV row.
+
+    With ``dates``, only those date folders are read (see :func:`_date_dirs`).
 
     The walker sorts matched paths so yield order is deterministic across
     runs and platforms. Every ``store_summary.csv`` is validated against
@@ -50,28 +102,12 @@ def load_store_summaries(root: Path) -> Iterator[StoreSummaryRecord]:
     ------
     ReconciliationError
         When ``output/daily/`` does not exist, when no date directories
-        are found, or when a walked date directory does not contain
-        ``store_summary.csv``.
+        are found, when a requested date has no folder, or when a walked
+        date directory does not contain ``store_summary.csv``.
     SchemaValidationError
         When a ``store_summary.csv`` is missing a required column.
     """
-    daily_root = Path(root) / "daily"
-    if not daily_root.is_dir():
-        raise ReconciliationError(
-            "sim engine output has no daily/ subtree",
-            path=str(daily_root),
-        )
-
-    date_dirs = sorted(
-        p for p in daily_root.glob("????/??/??") if p.is_dir()
-    )
-    if not date_dirs:
-        raise ReconciliationError(
-            "no date directories found under daily/",
-            path=str(daily_root),
-        )
-
-    for date_dir in date_dirs:
+    for date_dir in _date_dirs(root, dates):
         csv_path = date_dir / "store_summary.csv"
         if not csv_path.is_file():
             raise ReconciliationError(
@@ -81,8 +117,12 @@ def load_store_summaries(root: Path) -> Iterator[StoreSummaryRecord]:
         yield from _read_store_summary(csv_path)
 
 
-def load_department_sales(root: Path) -> Iterator[DepartmentSalesRecord]:
+def load_department_sales(
+    root: Path, dates: Sequence[date] | None = None,
+) -> Iterator[DepartmentSalesRecord]:
     """Walk ``{root}/daily/{YYYY}/{MM}/{DD}/`` and yield department records.
+
+    With ``dates``, only those date folders are read (see :func:`_date_dirs`).
 
     Mirrors :func:`load_store_summaries` but reads ``department_sales.csv``
     from each date directory instead of ``store_summary.csv``. Yield order
@@ -107,29 +147,13 @@ def load_department_sales(root: Path) -> Iterator[DepartmentSalesRecord]:
     ------
     ReconciliationError
         When ``output/daily/`` does not exist, when no date directories
-        are found, or when a walked date directory does not contain
-        ``department_sales.csv``.
+        are found, when a requested date has no folder, or when a walked
+        date directory does not contain ``department_sales.csv``.
     SchemaValidationError
         When a ``department_sales.csv`` is missing a required column or
         contains an unparseable row.
     """
-    daily_root = Path(root) / "daily"
-    if not daily_root.is_dir():
-        raise ReconciliationError(
-            "sim engine output has no daily/ subtree",
-            path=str(daily_root),
-        )
-
-    date_dirs = sorted(
-        p for p in daily_root.glob("????/??/??") if p.is_dir()
-    )
-    if not date_dirs:
-        raise ReconciliationError(
-            "no date directories found under daily/",
-            path=str(daily_root),
-        )
-
-    for date_dir in date_dirs:
+    for date_dir in _date_dirs(root, dates):
         csv_path = date_dir / "department_sales.csv"
         if not csv_path.is_file():
             raise ReconciliationError(

@@ -111,13 +111,14 @@ models:
       margin dollars are each department-day's net sales times its margin
       rate, summed; gross_margin_pct is margin dollars over net sales, so it
       is weighted by sales. Built on deduplicated department rows. Injected
-      margin outliers are included, as they are in the canonical data. The
-      canonical files carry no promotion flag, so this mart does not split
-      promoted from regular sales. Its net sales total $456,705,055.34, and
-      fct_store_daily_sales totals $456,705,957.38. The $902.04 difference
-      is the sim's injected integrity breaches: on those store-days the
-      department rows deliberately do not add up to the store row. On every
-      other store-day the two agree to the cent.
+      margin outliers are included, as they are in the landed data. The
+      department rows carry no promotion flag, so this mart does not split
+      promoted from regular sales. Over the frozen window its net sales
+      total $456,705,055.34, and fct_store_daily_sales totals
+      $456,705,957.38. The $902.04 difference is the sim's injected
+      integrity breaches: on those store-days the department rows
+      deliberately do not add up to the store row. On every other
+      store-day the two agree to the cent.
     data_tests:
       - unique_combination:
           arguments:
@@ -163,7 +164,7 @@ models:
         description: Detection rule.
         data_tests: [not_null]
       - name: rule_group
-        description: scored or unscored, from the training figures in detection_quality.json.
+        description: scored or unscored, from the seed detection_rule_groups.
         data_tests:
           - not_null
           - accepted_values:
@@ -190,3 +191,101 @@ models:
         description: Flags at critical severity.
       - name: max_severity_score
         description: Largest severity score among the flags.
+
+  - name: department_summary
+    description: >
+      Department aggregates for the API. One row per department over the
+      whole loaded department window (period_grain window, period_month
+      null) and one per department and calendar month (period_grain month).
+      Exact duplicate department rows are counted once and the number
+      dropped is reported. Margin is weighted by sales. Values are
+      unrounded double precision; the API rounds money to 2 decimals and
+      ratios to 6.
+    data_tests:
+      - unique_combination:
+          arguments:
+            columns: [period_grain, period_month, department_id]
+    columns:
+      - name: period_grain
+        description: window or month.
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [window, month]
+      - name: period_month
+        description: First day of the calendar month; null on window rows.
+      - name: period_start
+        description: First date the department has a row in the period.
+        data_tests: [not_null]
+      - name: period_end
+        description: Last date the department has a row in the period.
+        data_tests: [not_null]
+      - name: department_id
+        description: Department key.
+        data_tests: [not_null]
+      - name: net_sales
+        description: Net sales, dollars, after dropping exact duplicate rows.
+        data_tests: [not_null]
+      - name: transactions
+        description: Transactions that included the department.
+      - name: units_sold
+        description: Units sold.
+      - name: store_count
+        description: Stores with at least one row for the department in the period.
+      - name: days_with_sales
+        description: Distinct dates with a row; avg_daily_sales is net_sales over this.
+      - name: gross_margin_dollars
+        description: Sum of net_sales times gross_margin_pct.
+      - name: gross_margin_pct
+        description: gross_margin_dollars over net_sales; null when net_sales is 0.
+      - name: revenue_share
+        description: The department's net sales over all departments' net sales in the same period.
+      - name: exact_duplicate_rows_dropped
+        description: Landing rows dropped as exact duplicates for this department and period.
+        data_tests: [not_null]
+
+  - name: store_daily_sales
+    description: >
+      One row per store-day for the API: the landed store figures, the
+      store's name and trade area, and the day's flag counts by severity
+      (0 when none). Values are unrounded.
+    data_tests:
+      - unique_combination:
+          arguments:
+            columns: [date, store_id]
+    columns:
+      - name: date
+        description: Trading day.
+        data_tests: [not_null]
+      - name: store_id
+        description: Store key.
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_store')
+                field: store_id
+      - name: store_name
+        description: Display name.
+        data_tests: [not_null]
+      - name: trade_area_profile
+        description: The store's trade area type.
+      - name: total_sales
+        description: Store net sales, dollars, as landed.
+        data_tests: [not_null]
+      - name: transaction_count
+        description: Customer transactions.
+      - name: avg_basket_size
+        description: Net sales per transaction; null on a day with no transactions.
+      - name: labor_cost_pct
+        description: Labor cost as a fraction of net sales; null on a day with no sales.
+      - name: flag_count
+        description: Flags on the store-day.
+        data_tests: [not_null]
+      - name: info_count
+        description: Flags at info severity.
+      - name: warning_count
+        description: Flags at warning severity.
+      - name: critical_count
+        description: Flags at critical severity.

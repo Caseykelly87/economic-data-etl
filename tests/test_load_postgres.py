@@ -6,9 +6,8 @@ tests cover what only Postgres exercises: ``CREATE SCHEMA``, the
 re-running the load and mart build against data that is already there.
 
 They need a throwaway database named in ``TEST_DATABASE_URL``, for
-example ``postgresql+psycopg2://postgres:postgres@localhost:5432/etl_test``
-(name the driver: the pinned SQLAlchemy reads a bare ``postgresql://`` as
-psycopg 3, which is not installed). Each
+example ``postgresql://postgres:postgres@localhost:5432/etl_test`` (any
+spelling ``src.db.normalise_database_url`` accepts). Each
 test drops and recreates the ``raw``, ``staging`` and ``public_analytics``
 schemas, so the database name must end in ``_test`` or start with
 ``test_``. Without the variable
@@ -17,54 +16,32 @@ every test here is skipped and the default ``pytest`` run stays local.
 
 from __future__ import annotations
 
-import os
 from datetime import date
 
 import pandas as pd
 import pytest
-from sqlalchemy import create_engine, make_url, text
+from sqlalchemy import text
 
 from src import load, marts
+from src.db import create_db_engine
 from src.load import WAREHOUSE_SCHEMAS
-
-ENV_VAR = "TEST_DATABASE_URL"
+from tests.postgres_support import is_test_database_name, url_or_skip
 
 pytestmark = pytest.mark.postgres
-
-
-def _is_test_database_name(database: str) -> bool:
-    """True for names that mark a throwaway database: ``etl_test``,
-    ``economic_test``, ``test_etl``. A name that merely contains "test"
-    (``latest_prod``) does not qualify."""
-    return database.endswith("_test") or database.startswith("test_")
-
-
-def _url_or_skip() -> str:
-    url = os.environ.get(ENV_VAR)
-    if not url:
-        pytest.skip(f"{ENV_VAR} is not set; Postgres integration tests need a database")
-    database = make_url(url).database or ""
-    if not _is_test_database_name(database):
-        pytest.fail(
-            f"{ENV_VAR} points at database {database!r}. These tests drop the "
-            "warehouse schemas, so the database name must end in '_test' or "
-            "start with 'test_'."
-        )
-    return url
 
 
 @pytest.mark.parametrize(
     "database", ["etl_test", "economic_test", "test_etl", "test_economic_data"],
 )
 def test_guard_accepts_throwaway_database_names(database):
-    assert _is_test_database_name(database)
+    assert is_test_database_name(database)
 
 
 @pytest.mark.parametrize(
     "database", ["latest_prod", "contest", "testing", "prod_like", "test", "", "etl_tests"],
 )
 def test_guard_rejects_names_that_only_contain_test(database):
-    assert not _is_test_database_name(database)
+    assert not is_test_database_name(database)
 
 
 def _drop_schemas(engine) -> None:
@@ -75,7 +52,7 @@ def _drop_schemas(engine) -> None:
 
 @pytest.fixture
 def pg_engine():
-    engine = create_engine(_url_or_skip())
+    engine = create_db_engine(url_or_skip())
     _drop_schemas(engine)
     yield engine
     _drop_schemas(engine)

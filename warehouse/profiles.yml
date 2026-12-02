@@ -1,9 +1,16 @@
-# Local DuckDB profile. The database file is a build product: it lives in
-# target/ (git-ignored) unless KS_DUCKDB_PATH points somewhere else.
+# Postgres profile. run_dbt.py fills these variables from DATABASE_URL, so
+# the warehouse reads the same single setting as the rest of the project:
+#   cd warehouse && DATABASE_URL=postgresql://... python run_dbt.py build
 knot_shore_warehouse:
-  target: local
+  target: postgres
   outputs:
-    local:
-      type: duckdb
-      path: "{{ env_var('KS_DUCKDB_PATH', 'target/knot_shore.duckdb') }}"
+    postgres:
+      type: postgres
+      host: "{{ env_var('KS_PG_HOST') }}"
+      port: "{{ env_var('KS_PG_PORT', '5432') | as_number }}"
+      user: "{{ env_var('KS_PG_USER') }}"
+      password: "{{ env_var('KS_PG_PASSWORD', '') }}"
+      dbname: "{{ env_var('KS_PG_DBNAME') }}"
+      sslmode: "{{ env_var('KS_PG_SSLMODE', 'prefer') }}"
+      schema: grocery_staging
       threads: 4

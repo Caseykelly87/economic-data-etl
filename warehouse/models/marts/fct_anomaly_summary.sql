@@ -1,7 +1,8 @@
 -- One row per detection rule, store and calendar month that had at least
 -- one flag: how many store-days fired and how they split by severity.
 -- rule_group says whether the rule is scored against injected anomalies
--- or only counts unlabelled outliers (from detection_quality.json).
+-- or only counts unlabelled outliers (seed detection_rule_groups, the same
+-- split as scripts/evaluate_detection.py).
 with flags as (
 
     select
@@ -16,11 +17,10 @@ with flags as (
 
 rule_groups as (
 
-    select distinct
+    select
         rule_id,
         rule_group
-    from {{ ref('stg_detection_quality') }}
-    where evaluation_set = 'training'
+    from {{ ref('detection_rule_groups') }}
 
 ),
 
@@ -41,15 +41,15 @@ monthly as (
 )
 
 select
-    cast(monthly.rule_id as varchar) as rule_id,
-    cast(rule_groups.rule_group as varchar) as rule_group,
-    cast(monthly.store_id as integer) as store_id,
-    cast(monthly.flag_month as date) as flag_month,
-    cast(monthly.flag_count as bigint) as flag_count,
-    cast(monthly.info_count as bigint) as info_count,
-    cast(monthly.warning_count as bigint) as warning_count,
-    cast(monthly.critical_count as bigint) as critical_count,
-    cast(monthly.max_severity_score as double) as max_severity_score
+    monthly.rule_id,
+    cast(rule_groups.rule_group as text) as rule_group,
+    monthly.store_id,
+    monthly.flag_month,
+    monthly.flag_count,
+    monthly.info_count,
+    monthly.warning_count,
+    monthly.critical_count,
+    monthly.max_severity_score
 from monthly
 left join rule_groups
     on monthly.rule_id = rule_groups.rule_id
