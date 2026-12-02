@@ -301,6 +301,78 @@ def run_all_rules(
     return _flags_to_frame(flags)
 
 
+def detect_range(
+    history_metrics_df: pd.DataFrame,
+    metrics_df: pd.DataFrame,
+    department_metrics_df: pd.DataFrame | None,
+    dim_stores_df: pd.DataFrame,
+    rules_config: dict,
+    *,
+    start: date,
+    end: date,
+    promotions_df: pd.DataFrame | None = None,
+) -> pd.DataFrame:
+    """Flags for the dates ``start`` through ``end``, using earlier store rows.
+
+    ``metrics_df`` and ``department_metrics_df`` hold the range's own
+    rows. ``history_metrics_df`` holds the store rows already loaded
+    before ``start``, which the two look-back rules need: ``yoy_comp``
+    reads the row 364 days back and ``revenue_zscore_28d`` the 28 rows
+    before the day. The department rules judge each store-day on its own
+    rows, so they need no history.
+
+    History has to be every loaded store row before ``start``, not only
+    the last 364 days. pandas computes a rolling mean and deviation with
+    running sums along the whole series, so where the series begins moves
+    the z-score's last few bits, and the flags would no longer equal a
+    batch run over the same data. With the full history they are equal
+    to the bit (``tests/test_detect_range.py``).
+
+    Returns flags for the range only, in the batch order
+    (``date, store_id, rule_id``).
+
+    Raises
+    ------
+    DetectionInputError
+        When a range row falls outside ``start..end``, or when history is
+        not empty and does not run up to the day before ``start``: a hole
+        would shift both look-back windows.
+    """
+    if end < start:
+        raise DetectionInputError(
+            "detection range ends before it starts",
+            start=start.isoformat(), end=end.isoformat(),
+        )
+    frames = [("store", metrics_df)]
+    if department_metrics_df is not None:
+        frames.append(("department", department_metrics_df))
+    for label, frame in frames:
+        if len(frame) and (min(frame["date"]) < start or max(frame["date"]) > end):
+            raise DetectionInputError(
+                f"{label} rows outside the range",
+                start=start.isoformat(), end=end.isoformat(),
+            )
+    history = history_metrics_df[history_metrics_df["date"] < start]
+    if len(history) and max(history["date"]) != start - timedelta(days=1):
+        raise DetectionInputError(
+            "history ends before the day before the range",
+            history_end=max(history["date"]).isoformat(),
+            start=start.isoformat(),
+        )
+
+    combined = pd.concat(
+        [history[list(metrics_df.columns)], metrics_df], ignore_index=True,
+    ).sort_values(["date", "store_id"], kind="mergesort").reset_index(drop=True)
+
+    flags = run_all_rules(
+        combined, dim_stores_df, rules_config,
+        department_metrics_df=department_metrics_df,
+        promotions_df=promotions_df,
+    )
+    in_range = (flags["date"] >= start) & (flags["date"] <= end)
+    return flags[in_range].reset_index(drop=True)
+
+
 def _check_store_profiles_have_bands(
     store_ids: set[int], dim_stores_df: pd.DataFrame, rules_config: dict,
 ) -> None:
