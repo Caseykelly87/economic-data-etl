@@ -141,6 +141,7 @@ _REQUIRED_RULE_KEYS: dict[str, tuple[str, ...]] = {
     "avg_ticket_band": ("bands_by_profile",),
     "transactions_band": ("ratio_lower", "ratio_upper"),
     "yoy_comp": ("ratio_lower", "ratio_upper"),
+    "revenue_zscore_28d": ("zscore_threshold",),
     "gross_margin_band": ("regular", "promotion"),
 }
 _REQUIRED_SUB_BAND_KEYS: dict[str, tuple[str, ...]] = {
@@ -578,7 +579,7 @@ def _revenue_zscore_28d(
     """
     window = int(rule_cfg.get("window_days", 28))
     min_periods = int(rule_cfg.get("min_history_days", 14))
-    threshold = float(rule_cfg.get("zscore_threshold", 2.5))
+    threshold = float(rule_cfg["zscore_threshold"])
 
     if len(enriched) == 0:
         return []
