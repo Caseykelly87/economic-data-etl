@@ -89,7 +89,9 @@ For a range of business dates, `src/grocery_load.py`:
    flags would no longer match the batch run. `dim_stores.csv` and
    `promotions.csv` come from the sim tree. Each row is judged by the
    thresholds in force on its own date (the `revisions` in the rules
-   config), the same as in a batch run.
+   config), the same as in a batch run. A revision dated inside an
+   already loaded window does not change the flags of those dates until
+   they are reloaded with `backfill`.
 4. in one transaction, takes an advisory lock, deletes the range's rows
    from the three daily tables, inserts the new ones, upserts
    `dim_stores` and replaces `promotions`.
@@ -104,7 +106,10 @@ The commands record themselves in `ops.pipeline_runs`. The run row is
 written and closed in its own transactions, so a failed load is
 recorded even though its data rolled back. A command holds a
 session-level advisory lock for its whole run, and a second command
-started meanwhile exits 1 at once (`run_in_progress`). If a run ends any
+started meanwhile exits 1 at once (`run_in_progress`). Because the lock belongs to the
+session, the daily job and the migrations must use a direct (non-pooled)
+connection; behind a transaction-mode pooler the lock would stay on a
+pooled server connection. If a run ends any
 other way (an unexpected exception, Ctrl-C, a cancelled job), its row is
 closed as `failed` with the dates it had committed before the error is
 raised again. If even that cannot happen (the process is killed or the
