@@ -188,8 +188,9 @@ bundled realism fixture, engine commit 3e5769f).
 Net sales: $225,516,853.87 in 2024, $231,189,103.51 in 2025,
 $456,705,957.38 for both years. The department file is 59 rows short of
 8 x 10 x 731 because the sim drops a department on 88 store-days and
-duplicates one on 29. Store transactions total 13,476,137 and
-department units 36,543,939.
+duplicates one on 29. Store transactions total 13,476,137. Department
+units total 36,543,939 counting every row, and 36,529,014 once the 29
+exact duplicate rows are dropped.
 
 ### Detection rules
 
