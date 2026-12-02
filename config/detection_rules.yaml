@@ -114,6 +114,64 @@ rules:
     tolerance: 1.00
     severity_level: warning
 
+# Dated threshold revisions. A row is judged by the thresholds in force
+# on its own business date: dates before a revision's effective_from use
+# the rules block above (or the previous revision), so the 2024-2025
+# window keeps exactly the bands it was fitted and scored with. A
+# revision lists only the rule keys it changes; transactions_band keeps
+# the original ticket centers in every period (src/detect_rules.py).
+revisions:
+  # Why: the sim's realism layer moves price, margin and labor levels with
+  # the economic series in its bundled fixture (real BLS data). From
+  # 2026-01-01 those levels left the 2024-2025 bands:
+  #   - cereals and bakery CPI (ERS_CEREALS) rose 1.34% from 2025-12 to
+  #     2026-01 (361.984 to 366.830). Center-store margin follows it down
+  #     to 0.2598 to 0.2608, under the regular floor of 0.262, so almost
+  #     every clean store-day got a gross_margin_band flag.
+  #   - food-at-home CPI (ERS_FOOD_HOME) rose 1.65% from 2025-12 to 2026-04
+  #     and shelf prices follow it, so baskets sat above avg_ticket_band.
+  #   - average hourly earnings (AVG_WAGES) rose 1.05% over the same months
+  #     and labor share crept above labor_pct_band.
+  # Monitoring clean-day flag rates is what showed it: on seed 42 over
+  # 2026-01-01..2026-11-30, 1,914 clean-day margin flags, 109 ticket and 30
+  # labor, against about 0.4 a month per rule in 2024-2025.
+  # The fixture ends at 2026-04, and later months reuse its last values,
+  # so these levels stay flat after April until the fixture is refreshed.
+  #
+  # Method: the same clean-day 0.1% tail fit as the bands above, on
+  # 2026-01-01..2026-11-30 of the sim's seed-42 output, with 2025 as
+  # history. Reproduce with
+  #   python -m knot_shore init --seed 42 --output out42
+  #   python -m knot_shore backfill --seed 42 --output out42 --start-date 2024-01-01 --days 1065
+  #   python -m src.sim_cli --input-root out42 --output-dir m42
+  #   python scripts/derive_thresholds.py --metrics-dir m42 --sim-output-root out42 \
+  #       --start 2026-01-01 --end 2026-11-30
+  # It uses the sim's injection labels to drop injected store-days, which
+  # real data would not have; the real-world equivalent is a fit on a
+  # trailing window. The window is 11 months, short, and the fit is
+  # checked on seed 43 without refitting (README). The promotion margin
+  # band is not revised: every clean 2026 store-day still fits in it.
+  # Observed (seed 42, 2,518 clean store-days):
+  #   gross_margin_band regular [0.2598, 0.5408] -> [0.259, 0.541]
+  #   avg_ticket_band suburban-family [37.74, 42.96], urban-dense
+  #     [28.14, 31.27], value-market [31.70, 35.78]
+  #   labor_pct_band suburban-family [0.1068, 0.1201], urban-dense
+  #     [0.1182, 0.1320], value-market [0.1222, 0.1382]
+  - effective_from: 2026-01-01
+    rules:
+      gross_margin_band:
+        regular:   { center: 0.4000, half_width: 0.1410 }
+      avg_ticket_band:
+        bands_by_profile:
+          suburban-family: { center: 40.35, band_pct: 0.065 }
+          urban-dense:     { center: 29.71, band_pct: 0.053 }
+          value-market:    { center: 33.74, band_pct: 0.061 }
+      labor_pct_band:
+        bands_by_profile:
+          suburban-family: { center: 0.1135, half_width_pp: 0.0067 }
+          urban-dense:     { center: 0.1251, half_width_pp: 0.0070 }
+          value-market:    { center: 0.1302, half_width_pp: 0.0081 }
+
 severity:
   # severity_score = distance_from_band / band_half_width
   info_max: 1.0

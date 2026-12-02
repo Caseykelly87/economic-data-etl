@@ -159,3 +159,17 @@ def test_revision_dates_must_increase(tmp_path):
     later = dict(MARGIN_REVISION, effective_from=date(2026, 6, 1))
     with pytest.raises(DetectionConfigError, match="increasing"):
         _with_revisions(tmp_path, [later, MARGIN_REVISION])
+
+
+def test_the_shipped_revision_starts_2026_and_leaves_the_fitted_window_alone():
+    cfg = detect_rules.load_rules_config(REAL_RULES)
+    periods = detect_rules.rule_periods(cfg)
+    assert [(p.start, p.end) for p in periods] == [(None, BEFORE), (AFTER, None)]
+    assert periods[0].rules == _base()["rules"]
+    revised = {
+        rule_id for rule_id in detect_rules.REVISABLE_RULE_IDS
+        if periods[1].rules[rule_id] != periods[0].rules[rule_id]
+    }
+    assert revised == {"gross_margin_band", "avg_ticket_band", "labor_pct_band"}
+    assert _margin_flags(cfg, BEFORE, 0.2600).shape[0] == 1
+    assert _margin_flags(cfg, AFTER, 0.2600).empty
