@@ -31,8 +31,9 @@ The Postgres tests run when `TEST_DATABASE_URL` names a throwaway
 database whose name ends in `_test` or starts with `test_`, for example
 `postgresql://postgres:postgres@localhost:5432/etl_test`; they drop and
 recreate every schema the project owns in it. Set
-`ETL_FULL_DAILY_TEST=1` as well to run the 731-day daily-load test, as
-CI does.
+`ETL_FULL_DAILY_TEST=1` as well to run the 731-day daily-load test
+before a change to the load or to detection; CI leaves it out because it
+takes about three minutes under coverage.
 
 A schema change is a new Alembic revision in `migrations/versions/`,
 never an edit to an applied one, with the contract test in

@@ -406,7 +406,7 @@ What CI runs (`.github/workflows/test.yml`, Python 3.12), in two jobs:
 pip install -r requirements-dev.txt
 ruff check src tests scripts migrations warehouse
 mypy
-TEST_DATABASE_URL=postgresql://postgres:postgres@localhost:5432/etl_test ETL_FULL_DAILY_TEST=1 \
+TEST_DATABASE_URL=postgresql://postgres:postgres@localhost:5432/etl_test \
     python -m pytest -q --cov=src --cov-report=term-missing --cov-fail-under=90
 
 # warehouse, in its own environment, against a migrated and loaded database
@@ -421,8 +421,9 @@ real SQL on in-memory SQLite. The Postgres tests (migrations, the macro
 load, the grocery load) are skipped unless `TEST_DATABASE_URL` names a
 database whose name ends in `_test` or starts with `test_`, so a plain
 `pytest` needs no database. `ETL_FULL_DAILY_TEST=1` adds the test that
-loads all 731 days one at a time (about 80 seconds). Docs-only changes do
-not trigger CI. See [__TESTING_NOTES.md](__TESTING_NOTES.md) for how the suite is
+loads all 731 days one at a time (about 80 seconds, about three minutes under
+coverage); CI leaves it out and runs the shorter daily-load test that
+covers both detection look-backs. Docs-only changes do not trigger CI. See [__TESTING_NOTES.md](__TESTING_NOTES.md) for how the suite is
 organised.
 
 ## How this was built
