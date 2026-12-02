@@ -371,6 +371,23 @@ class TestEvaluateDetectionScoring:
         assert report["false_positives"] == 1
         assert report["negative_universe"] == 2
 
+    def test_by_type_recall_counts_only_the_rules_that_target_the_type(self):
+        """An integrity breach caught only by department_coverage (whose
+        targets are missing and duplicated departments) is not a match for
+        integrity_breach. Global recall still counts any scored rule."""
+        _, report = self._score(
+            flag_rows=[
+                ("2024-01-01", 1, "department_coverage"),
+                ("2024-01-01", 2, "department_reconciliation"),
+            ],
+            metric_pairs=[("2024-01-01", 1), ("2024-01-01", 2)],
+            log_rows=[("2024-01-01", 1, "integrity_breach"),
+                      ("2024-01-01", 2, "integrity_breach")],
+        )
+        breach = report["by_anomaly_type"]["integrity_breach"]
+        assert (breach["injected"], breach["matched"], breach["recall"]) == (2, 1, 0.5)
+        assert report["global"]["matched_pairs"] == 2
+
     def test_value_rule_flags_are_counted_but_never_scored(self):
         """A value rule landing on an injected day must not raise the
         scored recall, and its clean-day flags must not raise the scored
