@@ -6,6 +6,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-11-29
+
 ### Added
 - `warehouse/`: a dbt project on DuckDB that reads the five canonical
   files in place and builds staging views, a store dimension, a fiscal
