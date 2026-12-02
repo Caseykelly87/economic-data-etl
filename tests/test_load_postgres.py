@@ -6,9 +6,8 @@ tests cover what only Postgres exercises: ``CREATE SCHEMA``, the
 re-running the load and mart build against data that is already there.
 
 They need a throwaway database named in ``TEST_DATABASE_URL``, for
-example ``postgresql+psycopg2://postgres:postgres@localhost:5432/etl_test``
-(name the driver: the pinned SQLAlchemy reads a bare ``postgresql://`` as
-psycopg 3, which is not installed). Each
+example ``postgresql://postgres:postgres@localhost:5432/etl_test`` (any
+spelling ``src.db.normalise_database_url`` accepts). Each
 test drops and recreates the ``raw``, ``staging`` and ``public_analytics``
 schemas, so the database name must end in ``_test`` or start with
 ``test_``. Without the variable
@@ -22,9 +21,10 @@ from datetime import date
 
 import pandas as pd
 import pytest
-from sqlalchemy import create_engine, make_url, text
+from sqlalchemy import make_url, text
 
 from src import load, marts
+from src.db import create_db_engine, normalise_database_url
 from src.load import WAREHOUSE_SCHEMAS
 
 ENV_VAR = "TEST_DATABASE_URL"
@@ -43,6 +43,7 @@ def _url_or_skip() -> str:
     url = os.environ.get(ENV_VAR)
     if not url:
         pytest.skip(f"{ENV_VAR} is not set; Postgres integration tests need a database")
+    url = normalise_database_url(url)
     database = make_url(url).database or ""
     if not _is_test_database_name(database):
         pytest.fail(
@@ -75,7 +76,7 @@ def _drop_schemas(engine) -> None:
 
 @pytest.fixture
 def pg_engine():
-    engine = create_engine(_url_or_skip())
+    engine = create_db_engine(_url_or_skip())
     _drop_schemas(engine)
     yield engine
     _drop_schemas(engine)
