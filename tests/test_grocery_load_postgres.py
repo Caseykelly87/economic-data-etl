@@ -359,3 +359,93 @@ def test_yesterday_is_taken_in_america_chicago():
     assert yesterday_in_business_timezone(
         datetime(2026, 12, 2, 7, 0, tzinfo=timezone.utc),
     ) == date(2026, 12, 1)
+
+
+# --- Run bookkeeping when a run dies -----------------------------------------
+# The API reports the latest ops.pipeline_runs row as "last run", so a row
+# must never stay at running after its process has gone.
+
+
+def test_an_interrupt_mid_run_closes_the_row_with_what_was_committed(
+    engine, window_tree, monkeypatch,
+):
+    backfill(engine, window_tree, WINDOW_START, date(2024, 1, 5), macro_runner=_no_macro)
+    real_load = grocery_load.load_sim_range
+    calls = []
+
+    def load_then_interrupt(*args, **kwargs):
+        calls.append(args[3])
+        if len(calls) == 2:
+            raise KeyboardInterrupt
+        return real_load(*args, **kwargs)
+
+    monkeypatch.setattr("src.grocery_cli.load_sim_range", load_then_interrupt)
+    with pytest.raises(KeyboardInterrupt):
+        run_daily(engine, window_tree, date(2024, 1, 9), macro_runner=_no_macro)
+
+    run = _last_run(engine)
+    assert run["status"] == "failed" and run["finished_at"] is not None
+    assert "KeyboardInterrupt" in run["detail"]
+    assert (run["business_date_from"], run["business_date_to"]) == (
+        date(2024, 1, 6), date(2024, 1, 6),
+    )
+    assert run["rows_store"] == 8
+
+
+def test_an_unexpected_error_closes_the_row_and_is_raised(engine, window_tree, tmp_path):
+    backfill(engine, window_tree, WINDOW_START, date(2024, 1, 2), macro_runner=_no_macro)
+    with pytest.raises(FileNotFoundError):
+        run_daily(
+            engine, window_tree, date(2024, 1, 3),
+            rules_path=tmp_path / "missing.yaml", macro_runner=_no_macro,
+        )
+    run = _last_run(engine)
+    assert run["status"] == "failed" and "FileNotFoundError" in run["detail"]
+
+
+def test_a_row_left_running_by_a_dead_process_is_closed_as_abandoned(engine, window_tree):
+    with engine.begin() as conn:
+        dead = conn.execute(text(
+            "INSERT INTO ops.pipeline_runs (started_at, status) "
+            "VALUES (now() - interval '1 hour', 'running') RETURNING run_id"
+        )).scalar_one()
+
+    outcome = backfill(engine, window_tree, WINDOW_START, date(2024, 1, 2), macro_runner=_no_macro)
+
+    with engine.connect() as conn:
+        row = conn.execute(text(
+            "SELECT status, detail, finished_at FROM ops.pipeline_runs WHERE run_id = :r"
+        ), {"r": dead}).one()
+    assert (row[0], row[1]) == ("failed", "abandoned") and row[2] is not None
+    assert outcome.status == "succeeded"
+
+
+def test_a_second_run_while_one_is_live_is_refused_and_touches_nothing(engine, window_tree):
+    """A live run holds a session lock; a second run must not start, and
+    must not close the live run's row as abandoned."""
+    with engine.connect() as holder:
+        holder.execute(text("SELECT pg_advisory_lock(:k)"), {"k": grocery_load.RUN_LOCK_KEY})
+        live = holder.execute(text(
+            "INSERT INTO ops.pipeline_runs (started_at, status) "
+            "VALUES (now(), 'running') RETURNING run_id"
+        )).scalar_one()
+        holder.commit()
+        with pytest.raises(grocery_load.RunInProgressError):
+            backfill(engine, window_tree, WINDOW_START, date(2024, 1, 2), macro_runner=_no_macro)
+        holder.execute(text("SELECT pg_advisory_unlock(:k)"), {"k": grocery_load.RUN_LOCK_KEY})
+        holder.commit()
+    with engine.connect() as conn:
+        rows = conn.execute(text("SELECT run_id, status FROM ops.pipeline_runs")).fetchall()
+    assert rows == [(live, "running")]
+
+
+def test_cli_exits_1_when_another_run_is_live(engine, window_tree, monkeypatch):
+    monkeypatch.setenv("DATABASE_URL", engine.url.render_as_string(hide_password=False))
+    with engine.connect() as holder:
+        holder.execute(text("SELECT pg_advisory_lock(:k)"), {"k": grocery_load.RUN_LOCK_KEY})
+        code = main([
+            "backfill", "--sim-output-root", str(window_tree),
+            "--start", "2024-01-01", "--end", "2024-01-01",
+        ])
+        holder.execute(text("SELECT pg_advisory_unlock(:k)"), {"k": grocery_load.RUN_LOCK_KEY})
+    assert code == 1

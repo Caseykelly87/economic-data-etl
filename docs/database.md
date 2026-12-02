@@ -29,12 +29,12 @@ following.
 | Column | Type | Meaning |
 |---|---|---|
 | `run_id` | bigserial, primary key | Also the `load_id` on every row the run wrote |
-| `started_at`, `finished_at` | timestamptz | `finished_at` is null while the run is going |
-| `status` | text | `running`, `succeeded` or `failed` |
+| `started_at`, `finished_at` | timestamptz | `finished_at` is null only while the run is going |
+| `status` | text | `running` while the command runs, then `succeeded` or `failed` |
 | `business_date_from`, `business_date_to` | date | Dates the run committed; null when it loaded none |
 | `rows_store`, `rows_department`, `rows_flags` | integer | Rows the run wrote |
 | `macro_status` | text | `succeeded`, `failed` or `skipped` |
-| `detail` | text | Why it failed, or a note such as "up to date through 2026-12-01" |
+| `detail` | text | Why it failed (`interrupted by KeyboardInterrupt`, `abandoned`, an error), or a note such as "up to date through 2026-12-01" |
 
 `grocery` landing tables:
 
@@ -99,7 +99,15 @@ not re-detected, which matters only if the replaced values differ.
 
 The commands record themselves in `ops.pipeline_runs`. The run row is
 written and closed in its own transactions, so a failed load is
-recorded even though its data rolled back.
+recorded even though its data rolled back. A command holds a
+session-level advisory lock for its whole run, and a second command
+started meanwhile exits 1 at once (`run_in_progress`). If a run ends any
+other way (an unexpected exception, Ctrl-C, a cancelled job), its row is
+closed as `failed` with the dates it had committed before the error is
+raised again. If even that cannot happen (the process is killed or the
+database is gone), the row stays `running` until the next command, which
+holds the lock and so knows the owner is dead, closes it as `failed`
+with detail `abandoned`.
 
 ## Commands
 
@@ -133,8 +141,8 @@ python -m src.grocery_cli pending-dates [--through YYYY-MM-DD]
   `skipped`.
 
 Exit codes: 0 success, 1 a pipeline or database error (one
-`grocery_load_failed`, `pending_dates_failed`, `database_config_failed`
-or `run_bookkeeping_failed` log event names it), 2 a usage error. Logs
+`grocery_load_failed`, `pending_dates_failed`, `database_config_failed`,
+`run_in_progress` or `run_bookkeeping_failed` log event names it), 2 a usage error. Logs
 are structlog lines, JSON when stdout is not a terminal; `run_finished`
 carries the run id, status and row counts.
 

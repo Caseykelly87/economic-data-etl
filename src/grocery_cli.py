@@ -27,8 +27,9 @@ Exit codes
 0
     Success, including "nothing to load".
 1
-    A pipeline or database error; one ``*_failed`` log event names it.
-    Dates committed before the failure stay loaded.
+    A pipeline or database error, or another load already running; one
+    log event names it. Dates committed before the failure stay loaded.
+    Any other exception closes the run row as failed and is raised.
 2
     Usage error (argparse).
 """
@@ -55,10 +56,12 @@ from src.detect_rules import load_rules_config
 from src.exceptions import DatabaseLoadError, DetectionError, SimIngestError
 from src.grocery_load import (
     LoadCounts,
+    RunInProgressError,
     finish_run,
     load_canonical,
     load_sim_range,
     loaded_date_bounds,
+    run_lock,
     start_run,
 )
 from src.observability import configure_logging
@@ -139,39 +142,50 @@ def run_macro_refresh() -> str:
 
 def _run(
     engine: Engine,
-    work: Callable[[int], WorkResult],
+    work: Callable[[int, WorkResult], None],
     *,
     with_macro: bool,
     macro_runner: Callable[[], str],
 ) -> RunOutcome:
     """Record a run around ``work`` and close it with its outcome.
 
-    ``work`` gets the run id and writes its rows. A load error, raised or
-    returned, marks the run failed with the error in ``detail``; the
-    macro refresh still runs when asked, and its outcome never changes
-    the run's grocery status.
+    ``work`` gets the run id and a :class:`WorkResult` it fills in as it
+    commits. A load error, raised or set on the result, marks the run
+    failed with the error in ``detail``; the macro refresh still runs
+    when asked, and its outcome never changes the run's grocery status.
+    Anything else that ends the run (an unexpected exception, Ctrl-C, a
+    cancelled job) also closes the row as failed, with the dates already
+    committed, and is then raised again. The whole run holds the run
+    lock, so a second command started meanwhile stops at once.
     """
-    run_id = start_run(engine)
-    log.info("run_started", run_id=run_id)
-    try:
-        result = work(run_id)
-    except LOAD_ERRORS as exc:
-        result = WorkResult(error=exc)
-    status = "succeeded"
-    detail = result.detail
-    if result.error is not None:
-        status = "failed"
-        message = f"{type(result.error).__name__}: {result.error}"
-        detail = f"{detail}: {message}" if detail else message
-        log.error(
-            "grocery_load_failed", run_id=run_id,
-            error=str(result.error), error_type=type(result.error).__name__,
+    with run_lock(engine):
+        run_id = start_run(engine)
+        log.info("run_started", run_id=run_id)
+        result = WorkResult()
+        try:
+            try:
+                work(run_id, result)
+            except LOAD_ERRORS as exc:
+                result.error = exc
+        except BaseException as exc:
+            _close_interrupted_run(engine, run_id, result, exc)
+            raise
+        status = "succeeded"
+        detail = result.detail
+        if result.error is not None:
+            status = "failed"
+            message = f"{type(result.error).__name__}: {result.error}"
+            detail = f"{detail}: {message}" if detail else message
+            log.error(
+                "grocery_load_failed", run_id=run_id,
+                error=str(result.error), error_type=type(result.error).__name__,
+            )
+        macro_status = macro_runner() if with_macro else "skipped"
+        finish_run(
+            engine, run_id, status=status, date_from=result.date_from,
+            date_to=result.date_to, counts=result.counts, macro_status=macro_status,
+            detail=detail,
         )
-    macro_status = macro_runner() if with_macro else "skipped"
-    finish_run(
-        engine, run_id, status=status, date_from=result.date_from, date_to=result.date_to,
-        counts=result.counts, macro_status=macro_status, detail=detail,
-    )
     counts = result.counts
     log.info(
         "run_finished", run_id=run_id, status=status, macro_status=macro_status,
@@ -180,6 +194,26 @@ def _run(
         rows_store=counts.store, rows_department=counts.department, rows_flags=counts.flags,
     )
     return RunOutcome(run_id, status, result.date_from, result.date_to, counts, detail)
+
+
+def _close_interrupted_run(
+    engine: Engine, run_id: int, result: WorkResult, exc: BaseException,
+) -> None:
+    """Best effort: mark the run failed on the way out of an unexpected end.
+
+    If the database cannot be reached either, the row stays ``running``
+    and the next run closes it as ``abandoned``.
+    """
+    detail = f"interrupted by {type(exc).__name__}"
+    log.error("run_interrupted", run_id=run_id, error_type=type(exc).__name__)
+    try:
+        finish_run(
+            engine, run_id, status="failed", date_from=result.date_from,
+            date_to=result.date_to, counts=result.counts, macro_status="skipped",
+            detail=detail,
+        )
+    except Exception as close_exc:  # noqa: BLE001 - the original error is what matters
+        log.error("run_close_failed", run_id=run_id, error_type=type(close_exc).__name__)
 
 
 def run_daily(
@@ -195,22 +229,21 @@ def run_daily(
     transaction per date, stopping at the first failure. Dates committed
     before the failure stay loaded and are recorded in the run row."""
 
-    def work(run_id: int) -> WorkResult:
+    def work(run_id: int, result: WorkResult) -> None:
         rules = load_rules_config(rules_path)
         dates = pending_dates(engine, through)
         if not dates:
-            return WorkResult(detail=f"up to date through {through.isoformat()}")
-        result = WorkResult()
+            result.detail = f"up to date through {through.isoformat()}"
+            return
         for d in dates:
             try:
                 result.counts += load_sim_range(engine, run_id, sim_output_root, d, d, rules)
             except LOAD_ERRORS as exc:
                 result.detail = f"stopped at {d.isoformat()}"
                 result.error = exc
-                return result
+                return
             result.date_from = result.date_from or d
             result.date_to = d
-        return result
 
     return _run(engine, work, with_macro=with_macro, macro_runner=macro_runner)
 
@@ -227,10 +260,10 @@ def backfill(
 ) -> RunOutcome:
     """Load ``start..end`` from a sim output tree in one transaction."""
 
-    def work(run_id: int) -> WorkResult:
+    def work(run_id: int, result: WorkResult) -> None:
         rules = load_rules_config(rules_path)
-        counts = load_sim_range(engine, run_id, sim_output_root, start, end, rules)
-        return WorkResult(start, end, counts)
+        result.counts = load_sim_range(engine, run_id, sim_output_root, start, end, rules)
+        result.date_from, result.date_to = start, end
 
     return _run(engine, work, with_macro=with_macro, macro_runner=macro_runner)
 
@@ -244,9 +277,11 @@ def load_canonical_files(
 ) -> RunOutcome:
     """Load the committed canonical files in one transaction."""
 
-    def work(run_id: int) -> WorkResult:
-        start, end, counts = load_canonical(engine, run_id, canonical_dir)
-        return WorkResult(start, end, counts, detail="canonical files")
+    def work(run_id: int, result: WorkResult) -> None:
+        result.date_from, result.date_to, result.counts = load_canonical(
+            engine, run_id, canonical_dir,
+        )
+        result.detail = "canonical files"
 
     return _run(engine, work, with_macro=with_macro, macro_runner=macro_runner)
 
@@ -355,6 +390,9 @@ def main(argv: list[str] | None = None) -> int:
                     engine, args.sim_output_root, through,
                     rules_path=args.rules_path, with_macro=args.with_macro,
                 )
+        except RunInProgressError:
+            log.error("run_in_progress", detail="another grocery load holds the run lock")
+            return 1
         except SQLAlchemyError as exc:
             # The run row itself could not be written (database down,
             # migrations not applied).

@@ -24,10 +24,11 @@ loads cannot interleave their deletes and inserts for the same date.
 from __future__ import annotations
 
 import math
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
 import pandas as pd
 import structlog
@@ -68,6 +69,13 @@ log = structlog.get_logger(__name__)
 # One key for every grocery load; pg_advisory_xact_lock holds it until
 # the transaction ends.
 ADVISORY_LOCK_KEY = 0x4B534752  # "KSGR" in ASCII
+# Held for the whole of a command run (session level), so a row still at
+# 'running' while nobody holds it belongs to a process that died.
+RUN_LOCK_KEY = 0x4B535255  # "KSRU" in ASCII
+
+
+class RunInProgressError(DatabaseLoadError):
+    """Another grocery load command holds the run lock."""
 
 _metadata = MetaData()
 
@@ -132,9 +140,49 @@ class LoadCounts:
 # ---------------------------------------------------------------------------
 
 
+@contextmanager
+def run_lock(engine: Engine) -> Iterator[None]:
+    """Hold the session-level run lock for the duration of a command.
+
+    Raises :class:`RunInProgressError` at once when another command holds
+    it. The lock is released when the block exits, and Postgres releases
+    it by itself if the process dies.
+    """
+    conn = engine.connect()
+    try:
+        got = conn.execute(
+            text("SELECT pg_try_advisory_lock(:key)"), {"key": RUN_LOCK_KEY},
+        ).scalar_one()
+        conn.commit()
+        if not got:
+            raise RunInProgressError("another grocery load is running")
+        try:
+            yield
+        finally:
+            try:
+                conn.execute(text("SELECT pg_advisory_unlock(:key)"), {"key": RUN_LOCK_KEY})
+                conn.commit()
+            except Exception:  # noqa: BLE001 - closing the connection releases it too
+                pass
+    finally:
+        conn.close()
+
+
 def start_run(engine: Engine) -> int:
-    """Insert a ``running`` row in ``ops.pipeline_runs`` and return its id."""
+    """Insert a ``running`` row in ``ops.pipeline_runs`` and return its id.
+
+    Call it while holding :func:`run_lock`. Any row still at ``running``
+    then belongs to a process that died without closing it, so it is
+    closed first as ``failed`` with detail ``abandoned``.
+    """
     with engine.begin() as conn:
+        conn.execute(
+            text(
+                "UPDATE ops.pipeline_runs SET status = 'failed', finished_at = :now, "
+                "detail = 'abandoned' WHERE status = 'running'"
+            ),
+            {"now": datetime.now(timezone.utc)},
+        )
         run_id = conn.execute(
             text(
                 "INSERT INTO ops.pipeline_runs (started_at, status) "
