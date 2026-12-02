@@ -21,7 +21,7 @@ its own `data:` commit.
 Run what CI runs before opening a pull request (Python 3.12):
 
 ```bash
-pip install -r requirements.txt
+pip install -r requirements-dev.txt
 ruff check src tests scripts
 mypy
 python -m pytest -q --cov=src --cov-report=term-missing --cov-fail-under=90

@@ -1,0 +1,20 @@
+# Test, lint and type-check tools, on top of the runtime pins.
+#   pip install -r requirements-dev.txt
+-r requirements.txt
+
+pytest==9.2.0
+pytest-cov==7.1.0
+coverage==7.17.5
+iniconfig==2.3.1
+packaging==26.4
+pluggy==1.7.0
+Pygments==2.21.0
+ruff==0.17.6
+mypy==2.4.1
+mypy_extensions==1.2.0
+ast_serialize==0.13.1
+librt==0.17.0
+pathspec==1.1.1
+pandas-stubs==3.1.0.261029
+types-PyYAML==6.0.12.20261122
+types-requests==2.33.0.20261030

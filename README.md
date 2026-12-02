@@ -33,12 +33,14 @@ Details (module map, column contracts, warehouse tables) are in
 
 ## Quick start
 
-Python 3.12. Dependencies are pinned in `requirements.txt`.
+Python 3.12. Runtime dependencies are pinned in `requirements.txt`; the
+test, lint and type-check tools are in `requirements-dev.txt`, which
+includes the runtime file.
 
 ```bash
 python -m venv .venv
 source .venv/bin/activate          # Windows: .venv\Scripts\activate
-pip install -r requirements.txt
+pip install -r requirements-dev.txt   # or requirements.txt to only run the pipeline
 ```
 
 ### Grocery pipeline
@@ -378,7 +380,7 @@ What CI runs (`.github/workflows/test.yml`, Python 3.12), in two jobs:
 
 ```bash
 # tests, with a postgres:16 service container
-pip install -r requirements.txt
+pip install -r requirements-dev.txt
 ruff check src tests scripts
 mypy
 TEST_DATABASE_URL=postgresql+psycopg2://postgres:postgres@localhost:5432/etl_test \
