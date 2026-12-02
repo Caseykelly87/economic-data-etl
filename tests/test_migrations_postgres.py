@@ -1,0 +1,186 @@
+"""The Alembic migrations create exactly the database contract.
+
+The API and the platform check read these tables, so the column names,
+types, order and nullability are pinned here against
+``information_schema``, not against the migration code.
+"""
+
+from __future__ import annotations
+
+import pytest
+from sqlalchemy import text
+
+from src.db import create_db_engine
+from src.migrate import downgrade_database, upgrade_database
+from tests.postgres_support import reset_database, url_or_skip
+
+pytestmark = pytest.mark.postgres
+
+D, INT, B, F, T = "date", "integer", "bigint", "double precision", "text"
+
+CONTRACT: dict[str, list[tuple[str, str, bool]]] = {
+    "grocery.store_daily_metrics": [
+        ("date", D, False), ("store_id", INT, False), ("total_sales", F, False),
+        ("transaction_count", INT, False), ("avg_basket_size", F, True),
+        ("labor_cost_pct", F, True), ("load_id", B, False), ("line_no", INT, False),
+    ],
+    "grocery.department_daily_metrics": [
+        ("date", D, False), ("store_id", INT, False), ("department_id", INT, False),
+        ("net_sales", F, False), ("transactions", INT, False), ("units_sold", INT, False),
+        ("gross_margin_pct", F, False), ("load_id", B, False), ("line_no", INT, False),
+    ],
+    "grocery.anomaly_flags": [
+        ("date", D, False), ("store_id", INT, False), ("rule_id", T, False),
+        ("actual_value", F, False), ("expected_low", F, False),
+        ("expected_high", F, False), ("distance_from_band", F, False),
+        ("severity_score", F, False), ("severity_level", T, False),
+        ("load_id", B, False), ("line_no", INT, False),
+    ],
+    "grocery.dim_stores": [
+        ("store_id", INT, False), ("store_name", T, True), ("address", T, True),
+        ("city", T, True), ("zip", T, True), ("county_fips", T, True),
+        ("trade_area_profile", T, True), ("sqft", INT, True), ("open_date", D, True),
+        ("base_daily_revenue", F, True),
+    ],
+    "grocery.promotions": [
+        ("department_id", INT, False), ("start_date", D, False), ("end_date", D, False),
+        ("load_id", B, False),
+    ],
+    "ops.pipeline_runs": [
+        ("run_id", B, False), ("started_at", "timestamp with time zone", False),
+        ("finished_at", "timestamp with time zone", True), ("status", T, False),
+        ("business_date_from", D, True), ("business_date_to", D, True),
+        ("rows_store", INT, True), ("rows_department", INT, True), ("rows_flags", INT, True),
+        ("macro_status", T, True), ("detail", T, True),
+    ],
+    "raw.fact_economic_observations": [
+        ("series_id", T, False), ("series_name", T, False), ("date", T, False),
+        ("value", F, True), ("source", T, False),
+    ],
+    "raw.dim_series": [
+        ("series_id", T, False), ("series_name", T, False), ("source", T, False),
+    ],
+    "staging.stg_economic_observations": [
+        ("series_id", T, False), ("series_name", T, False),
+        ("observation_date", D, False), ("value", F, True), ("source", T, False),
+    ],
+    "public_analytics.mart_economic_summary": [
+        ("series_id", T, False), ("series_name", T, False), ("source", T, True),
+        ("latest_date", D, True), ("latest_value", F, True),
+    ],
+}
+for _mart in ("mart_inflation", "mart_labor_market", "mart_gdp"):
+    CONTRACT[f"public_analytics.{_mart}"] = [
+        ("series_id", T, False), ("observation_date", D, False),
+        ("series_name", T, False), ("value", F, True), ("source", T, True),
+    ]
+
+
+@pytest.fixture
+def engine():
+    url = url_or_skip()
+    eng = create_db_engine(url)
+    reset_database(eng)
+    yield eng
+    reset_database(eng)
+    eng.dispose()
+
+
+def _columns(conn, qualified: str) -> list[tuple[str, str, bool]]:
+    schema, table = qualified.split(".")
+    rows = conn.execute(text(
+        "SELECT column_name, data_type, is_nullable = 'YES' "
+        "FROM information_schema.columns "
+        "WHERE table_schema = :s AND table_name = :t ORDER BY ordinal_position"
+    ), {"s": schema, "t": table}).fetchall()
+    return [(r[0], r[1], bool(r[2])) for r in rows]
+
+
+def _indexes(conn, qualified: str) -> set[str]:
+    schema, table = qualified.split(".")
+    rows = conn.execute(text(
+        "SELECT indexdef FROM pg_indexes WHERE schemaname = :s AND tablename = :t"
+    ), {"s": schema, "t": table}).fetchall()
+    return {r[0].split(" USING btree ")[1] for r in rows}
+
+
+def test_upgrade_creates_every_contract_table_exactly(engine):
+    upgrade_database(engine.url.render_as_string(hide_password=False))
+    with engine.connect() as conn:
+        for qualified, expected in CONTRACT.items():
+            assert _columns(conn, qualified) == expected, qualified
+
+
+def test_daily_tables_are_indexed_on_date_and_store_date_without_uniqueness(engine):
+    upgrade_database(engine.url.render_as_string(hide_password=False))
+    with engine.connect() as conn:
+        for table in ("store_daily_metrics", "department_daily_metrics", "anomaly_flags"):
+            assert _indexes(conn, f"grocery.{table}") == {"(date)", "(store_id, date)"}, table
+        assert _indexes(conn, "grocery.dim_stores") == {"(store_id)"}
+
+
+def test_landing_tables_accept_exact_duplicate_rows(engine):
+    """The sim injects exact duplicate department rows on purpose, so the
+    landing table must hold both copies."""
+    upgrade_database(engine.url.render_as_string(hide_password=False))
+    with engine.begin() as conn:
+        run_id = conn.execute(text(
+            "INSERT INTO ops.pipeline_runs (started_at, status) "
+            "VALUES (now(), 'running') RETURNING run_id"
+        )).scalar_one()
+        row = {"run": run_id}
+        for line_no in (0, 1):
+            conn.execute(text(
+                "INSERT INTO grocery.department_daily_metrics VALUES "
+                "('2024-01-01', 1, 3, 10.5, 2, 4, 0.3, :run, :line)"
+            ), {**row, "line": line_no})
+        count = conn.execute(text(
+            "SELECT count(*) FROM grocery.department_daily_metrics"
+        )).scalar_one()
+    assert count == 2
+
+
+def test_run_status_values_are_constrained(engine):
+    upgrade_database(engine.url.render_as_string(hide_password=False))
+    with pytest.raises(Exception, match="pipeline_runs_status_check"):
+        with engine.begin() as conn:
+            conn.execute(text(
+                "INSERT INTO ops.pipeline_runs (started_at, status) VALUES (now(), 'done')"
+            ))
+    with pytest.raises(Exception, match="pipeline_runs_macro_status_check"):
+        with engine.begin() as conn:
+            conn.execute(text(
+                "INSERT INTO ops.pipeline_runs (started_at, status, macro_status) "
+                "VALUES (now(), 'running', 'maybe')"
+            ))
+
+
+def test_upgrade_adopts_macro_tables_the_pipeline_already_created(engine):
+    """A database the macro pipeline has run against keeps its rows."""
+    from src.load import ensure_tables_exist
+    from src.marts import build_marts
+
+    ensure_tables_exist(engine)
+    build_marts(engine)
+    with engine.begin() as conn:
+        conn.execute(text(
+            "INSERT INTO raw.fact_economic_observations VALUES "
+            "('UNRATE', 'UNRATE', '2024-01-01', 3.7, 'FRED')"
+        ))
+    upgrade_database(engine.url.render_as_string(hide_password=False))
+    with engine.connect() as conn:
+        assert conn.execute(text(
+            "SELECT count(*) FROM raw.fact_economic_observations"
+        )).scalar_one() == 1
+
+
+def test_upgrade_twice_is_a_no_op_and_downgrade_removes_the_grocery_schemas(engine):
+    url = engine.url.render_as_string(hide_password=False)
+    upgrade_database(url)
+    upgrade_database(url)
+    downgrade_database(url, "base")
+    with engine.connect() as conn:
+        schemas = {r[0] for r in conn.execute(text(
+            "SELECT schema_name FROM information_schema.schemata"
+        ))}
+    assert not {"grocery", "ops"} & schemas
