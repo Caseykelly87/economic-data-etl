@@ -111,13 +111,14 @@ models:
       margin dollars are each department-day's net sales times its margin
       rate, summed; gross_margin_pct is margin dollars over net sales, so it
       is weighted by sales. Built on deduplicated department rows. Injected
-      margin outliers are included, as they are in the canonical data. The
-      canonical files carry no promotion flag, so this mart does not split
-      promoted from regular sales. Its net sales total $456,705,055.34, and
-      fct_store_daily_sales totals $456,705,957.38. The $902.04 difference
-      is the sim's injected integrity breaches: on those store-days the
-      department rows deliberately do not add up to the store row. On every
-      other store-day the two agree to the cent.
+      margin outliers are included, as they are in the landed data. The
+      department rows carry no promotion flag, so this mart does not split
+      promoted from regular sales. Over the frozen window its net sales
+      total $456,705,055.34, and fct_store_daily_sales totals
+      $456,705,957.38. The $902.04 difference is the sim's injected
+      integrity breaches: on those store-days the department rows
+      deliberately do not add up to the store row. On every other
+      store-day the two agree to the cent.
     data_tests:
       - unique_combination:
           arguments:
@@ -163,7 +164,7 @@ models:
         description: Detection rule.
         data_tests: [not_null]
       - name: rule_group
-        description: scored or unscored, from the training figures in detection_quality.json.
+        description: scored or unscored, from the seed detection_rule_groups.
         data_tests:
           - not_null
           - accepted_values:
@@ -190,3 +191,4 @@ models:
         description: Flags at critical severity.
       - name: max_severity_score
         description: Largest severity score among the flags.
+

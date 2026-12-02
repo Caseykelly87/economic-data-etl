@@ -1,0 +1,10 @@
+rule_id,rule_group,target_anomaly_types
+revenue_band,unscored,
+labor_pct_band,unscored,
+avg_ticket_band,unscored,
+transactions_band,unscored,
+yoy_comp,unscored,
+revenue_zscore_28d,unscored,
+department_coverage,scored,missing_department duplicate_row
+gross_margin_band,scored,margin_outlier
+department_reconciliation,scored,integrity_breach

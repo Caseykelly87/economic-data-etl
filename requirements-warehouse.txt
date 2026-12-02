@@ -1,11 +1,11 @@
-# The SQL modelling layer in warehouse/ (dbt with DuckDB). Install into its
+# The SQL modelling layer in warehouse/ (dbt on Postgres). Install into its
 # own virtual environment: the core pipeline does not need it, and dbt caps
 # python-dateutil below 3 and pathspec below 1.1, under what requirements.txt pins.
 #   python -m venv .venv-warehouse
 #   .venv-warehouse/bin/pip install -r requirements-warehouse.txt
-dbt-duckdb==1.11.1
+dbt-postgres==1.11.0
 dbt-core==1.12.7
-duckdb==2.0.1
+psycopg2-binary==2.9.13
 
 # Everything they pull in, pinned so the build is repeatable.
 agate==1.9.1

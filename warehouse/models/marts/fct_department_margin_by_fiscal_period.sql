@@ -34,7 +34,8 @@ department_days_with_period as (
         department_days.department_id,
         department_days.net_sales,
         department_days.units_sold,
-        department_days.net_sales * department_days.gross_margin_pct as gross_margin
+        cast(department_days.net_sales as double precision)
+            * department_days.gross_margin_pct as gross_margin
     from department_days
     inner join fiscal_dates
         on department_days.sales_date = fiscal_dates.calendar_date
@@ -60,15 +61,18 @@ by_period as (
 )
 
 select
-    cast(fiscal_year as integer) as fiscal_year,
-    cast(fiscal_period as integer) as fiscal_period,
-    cast(department_id as integer) as department_id,
-    cast(first_sales_date as date) as first_sales_date,
-    cast(last_sales_date as date) as last_sales_date,
+    fiscal_year,
+    fiscal_period,
+    department_id,
+    first_sales_date,
+    last_sales_date,
     cast(days_in_data as integer) as days_in_data,
     cast(store_days as integer) as store_days,
-    cast(net_sales as decimal(18, 2)) as net_sales,
+    cast(net_sales as numeric(18, 2)) as net_sales,
     cast(units_sold as bigint) as units_sold,
-    cast(round(gross_margin, 2) as decimal(18, 2)) as gross_margin,
-    cast(round(gross_margin / nullif(cast(net_sales as double), 0), 4) as double) as gross_margin_pct
+    round(cast(gross_margin as numeric), 2) as gross_margin,
+    cast(
+        round(cast(gross_margin / nullif(cast(net_sales as double precision), 0) as numeric), 4)
+        as double precision
+    ) as gross_margin_pct
 from by_period
