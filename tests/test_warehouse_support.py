@@ -71,3 +71,23 @@ def test_rule_group_seed_matches_the_scored_rules_of_the_evaluation():
     unscored = tuple(r["rule_id"] for r in rows if r["rule_group"] == "unscored")
     assert scored == evaluate.SCORED_RULES
     assert unscored == evaluate.UNSCORED_RULES
+
+
+@pytest.mark.parametrize("role", ["api_reader", "ks_read_only", "r1"])
+def test_read_role_names_that_are_plain_identifiers_are_accepted(role):
+    run_dbt.check_read_role(role)
+
+
+@pytest.mark.parametrize("role", ["Reader", "api reader", "x; drop table y", '"q"', "1abc"])
+def test_read_role_names_that_would_need_quoting_are_refused(role):
+    """The role name goes into GRANT statements unquoted, so anything
+    other than a lower-case identifier is refused before dbt runs."""
+    with pytest.raises(SystemExit):
+        run_dbt.check_read_role(role)
+
+
+def test_run_dbt_refuses_a_bad_read_role_before_running_dbt(monkeypatch):
+    monkeypatch.setenv("DATABASE_URL", "postgres://u@localhost/db")
+    monkeypatch.setenv("KS_READ_ROLE", "x; drop table y")
+    with pytest.raises(SystemExit):
+        run_dbt.main(["build"])

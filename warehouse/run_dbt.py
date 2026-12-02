@@ -9,11 +9,16 @@ library only, so it runs in the warehouse environment.
 
     cd warehouse
     DATABASE_URL=postgresql://user:pass@host:5432/db?sslmode=require python run_dbt.py build
+
+KS_READ_ROLE, when set, names a role that is granted select on every mart
+table and usage on the marts schema after each build (dbt recreates the
+tables, which drops earlier grants).
 """
 
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -22,6 +27,18 @@ from urllib.parse import parse_qs, unquote, urlsplit
 
 HERE = Path(__file__).resolve().parent
 SCHEMES = ("postgresql", "postgres", "postgresql+psycopg2")
+READ_ROLE_ENV = "KS_READ_ROLE"
+_PLAIN_IDENTIFIER = re.compile(r"[a-z_][a-z0-9_]{0,62}")
+
+
+def check_read_role(role: str) -> None:
+    """Refuse a read role name that is not a plain lower-case identifier.
+
+    dbt_project.yml puts the name into GRANT statements as it is, so a
+    name that would need quoting is stopped here instead.
+    """
+    if not _PLAIN_IDENTIFIER.fullmatch(role):
+        raise SystemExit(f"run_dbt: {READ_ROLE_ENV} must be a lower-case identifier")
 
 
 def profile_env(database_url: str) -> dict[str, str]:
@@ -49,6 +66,9 @@ def main(argv: list[str]) -> int:
     if not url:
         print("run_dbt: DATABASE_URL is not set", file=sys.stderr)
         return 2
+    role = os.environ.get(READ_ROLE_ENV)
+    if role:
+        check_read_role(role)
     dbt = shutil.which("dbt", path=str(Path(sys.executable).parent)) or shutil.which("dbt")
     if dbt is None:
         print("run_dbt: dbt is not installed in this environment", file=sys.stderr)

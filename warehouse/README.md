@@ -40,6 +40,23 @@ string. `dbt build` creates the views and tables and runs every test
 after the model it covers; `python run_dbt.py clean` removes `target/`
 and `logs/`.
 
+## Read access
+
+dbt drops and recreates the mart tables on every build, which also drops
+any grant made on them by hand. Set `KS_READ_ROLE` to the role that reads
+the marts (for example the API's read-only role) and every build grants
+it `select` on each mart table and `usage` on the `marts` schema:
+
+```bash
+cd warehouse && DATABASE_URL=postgresql://... KS_READ_ROLE=api_reader python run_dbt.py build
+```
+
+Unset, no grant is made. The name must be a lower-case identifier
+(`run_dbt.py` refuses anything else, because it is used unquoted in the
+`GRANT` statements). The role's access to the `grocery` landing tables
+and `ops.pipeline_runs` is not dbt's business: those tables are created
+once by the migrations, so a one-time grant at deploy time holds.
+
 ## Schemas
 
 A macro (`macros/generate_schema_name.sql`) makes dbt use each folder's

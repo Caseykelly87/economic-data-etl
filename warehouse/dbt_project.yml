@@ -22,6 +22,10 @@ vars:
   # net sales. Matches department_reconciliation in config/detection_rules.yaml.
   reconciliation_tolerance: 1.00
 
+# The read role also needs to reach the schema the marts live in.
+on-run-end:
+  - "{% if env_var('KS_READ_ROLE', '') %}grant usage on schema marts to {{ env_var('KS_READ_ROLE') }}{% endif %}"
+
 models:
   knot_shore_warehouse:
     staging:
@@ -30,6 +34,12 @@ models:
     marts:
       +materialized: table
       +schema: marts
+      # dbt recreates these tables on every build, which drops any grant
+      # made by hand. With KS_READ_ROLE set (for example the API's
+      # read-only role), each build grants it select again; unset, no
+      # grant is made. run_dbt.py checks the name is a plain identifier.
+      +grants:
+        select: "{{ [env_var('KS_READ_ROLE')] if env_var('KS_READ_ROLE', '') else [] }}"
 
 seeds:
   knot_shore_warehouse:
