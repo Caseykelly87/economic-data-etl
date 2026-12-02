@@ -72,6 +72,8 @@ ADVISORY_LOCK_KEY = 0x4B534752  # "KSGR" in ASCII
 # Held for the whole of a command run (session level), so a row still at
 # 'running' while nobody holds it belongs to a process that died.
 RUN_LOCK_KEY = 0x4B535255  # "KSRU" in ASCII
+# ops.pipeline_runs.detail is cut to this length.
+DETAIL_MAX_CHARS = 500
 
 
 class RunInProgressError(DatabaseLoadError):
@@ -204,7 +206,10 @@ def finish_run(
     macro_status: str | None,
     detail: str | None,
 ) -> None:
-    """Close a run row with its outcome."""
+    """Close a run row with its outcome. ``detail`` is cut to
+    :data:`DETAIL_MAX_CHARS`."""
+    if detail is not None and len(detail) > DETAIL_MAX_CHARS:
+        detail = detail[: DETAIL_MAX_CHARS - 3] + "..."
     with engine.begin() as conn:
         conn.execute(
             text(

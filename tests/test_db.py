@@ -61,3 +61,25 @@ def test_url_from_env_without_variable_or_default_is_an_error(monkeypatch):
     with pytest.raises(DatabaseUrlError, match="DATABASE_URL is not set"):
         database_url_from_env()
     assert database_url_from_env("sqlite://") == "sqlite://"
+
+
+def test_error_text_for_a_database_error_is_its_class_and_sqlstate():
+    from sqlalchemy.exc import OperationalError
+
+    from src.db import error_text
+
+    class FakeDriverError(Exception):
+        pgcode = "57P01"
+
+    exc = OperationalError(
+        "INSERT INTO grocery.anomaly_flags VALUES (...)", {"x": 1},
+        FakeDriverError('connection to server at "db.internal" for user "loader" failed'),
+    )
+    assert error_text(exc) == "OperationalError (FakeDriverError, SQLSTATE 57P01)"
+
+
+def test_error_text_for_other_errors_is_capped():
+    from src.db import error_text
+
+    text_ = error_text(ValueError("x" * 5000), limit=100)
+    assert len(text_) <= 100 and text_.startswith("ValueError: x")

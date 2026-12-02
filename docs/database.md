@@ -143,7 +143,10 @@ python -m src.grocery_cli pending-dates [--through YYYY-MM-DD]
 
 Exit codes: 0 success, 1 a pipeline or database error (one
 `grocery_load_failed`, `pending_dates_failed`, `database_config_failed`,
-`run_in_progress` or `run_bookkeeping_failed` log event names it), 2 a usage error. Logs
+`run_in_progress` or `run_bookkeeping_failed` log event names it), 2 a usage error. A database error is logged, and stored in `detail`, as its error class,
+the driver's class and the SQLSTATE only, never the driver's text (it
+names the host and role and can carry the statement); `detail` is cut
+to 500 characters. Logs
 are structlog lines, JSON when stdout is not a terminal; `run_finished`
 carries the run id, status and row counts.
 

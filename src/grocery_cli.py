@@ -51,7 +51,13 @@ import structlog
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import SQLAlchemyError
 
-from src.db import DatabaseUrlError, create_db_engine, database_url_from_env
+from src.db import (
+    DatabaseUrlError,
+    create_db_engine,
+    database_url_from_env,
+    error_text,
+    sqlstate,
+)
 from src.detect_rules import load_rules_config
 from src.exceptions import DatabaseLoadError, DetectionError, SimIngestError
 from src.grocery_load import (
@@ -174,11 +180,11 @@ def _run(
         detail = result.detail
         if result.error is not None:
             status = "failed"
-            message = f"{type(result.error).__name__}: {result.error}"
+            message = error_text(result.error)
             detail = f"{detail}: {message}" if detail else message
             log.error(
-                "grocery_load_failed", run_id=run_id,
-                error=str(result.error), error_type=type(result.error).__name__,
+                "grocery_load_failed", run_id=run_id, error=message,
+                error_type=type(result.error).__name__, sqlstate=sqlstate(result.error),
             )
         macro_status = macro_runner() if with_macro else "skipped"
         finish_run(
@@ -365,7 +371,10 @@ def main(argv: list[str] | None = None) -> int:
             try:
                 dates = pending_dates(engine, through)
             except LOAD_ERRORS as exc:
-                log.error("pending_dates_failed", error=str(exc), error_type=type(exc).__name__)
+                log.error(
+                    "pending_dates_failed", error=error_text(exc),
+                    error_type=type(exc).__name__, sqlstate=sqlstate(exc),
+                )
                 return 1
             print(json.dumps({
                 "start": dates[0].isoformat() if dates else None,
@@ -396,7 +405,10 @@ def main(argv: list[str] | None = None) -> int:
         except SQLAlchemyError as exc:
             # The run row itself could not be written (database down,
             # migrations not applied).
-            log.error("run_bookkeeping_failed", error=str(exc), error_type=type(exc).__name__)
+            log.error(
+                "run_bookkeeping_failed", error=error_text(exc),
+                error_type=type(exc).__name__, sqlstate=sqlstate(exc),
+            )
             return 1
         return 0 if outcome.status == "succeeded" else 1
     finally:

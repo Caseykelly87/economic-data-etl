@@ -14,6 +14,7 @@ import os
 
 from sqlalchemy import create_engine
 from sqlalchemy.engine import Engine
+from sqlalchemy.exc import SQLAlchemyError
 
 DATABASE_URL_ENV = "DATABASE_URL"
 
@@ -58,3 +59,27 @@ def database_url_from_env(default: str | None = None) -> str:
 def create_db_engine(url: str) -> Engine:
     """``create_engine`` on the normalised URL."""
     return create_engine(normalise_database_url(url))
+
+
+def sqlstate(exc: BaseException) -> str | None:
+    """The Postgres SQLSTATE behind a database error, when there is one."""
+    return getattr(getattr(exc, "orig", None), "pgcode", None)
+
+
+def error_text(exc: BaseException, limit: int = 500) -> str:
+    """Text about an error that is safe to log and to store.
+
+    A database error's own text names the server host and the role and
+    can carry the statement and its parameters, so it is reduced to the
+    error class, the driver's class and the SQLSTATE. Any other error is
+    ``Class: message``, cut to ``limit`` characters.
+    """
+    if isinstance(exc, SQLAlchemyError):
+        orig = getattr(exc, "orig", None)
+        if orig is None:
+            return type(exc).__name__
+        code = sqlstate(exc)
+        inner = type(orig).__name__ + (f", SQLSTATE {code}" if code else "")
+        return f"{type(exc).__name__} ({inner})"
+    text = f"{type(exc).__name__}: {exc}"
+    return text if len(text) <= limit else text[: limit - 3] + "..."

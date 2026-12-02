@@ -449,3 +449,49 @@ def test_cli_exits_1_when_another_run_is_live(engine, window_tree, monkeypatch):
         ])
         holder.execute(text("SELECT pg_advisory_unlock(:k)"), {"k": grocery_load.RUN_LOCK_KEY})
     assert code == 1
+
+
+# --- Database errors in logs and in the run row --------------------------------
+# A driver error's text names the host and role and can carry kilobytes of
+# SQL and parameters. Logs and ops.pipeline_runs.detail get the error class
+# and SQLSTATE instead.
+
+
+def test_a_dropped_connection_mid_load_is_recorded_without_sql_or_host(
+    engine, window_tree, monkeypatch, capsys,
+):
+    backfill(engine, window_tree, WINDOW_START, date(2024, 1, 2), macro_runner=_no_macro)
+    real_replace = grocery_load.replace_dates
+
+    def drop_connection(conn, *args, **kwargs):
+        conn.execute(text("SELECT pg_terminate_backend(pg_backend_pid())"))
+        return real_replace(conn, *args, **kwargs)
+
+    monkeypatch.setattr(grocery_load, "replace_dates", drop_connection)
+    monkeypatch.setenv("LOG_FORMAT", "json")
+    from src.observability import configure_logging
+
+    configure_logging()
+    outcome = run_daily(engine, window_tree, date(2024, 1, 3), macro_runner=_no_macro)
+
+    assert outcome.status == "failed"
+    detail = _last_run(engine)["detail"]
+    logs = capsys.readouterr().out
+    for text_ in (detail, logs):
+        assert "SELECT" not in text_ and "INSERT" not in text_
+        assert "localhost" not in text_ and 'user "' not in text_
+    assert "OperationalError" in detail and len(detail) <= grocery_load.DETAIL_MAX_CHARS
+    assert "sqlstate" in logs
+
+
+def test_a_bad_host_is_reported_without_the_host_or_the_role(monkeypatch, capsys):
+    monkeypatch.setenv(
+        "DATABASE_URL", "postgresql://secret_role:pw@no-such-host.invalid:5432/app_db",
+    )
+    monkeypatch.setenv("LOG_FORMAT", "json")
+    assert main(["pending-dates"]) == 1
+    assert main(["run-daily", "--sim-output-root", "x", "--through", "2026-01-01"]) == 1
+    out = capsys.readouterr().out
+    assert "OperationalError" in out
+    for leaked in ("secret_role", "no-such-host", "app_db", "pw@"):
+        assert leaked not in out
