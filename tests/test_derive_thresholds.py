@@ -114,3 +114,54 @@ def test_margin_bands_split_promoted_rows_from_regular_ones():
     assert promotion["band"] == pytest.approx([-0.111, -0.110])
     assert promotion["store_days"] == len(promo_days)
     assert promotion["center"] - promotion["half_width"] <= -0.1102
+
+
+# --- A date window --------------------------------------------------------
+# A threshold revision is fitted on a later window of the same data. Rows
+# before the window stay available as history (the T-364 day for yoy_comp,
+# the rolling window for the z-score) but contribute no statistic.
+
+
+def test_a_window_fits_only_the_days_inside_it():
+    # Ticket 40 for the first 380 days, 44 after: a window over the last
+    # 20 days sees only 44.
+    metrics, dept, dim = _inputs([1000.0] * DAYS)
+    metrics.loc[metrics.index >= 380, "avg_basket_size"] = 44.0
+    out = derive_thresholds.derive(
+        metrics, dept, dim, set(), RULES, NO_PROMOS, tail=0.0,
+        start=START + timedelta(days=380), end=START + timedelta(days=DAYS - 1),
+    )
+    band = out["avg_ticket_band"]["suburban-family"]
+    assert band["center"] == 44.0 and band["band_pct"] == 0.0
+    assert out["window"] == {
+        "start": (START + timedelta(days=380)).isoformat(),
+        "end": (START + timedelta(days=DAYS - 1)).isoformat(),
+    }
+
+
+def test_yoy_in_a_window_reads_its_prior_day_from_before_the_window():
+    sales = [1000.0] * 364 + [1200.0] * (DAYS - 364)
+    metrics, dept, dim = _inputs(sales)
+    out = derive_thresholds.derive(
+        metrics, dept, dim, set(), RULES, NO_PROMOS, tail=0.0,
+        start=START + timedelta(days=364),
+    )
+    assert out["yoy_comp"]["ratio_lower"] == pytest.approx(1.2)
+    assert out["yoy_comp"]["pairs"] == DAYS - 364
+
+
+def test_a_rule_with_nothing_to_fit_in_the_window_is_reported_not_raised():
+    """A window with no day 364 days back used to raise an IndexError
+    from numpy; it now reports the rule as not fitted."""
+    metrics, dept, dim = _inputs([1000.0] * 30)
+    out = derive_thresholds.derive(metrics, dept, dim, set(), RULES, NO_PROMOS, tail=0.0)
+    assert out["yoy_comp"] == {"fitted": False, "reason": "no clean pairs in the window"}
+    assert out["revenue_band"]["ratio_lower"] == pytest.approx(1.0)
+
+
+def test_the_window_needs_rows():
+    metrics, dept, dim = _inputs([1000.0] * 30)
+    with pytest.raises(ValueError, match="no store rows"):
+        derive_thresholds.derive(
+            metrics, dept, dim, set(), RULES, NO_PROMOS, start=date(2030, 1, 1),
+        )

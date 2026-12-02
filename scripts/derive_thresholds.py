@@ -38,7 +38,10 @@ Usage::
         --sim-output-root /path/to/sim/output
 
 Promotions are read from ``<sim-output-root>/promotions/promotions.csv``
-unless ``--promotions-path`` is given.
+unless ``--promotions-path`` is given. ``--start`` and ``--end`` fit on a
+date window only, for a dated threshold revision; the metrics should still
+hold the year before ``--start``, which ``yoy_comp`` and the z-score read
+as history.
 """
 
 from __future__ import annotations
@@ -47,7 +50,7 @@ import argparse
 import json
 import math
 import sys
-from datetime import timedelta
+from datetime import date, timedelta
 from pathlib import Path
 
 import numpy as np
@@ -77,6 +80,15 @@ def _q(series: pd.Series, p: float) -> float:
     return float(np.quantile(series.to_numpy(dtype=float), p))
 
 
+def _in_window(dates: pd.Series, start: date | None, end: date | None) -> pd.Series:
+    keep = pd.Series(True, index=dates.index)
+    if start is not None:
+        keep &= dates >= start
+    if end is not None:
+        keep &= dates <= end
+    return keep
+
+
 def load_injected_store_days(sim_output_root: Path) -> set[tuple]:
     pairs: set[tuple] = set()
     for path in sorted(Path(sim_output_root).glob("daily/*/*/*/anomaly_log.csv")):
@@ -94,17 +106,34 @@ def derive(
     rules_config: dict,
     promotions: pd.DataFrame,
     tail: float = DEFAULT_TAIL,
+    *,
+    start: date | None = None,
+    end: date | None = None,
 ) -> dict:
-    """Return the derived parameters per rule, plus the percentiles used."""
+    """Return the derived parameters per rule, plus the percentiles used.
+
+    ``start`` and ``end`` (inclusive) limit the store-days the statistics
+    are taken from. Rows before ``start`` still serve as history: the day
+    364 days back for ``yoy_comp`` and the rolling window for the z-score.
+    A rule with nothing to fit in the window is reported as not fitted.
+    """
     lo_p, hi_p = tail, 1.0 - tail
     m = metrics.merge(
         dim_stores[["store_id", "base_daily_revenue", "trade_area_profile"]],
         on="store_id",
     )
     m["injected"] = [(d, int(s)) in injected for d, s in zip(m["date"], m["store_id"])]
-    clean = m[~m["injected"]]
+    m["in_window"] = _in_window(m["date"], start, end)
+    if not m["in_window"].any():
+        raise ValueError("no store rows in the window")
+    clean = m[~m["injected"] & m["in_window"]]
     open_clean = clean[clean["total_sales"] > 0]
-    out: dict = {"tail": tail, "clean_store_days": int(len(clean))}
+    window_dates = m.loc[m["in_window"], "date"]
+    out: dict = {
+        "tail": tail,
+        "window": {"start": min(window_dates).isoformat(), "end": max(window_dates).isoformat()},
+        "clean_store_days": int(len(clean)),
+    }
 
     # revenue_band
     r = open_clean["total_sales"] / open_clean["base_daily_revenue"]
@@ -153,12 +182,15 @@ def derive(
         prior = sales.get(prior_key)
         if prior and prior_key not in injected:
             ratios.append(v / prior)
-    r = pd.Series(ratios)
-    lo, hi = _q(r, lo_p), _q(r, hi_p)
-    out["yoy_comp"] = {
-        "ratio_lower": _floor(lo, 3), "ratio_upper": _ceil(hi, 3),
-        "observed": [lo, hi], "pairs": int(len(r)),
-    }
+    r = pd.Series(ratios, dtype=float)
+    if r.empty:
+        out["yoy_comp"] = {"fitted": False, "reason": "no clean pairs in the window"}
+    else:
+        lo, hi = _q(r, lo_p), _q(r, hi_p)
+        out["yoy_comp"] = {
+            "ratio_lower": _floor(lo, 3), "ratio_upper": _ceil(hi, 3),
+            "observed": [lo, hi], "pairs": int(len(r)),
+        }
 
     # revenue_zscore_28d: |z| as the rule computes it, on clean current days
     zcfg = rules_config["rules"]["revenue_zscore_28d"]
@@ -170,14 +202,17 @@ def derive(
     std = by_store.transform(
         lambda s: s.shift(1).rolling(window, min_periods=min_hist).std(ddof=1)
     )
-    valid = mean.notna() & std.notna() & (std > 0) & ~df["injected"]
+    valid = mean.notna() & std.notna() & (std > 0) & ~df["injected"] & df["in_window"]
     z = ((df.loc[valid, "total_sales"] - mean[valid]) / std[valid]).abs()
-    out["revenue_zscore_28d"] = {
-        "zscore_threshold": _ceil(_q(z, 1.0 - 2 * tail), 2), "evaluated": int(len(z)),
-    }
+    if z.empty:
+        out["revenue_zscore_28d"] = {"fitted": False, "reason": "no evaluable days in the window"}
+    else:
+        out["revenue_zscore_28d"] = {
+            "zscore_threshold": _ceil(_q(z, 1.0 - 2 * tail), 2), "evaluated": int(len(z)),
+        }
 
     # gross_margin_band: store-day lows and highs, per kind of row
-    dept = department.copy()
+    dept = department[_in_window(department["date"], start, end)].copy()
     dept["injected"] = [
         (d, int(s)) in injected for d, s in zip(dept["date"], dept["store_id"])
     ]
@@ -214,6 +249,10 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--rules-path", type=Path, default=REPO_ROOT / "config" / "detection_rules.yaml")
     p.add_argument("--tail", type=float, default=DEFAULT_TAIL,
                    help="Tail mass on each side (default 0.001).")
+    p.add_argument("--start", type=date.fromisoformat,
+                   help="First date to fit on (YYYY-MM-DD). Earlier rows are history only.")
+    p.add_argument("--end", type=date.fromisoformat,
+                   help="Last date to fit on (YYYY-MM-DD).")
     args = p.parse_args(argv)
 
     result = derive(
@@ -227,6 +266,8 @@ def main(argv: list[str] | None = None) -> int:
         pd.read_csv(args.promotions_path
                     or args.sim_output_root / "promotions" / "promotions.csv"),
         tail=args.tail,
+        start=args.start,
+        end=args.end,
     )
     print(json.dumps(result, indent=2, default=float))
     return 0
