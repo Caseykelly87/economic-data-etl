@@ -1,4 +1,5 @@
 import json
+import os
 from datetime import datetime
 from unittest.mock import MagicMock
 
@@ -226,7 +227,10 @@ def test_fred_first_run_writes_file(temp_dirs, mock_fred_response, monkeypatch):
 
 
 def test_fred_no_change_skips_write(temp_dirs, mock_fred_response, monkeypatch):
-    raw_dir, _ = temp_dirs
+    """An unchanged series is fetched again but neither its snapshot nor
+    its metadata is rewritten. The files are backdated first, so any
+    write in the second call moves the modification time."""
+    raw_dir, metadata_dir = temp_dirs
     monkeypatch.setattr(extract, "FRED_API_KEY", "fake_key")
 
     mock_get = MagicMock()
@@ -234,13 +238,22 @@ def test_fred_no_change_skips_write(temp_dirs, mock_fred_response, monkeypatch):
     monkeypatch.setattr("requests.get", mock_get)
 
     extract.fetch_fred_data("TEST_SERIES")
-    first_files = list(raw_dir.glob("FRED_TEST_SERIES_*.json"))
+    (snapshot,) = raw_dir.glob("FRED_TEST_SERIES_*.json")
+    metadata = metadata_dir / "FRED_TEST_SERIES_metadata.json"
+    backdated = 1_000_000_000_000_000_000  # ns since the epoch, in 2001
+    for path in (snapshot, metadata):
+        os.utime(path, ns=(backdated, backdated))
+    snapshot_before = snapshot.read_bytes()
+    metadata_before = metadata.read_bytes()
 
-    extract.fetch_fred_data("TEST_SERIES")
-    second_files = list(raw_dir.glob("FRED_TEST_SERIES_*.json"))
+    returned = extract.fetch_fred_data("TEST_SERIES")
 
-    assert len(first_files) == 1
-    assert len(second_files) == 1
+    assert mock_get.call_count == 2  # the data was fetched, then found unchanged
+    assert returned == mock_fred_response
+    assert snapshot.stat().st_mtime_ns == backdated
+    assert metadata.stat().st_mtime_ns == backdated
+    assert snapshot.read_bytes() == snapshot_before
+    assert metadata.read_bytes() == metadata_before
 
 
 def test_fred_change_creates_new_snapshot(temp_dirs, monkeypatch):
