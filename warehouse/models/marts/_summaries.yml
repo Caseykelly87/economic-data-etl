@@ -225,3 +225,100 @@ models:
       - name: severity_level
         data_type: text
         description: As landed (flag rows).
+
+  - name: department_summary
+    description: >
+      Everything /summary/departments and /summary/departments/{department_id}
+      show, after dropping exact duplicate department rows. period_grain
+      is window (one row per department over all its rows), period
+      (recent, pop and yoy per department, from the all-department data
+      window), store (one row per department and store, sort_order = rank
+      by sales, then store_id) or day (one row per department and date).
+      Margin is weighted by sales. The window rows keep the columns and
+      meaning an earlier API release reads (period_end, net_sales,
+      transactions, units_sold, gross_margin_dollars, store_count,
+      exact_duplicate_rows_dropped).
+    config:
+      contract:
+        enforced: true
+    data_tests:
+      - unique_combination:
+          arguments:
+            columns: [period_grain, period, department_id, date, store_id]
+    columns:
+      - name: period_grain
+        data_type: text
+        description: window, period, store or day.
+        constraints: [{type: not_null}]
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [window, period, store, day]
+      - name: period
+        data_type: text
+        description: recent, pop or yoy on period rows; null elsewhere.
+      - name: period_start
+        data_type: date
+        description: First date the department has a row (window rows), or the period's first day (period rows).
+      - name: period_end
+        data_type: date
+        description: Last date the department has a row (window rows), or the period's last day (period rows).
+      - name: department_id
+        data_type: integer
+        description: Department key, on every row.
+        constraints: [{type: not_null}]
+      - name: date
+        data_type: date
+        description: The day (day rows).
+      - name: store_id
+        data_type: integer
+        description: Store key (store rows).
+      - name: store_name
+        data_type: text
+        description: Store name, "Store <id>" when missing from the dimension (store rows).
+      - name: trade_area_profile
+        data_type: text
+        description: The store's profile, "unknown" when missing from the dimension (store rows).
+      - name: sort_order
+        data_type: integer
+        description: Rank of the store within the department by sales (store rows).
+      - name: net_sales
+        data_type: double precision
+        description: Net sales, cents; 0 for a period with no rows.
+        constraints: [{type: not_null}]
+      - name: transactions
+        data_type: bigint
+        description: Transactions that included the department (window, period and store rows).
+      - name: units_sold
+        data_type: bigint
+        description: Units sold (window rows).
+      - name: store_count
+        data_type: integer
+        description: Stores with at least one row for the department (window rows).
+      - name: days_with_sales
+        data_type: integer
+        description: Distinct dates with a row (window rows).
+      - name: gross_margin_dollars
+        data_type: double precision
+        description: Sum of net_sales * gross_margin_pct, unrounded (window rows).
+      - name: gross_margin_pct
+        data_type: double precision
+        description: gross_margin_dollars over net_sales, 6 decimals; null when net_sales is 0 (window rows).
+      - name: avg_daily_sales
+        data_type: double precision
+        description: Net sales over dates with a row, cents; 0 for a period with no rows (window and period rows).
+      - name: revenue_share
+        data_type: double precision
+        description: The department's sales over all departments' sales in the window or period, 6 decimals; 0 when that total is 0.
+      - name: exact_duplicate_rows_dropped
+        data_type: integer
+        description: Landing rows dropped as exact duplicates for the department (window rows).
+      - name: data_start
+        data_type: date
+        description: First date of any department row (window rows).
+      - name: data_end
+        data_type: date
+        description: Last date of any department row (window rows).
+      - name: total_stores
+        data_type: integer
+        description: Stores in the store dimension (window rows).
