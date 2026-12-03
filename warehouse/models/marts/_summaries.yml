@@ -83,3 +83,145 @@ models:
       - name: critical_count
         data_type: integer
         description: Window flags at critical severity (window row).
+
+  - name: store_summary
+    description: >
+      Everything /summary/stores and /summary/stores/{store_id} show, for
+      every store in the store dimension. section is store (one row per
+      store: the dimension, whole-window totals, flag counts over all
+      dates, current-year figures), day (each date of the store's current
+      year with the same day a year earlier), department (the current
+      year's de-duplicated department mix) or flag (every flag of the
+      store, values as landed). The current year is the calendar year of
+      the store's last date.
+    config:
+      contract:
+        enforced: true
+    data_tests:
+      - unique_combination:
+          arguments:
+            columns: [section, store_id, date, department_id, rule_id]
+    columns:
+      - name: section
+        data_type: text
+        description: store, day, department or flag.
+        constraints: [{type: not_null}]
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [store, day, department, flag]
+      - name: store_id
+        data_type: integer
+        description: Store key, on every row.
+        constraints: [{type: not_null}]
+      - name: store_name
+        data_type: text
+        description: Display name (store rows).
+      - name: address
+        data_type: text
+        description: Street address (store rows).
+      - name: city
+        data_type: text
+        description: City (store rows).
+      - name: zip
+        data_type: text
+        description: Five-digit ZIP code (store rows).
+      - name: county_fips
+        data_type: text
+        description: Five-digit county FIPS code (store rows).
+      - name: trade_area_profile
+        data_type: text
+        description: Trade area profile (store rows).
+      - name: sqft
+        data_type: integer
+        description: Sales floor area (store rows).
+      - name: open_date
+        data_type: date
+        description: Opening date (store rows).
+      - name: base_daily_revenue
+        data_type: double precision
+        description: The sim's baseline daily sales (store rows).
+      - name: window_start
+        data_type: date
+        description: First date of the store data, all stores (store rows); null with no store data.
+      - name: window_end
+        data_type: date
+        description: Last date of the store data, all stores (store rows).
+      - name: total_sales
+        data_type: double precision
+        description: Whole-window sales, 0 when the store has none (store rows); the day's sales (day rows). Cents.
+      - name: total_transactions
+        data_type: bigint
+        description: Whole-window transactions, 0 when none (store rows).
+      - name: exception_count
+        data_type: integer
+        description: The store's flags over all dates (store rows).
+      - name: info_count
+        data_type: integer
+        description: Of those, info (store rows).
+      - name: warning_count
+        data_type: integer
+        description: Of those, warning (store rows).
+      - name: critical_count
+        data_type: integer
+        description: Of those, critical (store rows).
+      - name: current_year
+        data_type: integer
+        description: Calendar year of the store's last date; null when the store has no rows.
+      - name: prior_year
+        data_type: integer
+        description: current_year - 1.
+      - name: year_start
+        data_type: date
+        description: First date of the store's current-year rows.
+      - name: year_end
+        data_type: date
+        description: Last date of the store's current-year rows.
+      - name: year_total_sales
+        data_type: double precision
+        description: Current-year sales, cents; 0 with no rows.
+      - name: year_total_transactions
+        data_type: bigint
+        description: Current-year transactions; 0 with no rows.
+      - name: year_avg_labor_cost_pct
+        data_type: double precision
+        description: Mean of the current year's labor rates, 6 decimals; null when none.
+      - name: year_duplicate_rows_dropped
+        data_type: integer
+        description: Exact duplicate department rows dropped in the store's current year.
+      - name: date
+        data_type: date
+        description: The day (day rows) or the flag date (flag rows).
+      - name: prior_year_total_sales
+        data_type: double precision
+        description: Sales on the same calendar day a year earlier (day rows); null on 29 February or when that day has no row.
+      - name: department_id
+        data_type: integer
+        description: Department key (department rows).
+      - name: net_sales
+        data_type: double precision
+        description: The department's current-year net sales, cents (department rows).
+      - name: revenue_share
+        data_type: double precision
+        description: Department sales over the store's current-year department sales, 6 decimals; 0 when that total is 0.
+      - name: rule_id
+        data_type: text
+        description: Rule (flag rows).
+      - name: actual_value
+        data_type: double precision
+        description: As landed (flag rows).
+      - name: expected_low
+        data_type: double precision
+        description: As landed (flag rows).
+      - name: expected_high
+        data_type: double precision
+        description: As landed (flag rows).
+      - name: distance_from_band
+        data_type: double precision
+        description: As landed (flag rows).
+      - name: severity_score
+        data_type: double precision
+        description: As landed (flag rows).
+      - name: severity_level
+        data_type: text
+        description: As landed (flag rows).
