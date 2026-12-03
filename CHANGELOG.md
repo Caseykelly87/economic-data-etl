@@ -23,8 +23,22 @@ versions follow [Semantic Versioning](https://semver.org/).
   only a given list of dates.
 - `src/db.py`: one `DATABASE_URL` rule for every entry point; the three
   Postgres spellings run on psycopg2.
-- Warehouse marts `department_summary` and `store_daily_sales`. The API
-  reads only `department_summary`.
+- Serving marts for the API's `/summary` endpoints: `dashboard_summary`,
+  `store_summary` and `department_summary` hold the final figures (sums
+  exact, averages and ratios rounded once) in rows told apart by a
+  section column, so each endpoint is one select. `exposures.yml` names
+  the endpoint that reads each mart.
+- Incremental daily marts `store_day`, `department_day` and
+  `exception_list`: a build deletes and rebuilds only the dates written
+  by a run newer than the mart's latest `load_id`, so a date loaded again
+  is rebuilt too, including one that no longer has any flags.
+- Comparison periods (recent, prior, year earlier) as a SQL macro with a
+  test on nine worked windows.
+- Migration `0003`: index `(department_id, date)` on
+  `grocery.department_daily_metrics`.
+- Warehouse tests: the marts equal the landing tables to the cent, per
+  date and per summary; an incremental build equals a full rebuild; the
+  staging decimal casts change no landed value.
 - Dated threshold revisions in the rules config (`revisions`), with one
   revision effective 2026-01-01 for the regular margin band and the
   ticket and labor bands, fitted on 2026 sim data. 2024-2025 keeps its
@@ -32,12 +46,23 @@ versions follow [Semantic Versioning](https://semver.org/).
 - `derive_thresholds.py --start/--end` and `scripts/report_window_flags.py`
   for fitting and checking thresholds on a date window.
 - `KS_READ_ROLE` for the warehouse: each `dbt build` grants a read role
-  select on the marts and usage on their schema.
+  select on the marts, usage on their schema and default select on mart
+  tables created later.
 - Postgres tests for the migrations and the grocery load, including the
   731-day day-by-day equality with the canonical files
   (`ETL_FULL_DAILY_TEST=1`), and `docs/database.md`.
 
 ### Changed
+- Every warehouse mart has an enforced dbt contract.
+- Warehouse staging types the labor and margin rates as `numeric(9, 4)`
+  (money was already `numeric(14, 2)`) and keeps `load_id`; no mart reads
+  a landing table directly.
+- `store_day` replaces the two store-day marts `store_daily_sales` and
+  `fct_store_daily_sales`. `department_summary` drops its calendar-month
+  rows and gains period, store and day rows; its window rows keep their
+  columns.
+- The department id test checks a positive integer instead of a fixed
+  list of ids.
 - The warehouse runs on Postgres over the landing tables
   (`warehouse/run_dbt.py`, schemas `grocery_staging` and `marts`); the
   DuckDB target and its file sources are gone. `requirements-warehouse.txt`
