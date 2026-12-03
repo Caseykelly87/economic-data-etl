@@ -114,9 +114,28 @@ def test_upgrade_creates_every_contract_table_exactly(engine):
 def test_daily_tables_are_indexed_on_date_and_store_date_without_uniqueness(engine):
     upgrade_database(engine.url.render_as_string(hide_password=False))
     with engine.connect() as conn:
-        for table in ("store_daily_metrics", "department_daily_metrics", "anomaly_flags"):
+        for table in ("store_daily_metrics", "anomaly_flags"):
             assert _indexes(conn, f"grocery.{table}") == {"(date)", "(store_id, date)"}, table
+        assert _indexes(conn, "grocery.department_daily_metrics") == {
+            "(date)", "(store_id, date)", "(department_id, date)",
+        }
         assert _indexes(conn, "grocery.dim_stores") == {"(store_id)"}
+
+
+def test_department_date_index_comes_and_goes_with_its_revision(engine):
+    """The department drilldown filters one department over every date;
+    the (department_id, date) index serves it. Rolling back one revision
+    removes only that index."""
+    url = engine.url.render_as_string(hide_password=False)
+    upgrade_database(url)
+    downgrade_database(url, "0002")
+    with engine.connect() as conn:
+        assert _indexes(conn, "grocery.department_daily_metrics") == {
+            "(date)", "(store_id, date)",
+        }
+    upgrade_database(url)
+    with engine.connect() as conn:
+        assert "(department_id, date)" in _indexes(conn, "grocery.department_daily_metrics")
 
 
 def test_landing_tables_accept_exact_duplicate_rows(engine):
