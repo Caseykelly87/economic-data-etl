@@ -247,7 +247,7 @@ models:
 
   - name: store_daily_sales
     description: >
-      One row per store-day for the API: the landed store figures, the
+      One row per store-day: the landed store figures, the
       store's name and trade area, and the day's flag counts by severity
       (0 when none). Values are unrounded.
     data_tests:

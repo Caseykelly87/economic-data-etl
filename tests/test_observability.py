@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import json
+import logging
 import os
 from contextlib import redirect_stdout
 from unittest.mock import patch
@@ -22,8 +23,23 @@ def reset_structlog():
 
 
 class TestConfigureLogging:
-    def test_default_invocation_runs_without_error(self):
-        configure_logging()
+    def test_defaults_are_json_lines_at_info_when_stdout_is_not_a_terminal(self):
+        """With neither LOG_FORMAT nor LOG_LEVEL set, output piped to a file
+        or a log collector is one JSON object per line and info passes
+        while debug does not; calling configure_logging twice changes
+        nothing."""
+        env = {k: v for k, v in os.environ.items() if k not in ("LOG_FORMAT", "LOG_LEVEL")}
+        with patch.dict(os.environ, env, clear=True):
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                configure_logging()
+                configure_logging()
+                logger = structlog.get_logger("test")
+                logger.debug("debug_event")
+                logger.info("info_event", row_count=1)
+            lines = buf.getvalue().strip().splitlines()
+        assert [json.loads(line)["event"] for line in lines] == ["info_event"]
+        assert len(logging.getLogger().handlers) == 1
 
     def test_json_format_emits_parseable_json(self):
         with patch.dict(os.environ, {"LOG_FORMAT": "json"}, clear=False):

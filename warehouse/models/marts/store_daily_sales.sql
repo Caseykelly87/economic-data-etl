@@ -1,6 +1,8 @@
--- One row per store-day for the API's dashboard and store pages: the
--- store's figures as landed, its name and trade area, and how many flags
--- it had that day by severity (0 when none). Values are unrounded.
+-- One row per store-day: the store's figures as landed, its name and
+-- trade area, and how many flags it had that day by severity (0 when
+-- none). Values are unrounded. It reads the landing table directly
+-- because stg_store_daily_metrics renames the columns and rounds net
+-- sales to cents, which would change the values this model keeps.
 with store_days as (
 
     select

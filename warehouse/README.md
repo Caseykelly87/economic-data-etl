@@ -89,9 +89,9 @@ Marts (tables):
 - `department_summary`: per department over the whole loaded window and
   per calendar month: net sales, transactions, units, stores, days,
   sales-weighted gross margin, revenue share and the duplicate rows
-  dropped. Read by the API.
+  dropped.
 - `store_daily_sales`: each store-day as landed with the store's name,
-  trade area and flag counts by severity. Read by the API.
+  trade area and flag counts by severity.
 - `dim_store`, and `dim_fiscal_date` with the sim's 4-4-5 fiscal calendar
   over the loaded window
 - `fct_store_daily_sales`: each store-day with its trailing 28-day

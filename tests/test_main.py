@@ -12,6 +12,7 @@ from unittest.mock import patch
 import pandas as pd
 import pytest
 from sqlalchemy import text
+from sqlalchemy.exc import ArgumentError, OperationalError
 
 from src import main
 from src.config import BLS_SERIES, BLS_START_YEAR, FRED_SERIES
@@ -214,6 +215,66 @@ def test_load_error_exits_1(pipeline, caplog):
 
     assert excinfo.value.code == 1
     assert "Pipeline failed during load" in caplog.text
+
+
+_HOST = "db-host.internal.example"
+_PASSWORD = "hunter2-db-password"
+_DRIVER_TEXT = (
+    f'connection to server at "{_HOST}", port 5432 failed: '
+    f'FATAL:  password authentication failed for user "ks" ({_PASSWORD})'
+)
+
+
+def _assert_no_credentials(caplog):
+    for record in caplog.records:
+        for leaked in (_HOST, _PASSWORD, "SELECT"):
+            assert leaked not in record.getMessage()
+            assert leaked not in str(record.__dict__)
+
+
+def test_database_error_at_startup_is_logged_without_host_or_password(pipeline, caplog):
+    failure = OperationalError("SELECT 1", {}, Exception(_DRIVER_TEXT))
+    with patch("src.main.ensure_tables_exist", side_effect=failure):
+        with caplog.at_level(logging.DEBUG):
+            with pytest.raises(SystemExit):
+                main.run_pipeline()
+
+    _assert_no_credentials(caplog)
+    failed = [r for r in caplog.records if getattr(r, "status", None) == "failed"]
+    assert [r.error_type for r in failed] == ["OperationalError"]
+    assert failed[0].error == "OperationalError (Exception)"
+
+
+def test_unparseable_database_url_is_logged_without_the_url(pipeline, caplog):
+    failure = ArgumentError(f"Could not parse URL from string 'postgresql://ks:{_PASSWORD}@{_HOST}/db'")
+    with patch("src.main.create_engine", side_effect=failure):
+        with caplog.at_level(logging.DEBUG):
+            with pytest.raises(SystemExit):
+                main.run_pipeline()
+
+    _assert_no_credentials(caplog)
+
+
+def test_database_error_during_load_is_logged_without_host_or_password(pipeline, caplog):
+    failure = OperationalError("INSERT INTO raw.x VALUES (1)", {}, Exception(_DRIVER_TEXT))
+    with patch("src.main.upsert_observations", side_effect=failure):
+        with caplog.at_level(logging.DEBUG):
+            with pytest.raises(SystemExit):
+                main.run_pipeline()
+
+    _assert_no_credentials(caplog)
+
+
+def test_a_failed_source_is_logged_with_a_bounded_error(pipeline, caplog):
+    pipeline["bls"].side_effect = RuntimeError("x" * 2000)
+    with caplog.at_level(logging.ERROR):
+        with pytest.raises(SystemExit):
+            main.run_pipeline()
+
+    failed = [r for r in caplog.records if getattr(r, "series", None) == "batch"]
+    assert len(failed) == 1
+    assert failed[0].error.startswith("RuntimeError: xxx")
+    assert len(failed[0].error) <= 500
 
 
 def test_marts_reflect_the_upserted_rows(pipeline):

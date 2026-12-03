@@ -12,10 +12,12 @@ Two Python pipelines that share config, logging and CI:
   the seed the thresholds were fitted on and on a holdout seed. The
   output in `data/processed/canonical/` is the frozen two-year reference
   that the [API](https://github.com/Caseykelly87/economic-data-api)
-  bundles and the [portal](https://knot-shore-portal.vercel.app) shows
-  offline. The same code can also write each business date to Postgres,
-  which is how the daily pipeline is designed to run (see
-  [Grocery database](#grocery-database)).
+  bundles as its fixture data. The public
+  [portal](https://knot-shore-portal.vercel.app) is live on Vercel,
+  reading the Cloud Run API and Neon Postgres, which the daily job in
+  [knot-shore-platform](https://github.com/Caseykelly87/knot-shore-platform)
+  loads. That job uses the same code to write each business date to
+  Postgres (see [Grocery database](#grocery-database)).
 - **Macro pipeline.** Pulls 10 FRED series, 13 BLS series and 8 USDA ERS
   food-price forecasts, loads them into a raw, staging and mart layer
   (SQLite by default, Postgres through `DATABASE_URL`). The API serves
@@ -175,7 +177,7 @@ small department below zero).
 
 The committed files in `data/processed/canonical/` are built from the
 sim engine's default backfill (seed 42, 2024-01-01 to 2025-12-31,
-bundled realism fixture, engine commit 3e5769f).
+bundled realism fixture).
 
 | File | Grain | Rows |
 |---|---|---:|

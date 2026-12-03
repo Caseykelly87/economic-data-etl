@@ -48,6 +48,10 @@ versions follow [Semantic Versioning](https://semver.org/).
   when a rule that targets its type fired. The committed
   `detection_quality.json` is unchanged by this.
 - The rules config must set `zscore_threshold`.
+- Loads from a sim tree rewrite `grocery.promotions` only when the
+  schedule differs from the stored rows, so a daily run no longer
+  replaces the whole table for every date. `load-canonical` still leaves
+  it empty; the first sim load fills it.
 
 ### Fixed
 - A run that ends outside the handled errors (Ctrl-C, a missing file, a

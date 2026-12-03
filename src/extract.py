@@ -248,13 +248,20 @@ def fetch_bls_data(series_dict, start_year, end_year):
         "registrationkey": BLS_API_KEY
     }
 
-    response = requests.post(url, json=payload, headers=headers, timeout=15)
-    response.raise_for_status()
+    try:
+        response = requests.post(url, json=payload, headers=headers, timeout=15)
+        response.raise_for_status()
+    except requests.exceptions.RequestException as exc:
+        # The key travels in the request body, which a request error can
+        # carry; rebuild the error without it and drop the chain.
+        raise _redacted(exc) from None
 
     data = response.json()
 
     if data.get("status") != "REQUEST_SUCCEEDED":
-        raise RuntimeError(f"BLS API Error: {data.get('message')}")
+        raise RuntimeError(
+            redact_secrets(f"BLS API Error: {data.get('message')}")
+        )
 
     new_hash = compute_hash(data.get("Results", {}).get("series", []))
     old_hash = metadata.get("last_hash")
