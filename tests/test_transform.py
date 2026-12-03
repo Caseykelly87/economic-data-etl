@@ -1,7 +1,11 @@
+import csv
+from pathlib import Path
+
 import pandas as pd
 import pytest
 
 from src import transform
+from src.config import ERS_CATEGORY_MAP
 
 FRED_SERIES_MAP = {"UNRATE": "UNRATE", "PCE_NOMINAL": "PCEC"}
 BLS_SERIES_MAP  = {"CPI_URBAN": "CUUR0000SA0", "AVG_WAGES": "CES0500000003"}
@@ -242,17 +246,123 @@ def test_parse_ers_csv_empty_rows_returns_empty_dataframe():
     assert list(result.columns) == ["series_id", "series_name", "date", "value", "source"]
 
 
-def test_parse_ers_csv_missing_required_columns_returns_empty_dataframe():
-    """If 'Year' or 'Category' columns are absent the function must return an empty DataFrame."""
-    result = transform.parse_ers_csv({"rows": [{"Foo": "bar"}]}, ERS_CATEGORY_MAP_TEST, 2024)
-    assert isinstance(result, pd.DataFrame)
-    assert len(result) == 0
+def test_parse_ers_csv_unrecognised_layout_raises_and_names_the_columns():
+    """A file in neither known layout is an upstream change someone has to
+    look at; the error says what the file held instead of an empty parse."""
+    with pytest.raises(ValueError, match=r"layout not recognised.*'Foo'"):
+        transform.parse_ers_csv({"rows": [{"Foo": "bar"}]}, ERS_CATEGORY_MAP_TEST, 2024)
+
+
+def test_parse_ers_long_layout_without_annual_attributes_raises():
+    """Long-layout rows whose attributes carry no annual or forecast value
+    mean ERS renamed the attributes; that must fail loudly too."""
+    raw = {"rows": [{
+        "Top-level": "All food", "Aggregate": "", "Mid-level": "", "Low-level": "",
+        "Disaggregate": "", "Attribute": "Forecast 2026", "Unit": "Percent change",
+        "Value": "2.9",
+    }]}
+    expected = r"no annual or forecast-midpoint attributes.*Forecast 2026"
+    with pytest.raises(ValueError, match=expected):
+        transform.parse_ers_csv(raw, ERS_CATEGORY_MAP_TEST, 2024)
 
 
 def test_parse_ers_csv_sorted_oldest_first():
     result = transform.parse_ers_csv(_ERS_RAW, ERS_CATEGORY_MAP_TEST, 2024)
     dates = result["date"].tolist()
     assert dates == sorted(dates)
+
+
+# ERS publishes the outlook in a long layout: five hierarchy columns
+# (Top-level .. Disaggregate), then Attribute, Unit, Value. The fixtures
+# are trimmed copies of two releases; the March one still used the older
+# "Mid point of prediction interval" wording.
+_ERS_FIXTURES = Path(__file__).parent / "fixtures" / "ers"
+
+
+def _ers_fixture(name: str) -> dict:
+    """Read a captured ERS file the way fetch_ers_price_outlook does."""
+    with open(_ERS_FIXTURES / name, newline="", encoding="utf-8") as f:
+        return {"rows": [dict(row) for row in csv.DictReader(f)]}
+
+
+def _ers_values(result: pd.DataFrame, series_id: str) -> dict:
+    rows = result[result["series_id"] == series_id]
+    return {d.year: v for d, v in zip(rows["date"], rows["value"])}
+
+
+def test_parse_ers_long_layout_reads_annual_actuals_and_forecast_midpoints():
+    """Published annual changes and forecast-interval midpoints become one
+    value per series and year; the interval bounds and the monthly,
+    year-to-date and 20-year attributes are not annual values."""
+    result = transform.parse_ers_csv(
+        _ers_fixture("cpi_forecasts_2026_10.csv"), ERS_CATEGORY_MAP, 2024,
+    )
+    assert list(result.columns) == ["series_id", "series_name", "date", "value", "source"]
+    assert _ers_values(result, "ERS_FORECAST_ALL_FOOD") == pytest.approx(
+        {2024: 2.3, 2025: 2.9, 2026: 2.9, 2027: 3.0}
+    )
+    assert _ers_values(result, "ERS_FORECAST_DAIRY") == pytest.approx(
+        {2024: -0.2, 2025: 0.8, 2026: -0.1, 2027: 0.5}
+    )
+    assert {"ERS_FORECAST_ALL_FOOD", "ERS_FORECAST_FOOD_HOME", "ERS_FORECAST_DAIRY"} <= set(
+        result["series_id"]
+    )
+    assert (result.groupby("series_id").size() == 4).all()
+    assert (result["series_name"] == result["series_id"]).all()
+    assert (result["source"] == "ERS").all()
+    assert result["date"].tolist() == sorted(result["date"].tolist())
+
+
+def test_parse_ers_long_layout_maps_the_current_beverages_name():
+    """ERS labels the beverages category "Nonalcoholic beverages"; it must
+    still land on the configured beverages series."""
+    result = transform.parse_ers_csv(
+        _ers_fixture("cpi_forecasts_2026_10.csv"), ERS_CATEGORY_MAP, 2024,
+    )
+    assert _ers_values(result, "ERS_FORECAST_BEVERAGES") == pytest.approx(
+        {2024: 2.0, 2025: 3.8, 2026: 4.2, 2027: 3.2}
+    )
+
+
+def test_parse_ers_long_layout_names_a_row_by_its_deepest_level():
+    """A Beef and veal row sits under "Meats, poultry, and fish"; it must
+    not be read as the parent category."""
+    result = transform.parse_ers_csv(
+        _ers_fixture("cpi_forecasts_2026_03.csv"), ERS_CATEGORY_MAP, 2024,
+    )
+    assert _ers_values(result, "ERS_FORECAST_MEATS") == pytest.approx(
+        {2024: 1.7, 2025: 4.7, 2026: 2.9}
+    )
+
+
+def test_parse_ers_long_layout_accepts_the_older_midpoint_wording():
+    """The March release spelt it "Mid point of prediction interval"."""
+    result = transform.parse_ers_csv(
+        _ers_fixture("cpi_forecasts_2026_03.csv"), ERS_CATEGORY_MAP, 2024,
+    )
+    assert _ers_values(result, "ERS_FORECAST_ALL_FOOD") == pytest.approx(
+        {2024: 2.3, 2025: 2.9, 2026: 2.9}
+    )
+
+
+def test_parse_ers_long_layout_drops_years_before_start_year():
+    result = transform.parse_ers_csv(
+        _ers_fixture("cpi_forecasts_2026_03.csv"), ERS_CATEGORY_MAP, 2025,
+    )
+    assert set(_ers_values(result, "ERS_FORECAST_ALL_FOOD")) == {2025, 2026}
+
+
+def test_parse_ers_long_layout_prefers_the_annual_actual_over_a_forecast():
+    """Once ERS publishes the annual change for a year, that figure wins
+    over a forecast midpoint for the same year."""
+    base = {"Top-level": "All food", "Aggregate": "", "Mid-level": "",
+            "Low-level": "", "Disaggregate": "", "Unit": "Percent change"}
+    raw = {"rows": [
+        {**base, "Attribute": "Midpoint of forecast interval 2026", "Value": "2.9"},
+        {**base, "Attribute": "Annual 2026", "Value": "3.1"},
+    ]}
+    result = transform.parse_ers_csv(raw, ERS_CATEGORY_MAP, 2024)
+    assert _ers_values(result, "ERS_FORECAST_ALL_FOOD") == pytest.approx({2026: 3.1})
 
 
 

@@ -65,6 +65,13 @@ versions follow [Semantic Versioning](https://semver.org/).
   data, and the canonical totals test ignores years it does not list.
 - The README's department units figure says it counts the duplicate
   rows.
+- The ERS price outlook parses again. ERS publishes it in a long layout
+  (hierarchy columns, then Attribute, Unit, Value), which used to parse
+  to zero rows and fail the macro refresh on every run. Published annual
+  changes and forecast midpoints become the eight `ERS_FORECAST_*`
+  series; the beverages category's current name is mapped; an unknown
+  layout fails with the columns it found. Discovery reads the outlook's
+  main page, since the summary-findings page has no file links.
 
 ## [1.1.0] - 2026-11-29
 

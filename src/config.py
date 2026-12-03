@@ -23,7 +23,9 @@ DATABASE_URL = normalise_database_url(
 # API Keys
 FRED_API_KEY = os.getenv("FRED_API_KEY")
 BLS_API_KEY = os.getenv("BLS_API_KEY")
-ERS_SUMMARY_URL = "https://www.ers.usda.gov/data-products/food-price-outlook/summary-findings/"
+# The outlook's main page links the current CPI forecast file; the
+# summary-findings page carries no file links.
+ERS_OUTLOOK_URL = "https://www.ers.usda.gov/data-products/food-price-outlook/"
 
 # Macro extraction windows
 BLS_START_YEAR: int = 2021  # Earliest year fetched from BLS
@@ -133,6 +135,8 @@ ERS_CATEGORY_MAP = {
     "Dairy products": "ERS_FORECAST_DAIRY",
     "Fruits and vegetables": "ERS_FORECAST_FRUITS_VEG",
     "Nonalcoholic beverages and beverage materials": "ERS_FORECAST_BEVERAGES",
+    # The name ERS uses in the current outlook files.
+    "Nonalcoholic beverages": "ERS_FORECAST_BEVERAGES",
 }
 
 # ERS dimension entries (name -> series_id)

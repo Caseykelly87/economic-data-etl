@@ -70,8 +70,9 @@ def extract_and_transform(fred_watermarks: dict[str, str]):
 
     Returns ``(frames, failures)``: the parsed long-format frames that
     succeeded, and ``(source, label)`` pairs for each that did not. An
-    ERS file that parses to zero rows counts as a failure, because a
-    format change upstream shows up exactly that way.
+    ERS file in a layout the parser does not know fails with the columns
+    it held; one that parses but yields zero rows (every category renamed,
+    say) counts as a failure too.
     """
     frames = []
     failures: list[tuple[str, str]] = []
