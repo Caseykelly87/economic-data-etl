@@ -512,6 +512,56 @@ def test_bls_http_error_raises(temp_dirs, monkeypatch):
         extract.fetch_bls_data({"TEST": "TEST123"}, 2024, 2024)
 
 
+_BLS_SECRET = "s3cr3t-bls-key-value"
+
+
+@pytest.mark.parametrize("failure", [
+    requests.exceptions.HTTPError(f"500 Server Error: body registrationkey={_BLS_SECRET}"),
+    requests.exceptions.HTTPError(f"400 Client Error: key {_BLS_SECRET} rejected"),
+    requests.exceptions.ConnectionError(f"Max retries exceeded, payload key {_BLS_SECRET}"),
+])
+def test_bls_key_never_reaches_logs_or_the_raised_error(
+    temp_dirs, monkeypatch, caplog, failure,
+):
+    """The BLS key travels in the request body, and a request error can
+    carry the request with it. The error that reaches the pipeline must
+    be rebuilt without the key and must not chain to the original."""
+    monkeypatch.setattr(extract, "BLS_API_KEY", _BLS_SECRET)
+    monkeypatch.setattr(extract.time, "sleep", lambda _: None)
+    if isinstance(failure, requests.exceptions.HTTPError):
+        failure.response = MagicMock(status_code=400 if "400" in str(failure) else 500)
+    monkeypatch.setattr("requests.post", MagicMock(side_effect=failure))
+
+    with caplog.at_level("DEBUG"):
+        with pytest.raises(type(failure)) as excinfo:
+            extract.fetch_bls_data({"TEST": "TEST123"}, 2024, 2024)
+
+    assert _BLS_SECRET not in str(excinfo.value)
+    assert "REDACTED" in str(excinfo.value)
+    assert excinfo.value.__cause__ is None
+    assert excinfo.value.__suppress_context__
+    for record in caplog.records:
+        assert _BLS_SECRET not in record.getMessage()
+        assert _BLS_SECRET not in str(record.__dict__)
+
+
+def test_bls_error_message_echoing_the_key_is_redacted(temp_dirs, monkeypatch):
+    """A REQUEST_FAILED message is upstream text and may repeat the key."""
+    monkeypatch.setattr(extract, "BLS_API_KEY", _BLS_SECRET)
+    mock_post = MagicMock()
+    mock_post.return_value.json.return_value = {
+        "status": "REQUEST_FAILED",
+        "message": [f"Invalid registrationkey={_BLS_SECRET}"],
+    }
+    monkeypatch.setattr("requests.post", mock_post)
+
+    with pytest.raises(RuntimeError, match="BLS API Error") as excinfo:
+        extract.fetch_bls_data({"TEST": "TEST123"}, 2024, 2024)
+
+    assert _BLS_SECRET not in str(excinfo.value)
+    assert "REDACTED" in str(excinfo.value)
+
+
 # ==========================================================
 # ERS URL Discovery Tests
 # ==========================================================
