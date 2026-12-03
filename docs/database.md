@@ -54,7 +54,9 @@ following.
 - The three daily tables have no primary key and no uniqueness on
   `(date, store_id, ...)`: the sim injects exact duplicate department
   rows on purpose and detection is measured on finding them. Each has
-  an index on `(date)` and on `(store_id, date)`. `load_id` references
+  an index on `(date)` and on `(store_id, date)`; revision `0003` adds
+  `(department_id, date)` on `department_daily_metrics` for reads of one
+  department across every date. `load_id` references
   `ops.pipeline_runs`.
 - `line_no` is the row's 0-based position within its date in the order
   the batch transform emits rows (store rows by store; department rows
