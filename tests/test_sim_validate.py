@@ -7,6 +7,7 @@ the error names the rule and the file, and that nothing was written.
 
 from __future__ import annotations
 
+import json
 import shutil
 from pathlib import Path
 
@@ -14,6 +15,13 @@ import pytest
 
 from src import sim_cli, sim_ingest, sim_validate
 from src.exceptions import DataQualityError, ReconciliationError
+
+
+@pytest.fixture(autouse=True)
+def _json_logs(monkeypatch):
+    """Pin the renderer so every log line is one JSON object, whatever the
+    terminal or platform; the tests below parse it instead of matching text."""
+    monkeypatch.setenv("LOG_FORMAT", "json")
 
 
 @pytest.fixture
@@ -48,11 +56,34 @@ def _run_cli(root: Path, out: Path) -> int:
     return sim_cli.main(["--input-root", str(root), "--output-dir", str(out)])
 
 
-def _assert_failed_cleanly(root: Path, out: Path, capsys, rule: str, path_part: str):
+def _events(capsys) -> list[dict]:
+    """Parse the captured stdout into log events, one JSON object per line."""
+    lines = capsys.readouterr().out.splitlines()
+    return [json.loads(line) for line in lines if line.startswith("{")]
+
+
+def _failure(capsys) -> dict:
+    """The single sim_ingestion_failed event of a run that exited 1."""
+    failures = [e for e in _events(capsys) if e["event"] == "sim_ingestion_failed"]
+    assert len(failures) == 1
+    return failures[0]
+
+
+def _ends_with(path: str, *tail: str) -> bool:
+    """True when ``path`` ends with these path components.
+
+    Path splits on whichever separator the platform uses, so the check
+    does not depend on how the logged string spells its slashes or on
+    how a JSON or repr renderer escaped them.
+    """
+    return Path(path).parts[-len(tail):] == tail
+
+
+def _assert_failed_cleanly(root: Path, out: Path, capsys, rule: str, *path_tail: str):
     assert _run_cli(root, out) == 1
-    logged = capsys.readouterr().out
-    assert rule in logged
-    assert path_part in logged
+    failure = _failure(capsys)
+    assert failure["rule"] == rule
+    assert _ends_with(failure["path"], *path_tail), failure["path"]
     assert not out.exists() or not any(out.iterdir())
 
 
@@ -79,7 +110,7 @@ def test_file_in_a_misnamed_date_folder_fails_row_count(sim_tree, tmp_path, caps
     shutil.copy(_summary(sim_tree, "17"), stray / "store_summary.csv")
     _assert_failed_cleanly(
         sim_tree, tmp_path / "out", capsys,
-        "row_count_matches_source", str(Path("2024") / "6" / "18"),
+        "row_count_matches_source", "2024", "6", "18", "store_summary.csv",
     )
 
 
@@ -106,7 +137,7 @@ def test_row_dated_differently_from_its_folder_fails(sim_tree, tmp_path, capsys)
     _replace_in_file(_summary(sim_tree, "16"), "2024-06-16,3,", "2024-06-19,3,")
     _assert_failed_cleanly(
         sim_tree, tmp_path / "out", capsys,
-        "date_matches_folder", str(Path("06") / "16" / "store_summary.csv"),
+        "date_matches_folder", "06", "16", "store_summary.csv",
     )
 
 
@@ -138,7 +169,7 @@ def test_folder_that_is_not_a_real_date_fails(sim_tree, tmp_path, capsys):
         f.write("2024-03-01,1,1000.00,10,0.10\n")
     _assert_failed_cleanly(
         sim_tree, tmp_path / "out", capsys,
-        "date_matches_folder", str(Path("02") / "30"),
+        "date_matches_folder", "02", "30", "store_summary.csv",
     )
 
 
@@ -153,7 +184,7 @@ def test_duplicate_store_day_fails(sim_tree, tmp_path, capsys):
     path.write_text("".join(lines + [lines[2]]), encoding="utf-8")
     _assert_failed_cleanly(
         sim_tree, tmp_path / "out", capsys,
-        "unique_store_day", str(Path("06") / "16" / "store_summary.csv"),
+        "unique_store_day", "06", "16", "store_summary.csv",
     )
 
 
@@ -166,9 +197,12 @@ def test_duplicate_department_rows_are_kept_and_reported(sim_tree, tmp_path, cap
     path.write_text("".join(lines + [lines[1]]), encoding="utf-8")
     out = tmp_path / "out"
     assert _run_cli(sim_tree, out) == 0
-    logged = capsys.readouterr().out
-    assert "duplicate_department_rows" in logged
-    assert str(Path("06") / "16" / "department_sales.csv") in logged
+    warnings = [e for e in _events(capsys) if e["event"] == "duplicate_department_rows"]
+    assert len(warnings) == 1
+    assert warnings[0]["level"] == "warning"
+    assert warnings[0]["count"] == 1
+    assert len(warnings[0]["files"]) == 1
+    assert _ends_with(warnings[0]["files"][0], "06", "16", "department_sales.csv")
 
     import pandas as pd
     dept = pd.read_parquet(out / sim_cli.DEPARTMENT_OUTPUT_FILENAME)
@@ -201,10 +235,10 @@ def test_store_missing_a_day_inside_its_range_fails(sim_tree, tmp_path, capsys):
         encoding="utf-8",
     )
     assert _run_cli(sim_tree, tmp_path / "out") == 1
-    logged = capsys.readouterr().out
-    assert "no_date_gaps" in logged
-    assert "2024-06-16" in logged
-    assert str(Path("06") / "16" / "store_summary.csv") in logged
+    failure = _failure(capsys)
+    assert failure["rule"] == "no_date_gaps"
+    assert "2024-06-16" in failure["error"]
+    assert _ends_with(failure["path"], "06", "16", "store_summary.csv")
 
 
 def test_store_missing_the_first_day_is_a_gap(sim_tree, tmp_path, capsys):
@@ -212,26 +246,26 @@ def test_store_missing_the_first_day_is_a_gap(sim_tree, tmp_path, capsys):
     # start a day late is missing data, not a late opening.
     _drop_line(_summary(sim_tree, "15"), "2024-06-15,8,")
     assert _run_cli(sim_tree, tmp_path / "out") == 1
-    logged = capsys.readouterr().out
-    assert "no_date_gaps" in logged
-    assert "2024-06-15" in logged
+    failure = _failure(capsys)
+    assert failure["rule"] == "no_date_gaps"
+    assert "2024-06-15" in failure["error"]
 
 
 def test_store_missing_the_last_day_is_a_gap(sim_tree, tmp_path, capsys):
     _drop_line(_summary(sim_tree, "17"), "2024-06-17,3,")
     assert _run_cli(sim_tree, tmp_path / "out") == 1
-    logged = capsys.readouterr().out
-    assert "no_date_gaps" in logged
-    assert str(Path("06") / "17" / "store_summary.csv") in logged
+    failure = _failure(capsys)
+    assert failure["rule"] == "no_date_gaps"
+    assert _ends_with(failure["path"], "06", "17", "store_summary.csv")
 
 
 def test_store_in_dim_stores_absent_from_every_file_is_a_gap(sim_tree, tmp_path, capsys):
     for day in ("15", "16", "17"):
         _drop_line(_summary(sim_tree, day), f"2024-06-{day},8,")
     assert _run_cli(sim_tree, tmp_path / "out") == 1
-    logged = capsys.readouterr().out
-    assert "no_date_gaps" in logged
-    assert "'store_id': 8" in logged or "store_id=8" in logged
+    failure = _failure(capsys)
+    assert failure["rule"] == "no_date_gaps"
+    assert "store_id=8" in failure["error"] or "'store_id': 8" in failure["error"]
 
 
 # ---------------------------------------------------------------------------
@@ -250,9 +284,9 @@ def test_store_day_with_no_department_rows_fails(sim_tree, tmp_path, capsys):
         encoding="utf-8",
     )
     assert _run_cli(sim_tree, tmp_path / "out") == 1
-    logged = capsys.readouterr().out
-    assert "department_store_days_match_summary" in logged
-    assert str(Path("06") / "16" / "department_sales.csv") in logged
+    failure = _failure(capsys)
+    assert failure["rule"] == "department_store_days_match_summary"
+    assert _ends_with(failure["path"], "06", "16", "department_sales.csv")
 
 
 def test_department_rows_for_a_store_day_with_no_summary_row_fail(
@@ -262,9 +296,9 @@ def test_department_rows_for_a_store_day_with_no_summary_row_fail(
     with dept.open("a", encoding="utf-8") as f:
         f.write("2024-06-17,9,1,1000.00,0.00,1000.00,650.00,350.00,0.35,20,50,50.00,0.0,False\n")
     assert _run_cli(sim_tree, tmp_path / "out") == 1
-    logged = capsys.readouterr().out
-    assert "department_store_days_match_summary" in logged
-    assert str(Path("06") / "17" / "department_sales.csv") in logged
+    failure = _failure(capsys)
+    assert failure["rule"] == "department_store_days_match_summary"
+    assert _ends_with(failure["path"], "06", "17", "department_sales.csv")
 
 
 def test_one_missing_department_is_left_for_detection(sim_tree, tmp_path):
@@ -283,7 +317,7 @@ def test_negative_store_sales_fails(sim_tree, tmp_path, capsys):
     _replace_in_file(_summary(sim_tree, "15"), ",87400.00,", ",-87400.00,")
     _assert_failed_cleanly(
         sim_tree, tmp_path / "out", capsys,
-        "non_negative_sales_and_counts", str(Path("06") / "15" / "store_summary.csv"),
+        "non_negative_sales_and_counts", "06", "15", "store_summary.csv",
     )
 
 
@@ -299,7 +333,7 @@ def test_negative_department_units_fail(sim_tree, tmp_path, capsys):
     _replace_in_file(_departments(sim_tree, "17"), ",210,525,", ",210,-525,")
     _assert_failed_cleanly(
         sim_tree, tmp_path / "out", capsys,
-        "non_negative_sales_and_counts", str(Path("06") / "17" / "department_sales.csv"),
+        "non_negative_sales_and_counts", "06", "17", "department_sales.csv",
     )
 
 
