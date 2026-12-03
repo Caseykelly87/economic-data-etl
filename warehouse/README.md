@@ -3,17 +3,20 @@
 This folder is a dbt project that runs on Postgres. dbt builds SQL models
 in dependency order and runs tests on them. Its sources are the
 `grocery.*` landing tables that the ETL's database load writes (see
-[docs/database.md](../docs/database.md)); it builds staging views and
-mart tables from them, with the business rules written down as tests.
+[docs/database.md](../docs/database.md)). It builds staging views, three
+daily marts that grow by date, three serving marts the API reads (one per
+`/summary` resource) and four analysis marts, with the business rules
+written down as tests.
 
 ## What it is and is not
 
-- The API is designed to read one of its marts, `marts.department_summary`,
-  when it is current, and computes the same aggregate from the landing
-  tables otherwise. Nothing reads `store_daily_sales` yet. Nothing else
-  depends on the warehouse.
+- It is where every business aggregate the portal shows is defined: the
+  serving marts hold the final, rounded figures, and the API is designed
+  to read each one with a single select (query shapes below). The API
+  keeps its own landing-table SQL as a fallback for a database where the
+  marts do not exist yet.
 - It holds no data of its own: every table can be rebuilt from the
-  landing tables with `dbt build`.
+  landing tables with `dbt build --full-refresh`.
 - It is not the macro warehouse. The FRED, BLS and ERS marts are built
   by `src/marts.py` into `staging` and `public_analytics`.
 
@@ -37,15 +40,18 @@ setting, and the same three spellings, as the rest of the project), puts
 the parts in the `KS_PG_*` variables `profiles.yml` reads, and runs dbt
 with any arguments you give it. `sslmode` is taken from the URL's query
 string. `dbt build` creates the views and tables and runs every test
-after the model it covers; `python run_dbt.py clean` removes `target/`
-and `logs/`.
+after the model it covers; `python run_dbt.py build --full-refresh`
+rebuilds the incremental marts from scratch; `python run_dbt.py clean`
+removes `target/` and `logs/`.
 
 ## Read access
 
-dbt drops and recreates the mart tables on every build, which also drops
+dbt drops and recreates the table marts on every build, which also drops
 any grant made on them by hand. Set `KS_READ_ROLE` to the role that reads
 the marts (for example the API's read-only role) and every build grants
-it `select` on each mart table and `usage` on the `marts` schema:
+it `select` on each mart, `usage` on the `marts` schema, and default
+`select` on tables the build user creates in `marts` later, so a new mart
+is readable from its first build:
 
 ```bash
 cd warehouse && DATABASE_URL=postgresql://... KS_READ_ROLE=api_reader python run_dbt.py build
@@ -69,55 +75,162 @@ schema name as it is:
 
 ## Lineage
 
-Sources (`grocery` schema, written by `python -m src.grocery_cli`):
-`store_daily_metrics`, `department_daily_metrics`, `dim_stores`,
-`anomaly_flags`.
+```
+grocery.store_daily_metrics       -> stg_store_daily_metrics       \
+grocery.department_daily_metrics  -> stg_department_daily_metrics   > store_day, department_day,
+grocery.anomaly_flags             -> stg_anomaly_flags             /  exception_list (incremental)
+grocery.dim_stores                -> stg_dim_stores -> dim_store
+                                                    |
+store_day, department_day, exception_list, dim_store
+    -> dashboard_summary, store_summary, department_summary   (serving)
+    -> fct_department_margin_by_fiscal_period, fct_anomaly_summary
+stg_store_daily_metrics -> dim_fiscal_date
+```
 
-Staging (views, renaming and typing; load bookkeeping dropped):
+`dbt ls --resource-type exposure` lists the six API endpoints
+(`models/exposures.yml`) and the marts each one reads; `dbt docs
+generate` draws the whole graph. No mart reads a source directly.
 
-- `stg_store_daily_metrics`, `stg_dim_stores`, `stg_anomaly_flags`
-- `stg_department_daily_metrics`: also keeps one copy of each exact
-  duplicate department row (the sim injects them on purpose; 29 in the
-  frozen window) and counts the copies in `source_row_count`
+### Staging (views)
 
-Seed: `detection_rule_groups`, which rules are scored against injected
-anomalies (must match `scripts/evaluate_detection.py`; a pytest checks
-it).
+Renames and types; drops the landing tables' `line_no` and keeps
+`load_id`, the run that wrote the row, which the incremental marts use.
 
-Marts (tables):
+- Money becomes `numeric(14, 2)` and the labor and margin rates
+  `numeric(9, 4)`, so every sum in the marts is an exact decimal. The
+  casts are lossless only while landed values have at most two and four
+  decimals; `assert_staging_casts_are_lossless` compares every landed row
+  with its staged row and fails the build if a cast changed a value.
+- `stg_department_daily_metrics` keeps one copy of each exact duplicate
+  department row (the sim injects them on purpose; 29 in the frozen
+  window) and counts the copies in `source_row_count`.
 
-- `department_summary`: per department over the whole loaded window and
-  per calendar month: net sales, transactions, units, stores, days,
-  sales-weighted gross margin, revenue share and the duplicate rows
-  dropped.
-- `store_daily_sales`: each store-day as landed with the store's name,
-  trade area and flag counts by severity.
+### Daily marts (incremental)
+
+| Mart | Grain | Holds |
+|---|---|---|
+| `store_day` | store, date | landed store figures, trailing 28-day average sales, flag counts by severity |
+| `department_day` | store, date, department | de-duplicated department rows with margin dollars (`net_sales * gross_margin_pct`, exact) |
+| `exception_list` | store, date, rule | every flag as landed |
+
+### Serving marts (one per API resource)
+
+Each holds the final figures for its endpoints in rows told apart by a
+section column, so an endpoint is one filtered select with no arithmetic.
+Rebuilt in full on every run from the daily marts.
+
+| Mart | Sections | Read by |
+|---|---|---|
+| `dashboard_summary` | `window`, `period` (recent, pop, yoy), `day`, `store`, `trade_area` | `GET /summary/dashboard` |
+| `store_summary` | `store`, `day` (current year with the year before), `department`, `flag` | `GET /summary/stores`, `GET /summary/stores/{store_id}` |
+| `department_summary` (`period_grain`) | `window`, `period`, `store`, `day` | `GET /summary/departments`, `GET /summary/departments/{department_id}` |
+| `exception_list` with `dim_store` | | `GET /summary/exceptions` |
+
+Arithmetic: sums are exact decimals; every average and ratio is rounded
+once, money to 2 decimals and ratios to 6, half away from zero
+(`macros/rounding.sql`), and stored as double precision like the landing
+tables. Margins are weighted by sales (margin dollars over net sales).
+Department figures are after de-duplication. The recent, prior and
+year-earlier periods follow the rule in `macros/comparison_periods.sql`.
+
+The query each endpoint runs:
+
+```sql
+-- /summary/dashboard
+select * from marts.dashboard_summary
+order by section, sort_order nulls last, period nulls last, date nulls last;
+
+-- /summary/stores
+select * from marts.store_summary where section = 'store' order by store_id;
+
+-- /summary/stores/{store_id}
+select * from marts.store_summary where store_id = :store_id
+order by section, date nulls last, department_id nulls last, rule_id nulls last;
+
+-- /summary/departments
+select * from marts.department_summary where period_grain = 'window' order by department_id;
+
+-- /summary/departments/{department_id}
+select * from marts.department_summary where department_id = :department_id
+order by period_grain, period nulls last, sort_order nulls last, date nulls last;
+```
+
+`/summary/exceptions` filters `exception_list` by date range and pages
+it newest first, with the totals and facets over the whole range, in one
+statement (a CTE for the matching rows, an aggregate over it and a
+lateral page).
+
+### Analysis marts (tables)
+
 - `dim_store`, and `dim_fiscal_date` with the sim's 4-4-5 fiscal calendar
   over the loaded window
-- `fct_store_daily_sales`: each store-day with its trailing 28-day
-  average net sales
 - `fct_department_margin_by_fiscal_period`: chain-wide net sales and
   sales-weighted gross margin per fiscal period and department
 - `fct_anomaly_summary`: flags per rule, store and month, split by
   severity
 
+Every mart has an enforced contract (`config.contract.enforced` with a
+type for every column in `models/marts/_*.yml`), so a changed column
+type or name fails the build before a reader sees it.
+
+## Why the daily marts are incremental
+
+The landing tables grow by one business date a day, and a date can be
+loaded again later. A daily mart rebuilds only the dates written by a run
+newer than the newest `load_id` it holds (`macros/incremental_dates.sql`):
+
+1. A pre-hook works out those dates once, from all three staging models,
+   into a temporary table, and deletes their rows. Working the set out
+   once matters: deleting first lowers the watermark, so a second
+   calculation would also select dates that were never deleted.
+2. The model inserts the rows for those dates (`macros/fact_rows.sql`).
+   `store_day` also rebuilds the 27 days after each changed date, whose
+   trailing window includes it.
+
+dbt's built-in delete+insert deletes only the keys present in the new
+rows, so a date loaded again with no flags would keep its old ones;
+deleting by date first does not have that gap. A date removed from the
+landing tables altogether is not detected; `--full-refresh` handles that.
+
+The serving marts are rebuilt in full every run: their figures depend on
+the whole window (totals, periods, the current year), and building them
+from the daily marts takes well under a second at this size.
+
+## Why the serving marts hold finished figures
+
+The summary endpoints take no window parameter: each window is the data
+itself and the periods follow from it, so the figures change only when
+the pipeline runs. Computing them once per build puts every aggregate in
+one place, tested in SQL, and leaves the API one select per request with
+no arithmetic. The alternative, daily-grain marts with one grouped
+statement in the API per request, would have kept the period rule, the
+rounding and the rankings in the API's SQL. The one parameterised
+endpoint, `/summary/exceptions` (date range and paging), reads the
+daily-grain `exception_list`.
+
 ## Tests
 
 Generic tests (`unique`, `not_null`, `relationships`,
-`accepted_values`, and `unique_combination` for multi-column keys in
-`tests/generic/`) are declared next to each model in the `_*.yml`
-files. Seven singular tests in `tests/` state business rules; each
-returns the rows that break the rule:
+`accepted_values`, and in `tests/generic/` `unique_combination` for
+multi-column keys and `at_least` for open-ended keys such as department
+ids) are declared next to each model in the `_*.yml` files, along with
+contract constraints. Twelve singular tests in `tests/` state business
+rules; each returns the rows that break the rule:
 
 | Test | Rule |
 |---|---|
+| `assert_staging_casts_are_lossless` | Staging's decimal casts change no landed value |
+| `assert_daily_marts_match_landing_per_date` | Per date, the daily marts hold what was landed: rows, sales to the cent, transactions, units, duplicates and flag counts, against the landing tables' own float sums |
+| `assert_summaries_match_landing` | The serving marts' sums equal the landing tables' to the cent: per date, over the window, per store and per department after a `SELECT DISTINCT` |
+| `assert_incremental_marts_equal_a_full_rebuild` | Each incremental mart equals its own rows recomputed for every date from staging |
+| `assert_comparison_periods_follow_the_rule` | The period macro gives the expected periods on nine worked windows |
+| `assert_department_summary_rows_add_up_to_the_window` | Each department's day and store rows add up to its window row; window revenue shares add up to 1 |
 | `assert_department_sales_reconcile_to_store_sales` | Department net sales add up to the store's net sales on every store-day, within $1, except store-days flagged `department_reconciliation` |
 | `assert_no_missing_store_days` | Every store has a row on every day of the loaded window |
 | `assert_store_sales_match_canonical_totals` | Net sales are $225,516,853.87 in 2024 and $231,189,103.51 in 2025 (`vars` in `dbt_project.yml`); later years are not checked |
 | `assert_margin_mart_keeps_all_department_sales` | The fiscal period roll-up neither drops nor double counts department sales |
-| `assert_department_margin_gap_is_confined_to_reconciliation_breaks` | The gap between the store mart's and the margin mart's net sales equals the department-versus-store differences on the flagged store-days, and nothing else |
+| `assert_department_margin_gap_is_confined_to_reconciliation_breaks` | The gap between `store_day`'s and the margin mart's net sales equals the department-versus-store differences on the flagged store-days, and nothing else |
 | `assert_trailing_28d_average_matches_its_window` | The trailing 28-day average equals a direct mean over the day and the 27 days before it, for every store on four probe days taken from the data; fails if the probes do not resolve |
-| `assert_department_summary_months_add_up_to_the_window` | Each department's month rows add up to its window row, and window revenue shares add up to 1 |
 
 The reconciliation exception covers all 140 store-days in the frozen
 window flagged `department_reconciliation`: the 111 injected integrity
@@ -128,8 +241,8 @@ deduplication; the uniqueness test on `stg_department_daily_metrics`
 does.
 
 Over the frozen window the margin mart's net sales total
-$456,705,055.34 and `fct_store_daily_sales` totals $456,705,957.38. The
-$902.04 difference is the integrity breaches: on those store-days the
+$456,705,055.34 and `store_day` totals $456,705,957.38. The $902.04
+difference is the integrity breaches: on those store-days the
 department rows deliberately do not add up to the store row.
 
 ## Why Postgres only
@@ -151,3 +264,5 @@ flags is a pytest (`tests/test_detection_quality_counts.py`).
 - The frozen window starts on 2024-01-01, the first day of fiscal 2024,
   but its last three days (2025-12-29 to 31) are fiscal 2026 period 1.
   `days_in_data` shows how much of each period is present.
+- A date deleted from the landing tables (rather than loaded again) stays
+  in the incremental marts until a `--full-refresh`.
