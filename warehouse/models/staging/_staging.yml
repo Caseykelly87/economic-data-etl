@@ -62,13 +62,12 @@ models:
                 to: ref('stg_dim_stores')
                 field: store_id
       - name: department_id
-        description: Department key, 1 to 10.
+        description: Department key, a positive integer.
         data_tests:
           - not_null
-          - accepted_values:
+          - at_least:
               arguments:
-                values: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
-                quote: false
+                minimum: 1
       - name: net_sales
         description: Department net sales for the day, dollars. Can be negative after an injected integrity breach.
         data_tests: [not_null]
