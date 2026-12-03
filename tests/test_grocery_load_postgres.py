@@ -24,7 +24,7 @@ from pathlib import Path
 
 import pandas as pd
 import pytest
-from sqlalchemy import text
+from sqlalchemy import event, text
 
 from src import grocery_load
 from src.db import create_db_engine
@@ -139,6 +139,78 @@ def test_dim_stores_and_promotions_are_landed(engine, window_tree):
     assert stores[0] == (1, "63122", "29189", date(2009, 4, 15))
     promos = pd.read_csv(canonical_tree.PROMOTIONS)
     assert _scalar(engine, "SELECT count(*) FROM grocery.promotions") == len(promos)
+
+
+def _promotion_writes(engine) -> list[str]:
+    """Collects every DELETE or INSERT aimed at grocery.promotions."""
+    seen: list[str] = []
+
+    @event.listens_for(engine, "before_cursor_execute")
+    def record(conn, cursor, statement, parameters, context, executemany):
+        head = statement.lstrip().upper()
+        if "GROCERY.PROMOTIONS" in head and head.startswith(("DELETE", "INSERT")):
+            seen.append(statement.split()[0].upper())
+
+    return seen
+
+
+def _promotion_rows(engine) -> list[tuple]:
+    with engine.connect() as conn:
+        return conn.execute(text(
+            "SELECT department_id, start_date, end_date FROM grocery.promotions ORDER BY 1, 2, 3"
+        )).fetchall()
+
+
+def test_an_unchanged_schedule_is_not_rewritten_by_later_loads(engine, window_tree):
+    backfill(engine, window_tree, WINDOW_START, date(2024, 1, 3), macro_runner=_no_macro)
+    first_load_id = _scalar(engine, "SELECT min(load_id) FROM grocery.promotions")
+    rows_before = _promotion_rows(engine)
+    writes = _promotion_writes(engine)
+
+    outcome = run_daily(engine, window_tree, date(2024, 1, 10), macro_runner=_no_macro)
+
+    assert outcome.status == "succeeded" and outcome.counts.store == 7 * 8
+    assert writes == []
+    assert _promotion_rows(engine) == rows_before
+    assert _scalar(engine, "SELECT max(load_id) FROM grocery.promotions") == first_load_id
+
+
+def test_a_changed_schedule_is_written_once_for_a_multi_date_run(
+    engine, window_tree, tmp_path,
+):
+    backfill(engine, window_tree, WINDOW_START, date(2024, 1, 3), macro_runner=_no_macro)
+    tree = write_tree(tmp_path / "output", date_range(date(2024, 1, 4), date(2024, 1, 8)))
+    csv = tree / "promotions" / "promotions.csv"
+    schedule = pd.read_csv(csv)
+    extra = schedule.iloc[[0]].copy()
+    extra["department_id"] = 99
+    pd.concat([schedule, extra]).to_csv(csv, index=False)
+    writes = _promotion_writes(engine)
+
+    outcome = run_daily(engine, tree, date(2024, 1, 8), macro_runner=_no_macro)
+
+    assert outcome.status == "succeeded" and outcome.counts.store == 5 * 8
+    assert writes == ["DELETE", "INSERT"]
+    rows = _promotion_rows(engine)
+    assert len(rows) == len(schedule) + 1 and rows[-1][0] == 99
+    assert _scalar(engine, "SELECT count(DISTINCT load_id) FROM grocery.promotions") == 1
+    assert _scalar(engine, "SELECT max(load_id) FROM grocery.promotions") == outcome.run_id
+
+
+def test_canonical_load_leaves_promotions_empty_and_a_sim_load_fills_them(
+    engine, window_tree,
+):
+    """The canonical files hold no promotion schedule and a canonical load
+    runs no detection, so there is nothing to record; the first load from
+    a sim tree records the schedule its detection used."""
+    load_canonical_files(engine, macro_runner=_no_macro)
+    assert _scalar(engine, "SELECT count(*) FROM grocery.promotions") == 0
+
+    backfill(engine, window_tree, WINDOW_END, WINDOW_END, macro_runner=_no_macro)
+
+    promos = pd.read_csv(canonical_tree.PROMOTIONS)
+    assert _scalar(engine, "SELECT count(*) FROM grocery.promotions") == len(promos)
+    assert_database_equals_canonical(engine, WINDOW_START, WINDOW_END)
 
 
 def test_load_canonical_equals_the_canonical_files(engine):

@@ -10,7 +10,8 @@ For a range of business dates it:
    history and runs :func:`src.detect_rules.detect_range`,
 3. in one transaction, deletes the range's rows from the three daily
    tables and inserts the new ones, upserts ``grocery.dim_stores`` and
-   replaces ``grocery.promotions``.
+   replaces ``grocery.promotions`` only when the schedule differs from the
+   stored one.
 
 Each row carries ``load_id`` (the ``ops.pipeline_runs.run_id`` of the
 run that wrote it) and ``line_no`` (its 0-based position within its date
@@ -43,6 +44,7 @@ from sqlalchemy import (
     Text,
     delete,
     insert,
+    select,
     text,
 )
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -380,15 +382,35 @@ def upsert_dim_stores(conn: Connection, df: pd.DataFrame) -> None:
     conn.execute(stmt.on_conflict_do_update(index_elements=["store_id"], set_=updates))
 
 
-def replace_promotions(conn: Connection, run_id: int, df: pd.DataFrame) -> None:
-    conn.execute(delete(promotions))
-    rows = [
-        {"department_id": int(r["department_id"]), "start_date": r["start_date"],
-         "end_date": r["end_date"], "load_id": run_id}
+def _promotion_rows(df: pd.DataFrame) -> list[tuple[int, date, date]]:
+    return sorted(
+        (int(r["department_id"]), r["start_date"], r["end_date"])
         for r in df[["department_id", "start_date", "end_date"]].to_dict("records")
-    ]
-    if rows:
-        conn.execute(insert(promotions), rows)
+    )
+
+
+def sync_promotions(conn: Connection, run_id: int, df: pd.DataFrame) -> bool:
+    """Make ``grocery.promotions`` hold the schedule in ``df``.
+
+    The schedule is the sim's whole chain-wide calendar, not one day's
+    slice, so a load for one date would otherwise rewrite every row. The
+    stored rows are compared with the frame first, in the same
+    transaction (the caller holds the advisory lock), and nothing is
+    written when they match. Returns True when the table was replaced.
+    """
+    wanted = _promotion_rows(df)
+    stored = sorted(tuple(r) for r in conn.execute(
+        select(promotions.c.department_id, promotions.c.start_date, promotions.c.end_date)
+    ))
+    if stored == wanted:
+        return False
+    conn.execute(delete(promotions))
+    if wanted:
+        conn.execute(insert(promotions), [
+            {"department_id": d, "start_date": s, "end_date": e, "load_id": run_id}
+            for d, s, e in wanted
+        ])
+    return True
 
 
 # ---------------------------------------------------------------------------
@@ -426,7 +448,7 @@ def load_sim_range(
             start=start, end=end, promotions_df=promotions_df,
         )
         upsert_dim_stores(conn, dim_df)
-        replace_promotions(conn, run_id, promotions_df)
+        sync_promotions(conn, run_id, promotions_df)
         counts = replace_dates(conn, run_id, start, end, store_df, department_df, flags)
     log.info(
         "dates_loaded", run_id=run_id, start=start.isoformat(), end=end.isoformat(),
@@ -450,7 +472,10 @@ def load_canonical(
     transaction. Returns the first and last date and the row counts.
 
     No detection runs: the flags file is the batch detection output, and
-    the tests show a load from the sim tree reproduces it.
+    the tests show a load from the sim tree reproduces it. The canonical
+    files hold no promotion schedule (it is detection input, not output),
+    so ``grocery.promotions`` stays as it was; the first load from a sim
+    tree fills it.
     """
     frames = {}
     for key, name in CANONICAL_FILES.items():
