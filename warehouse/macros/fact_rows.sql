@@ -1,7 +1,9 @@
 {#
     The rows of the three incremental marts. Each model selects these
-    with rebuild=true, which limits them to the dates being rebuilt; with
-    rebuild=false they cover every date.
+    with rebuild=true, which limits them to the dates being rebuilt; the
+    singular test assert_incremental_marts_equal_a_full_rebuild selects
+    them with rebuild=false (every date) and compares. One definition, so
+    the test checks the incremental path and not a second copy of the SQL.
 #}
 
 {% macro store_day_rows(rebuild=false) -%}
