@@ -20,10 +20,10 @@ with department_totals as (
 store_totals as (
 
     select
-        sales_date,
+        date as sales_date,
         store_id,
-        net_sales as store_net_sales
-    from {{ ref('fct_store_daily_sales') }}
+        total_sales as store_net_sales
+    from {{ ref('store_day') }}
 
 ),
 

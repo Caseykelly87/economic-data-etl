@@ -51,15 +51,15 @@ mismatches as (
         direct.sales_date,
         direct.store_id,
         direct.direct_avg_net_sales,
-        mart.trailing_28d_avg_net_sales as mart_avg_net_sales,
+        mart.trailing_28d_avg_sales as mart_avg_net_sales,
         direct.direct_days,
         mart.trailing_28d_days as mart_days
     from direct
-    left join {{ ref('fct_store_daily_sales') }} as mart
+    left join {{ ref('store_day') }} as mart
         on direct.store_id = mart.store_id
-        and direct.sales_date = mart.sales_date
-    where mart.sales_date is null
-        or direct.direct_avg_net_sales is distinct from mart.trailing_28d_avg_net_sales
+        and direct.sales_date = mart.date
+    where mart.date is null
+        or direct.direct_avg_net_sales is distinct from mart.trailing_28d_avg_sales
         or direct.direct_days is distinct from mart.trailing_28d_days
 
 ),
