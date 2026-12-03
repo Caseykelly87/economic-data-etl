@@ -1,0 +1,85 @@
+version: 2
+
+# The serving marts: one per /summary resource. Each holds final, rounded
+# figures in rows told apart by a section column, so an endpoint reads
+# its mart with one statement and does no arithmetic. Rebuilt in full on
+# every run from the incremental daily marts. Column meaning per section
+# is in docs/ and the warehouse README.
+
+models:
+  - name: dashboard_summary
+    description: >
+      Everything /summary/dashboard shows. section is window (one row:
+      store data window, totals, severity counts), period (recent, pop,
+      yoy), day (chain sales per date), store (one per store with sales,
+      sort_order = rank by sales, then store_id) or trade_area (one per
+      profile of the store dimension, sort_order = display order). Flags
+      count only inside the store data window. Empty when there are no
+      store rows.
+    config:
+      contract:
+        enforced: true
+    data_tests:
+      - unique_combination:
+          arguments:
+            columns: [section, period, date, store_id, trade_area_profile]
+    columns:
+      - name: section
+        data_type: text
+        description: window, period, day, store or trade_area.
+        constraints: [{type: not_null}]
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [window, period, day, store, trade_area]
+      - name: period
+        data_type: text
+        description: recent, pop or yoy on period rows; null elsewhere.
+      - name: period_start
+        data_type: date
+        description: First date of the window or period.
+      - name: period_end
+        data_type: date
+        description: Last date of the window or period.
+      - name: date
+        data_type: date
+        description: The day, on day rows.
+      - name: store_id
+        data_type: integer
+        description: Store key, on store rows.
+      - name: store_name
+        data_type: text
+        description: Store name, "Store <id>" when the store is missing from the dimension.
+      - name: trade_area_profile
+        data_type: text
+        description: Profile, on trade_area rows.
+      - name: sort_order
+        data_type: integer
+        description: Rank by sales on store rows; display order on trade_area rows.
+      - name: store_count
+        data_type: integer
+        description: Dimension stores in the trade area.
+      - name: total_sales
+        data_type: double precision
+        description: Net sales, dollars, rounded to cents.
+      - name: total_transactions
+        data_type: bigint
+        description: Transactions (window, period and day rows).
+      - name: avg_labor_cost_pct
+        data_type: double precision
+        description: Mean of the store-day labor rates (not sales-weighted), 6 decimals; null when every value is missing.
+      - name: avg_sales_per_store
+        data_type: double precision
+        description: Trade area sales over its dimension store count, rounded to cents.
+      - name: exception_count
+        data_type: integer
+        description: Flags in the window or period, or of the trade area's stores within the window.
+      - name: info_count
+        data_type: integer
+        description: Window flags at info severity (window row).
+      - name: warning_count
+        data_type: integer
+        description: Window flags at warning severity (window row).
+      - name: critical_count
+        data_type: integer
+        description: Window flags at critical severity (window row).
