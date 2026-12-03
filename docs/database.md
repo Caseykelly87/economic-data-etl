@@ -62,9 +62,14 @@ following.
   rule). `ORDER BY date, line_no` gives back the canonical file order.
 - `zip` and `county_fips` are 5-character zero-padded text.
 - `promotions` is the sim's chain-wide promotion schedule, the extra
-  input the `gross_margin_band` rule needs. It is replaced whole by each
-  load from a sim tree, so it holds the schedule that load's detection
-  used.
+  input the `gross_margin_band` rule needs. A load from a sim tree
+  compares the tree's schedule with the stored rows inside its
+  transaction and replaces the table only when they differ, so a daily
+  run writes it at most once and `load_id` is the run that last changed
+  it. `load-canonical` leaves it empty: the canonical files are
+  detection output and hold no schedule, and that load runs no detection.
+  The first load from a sim tree fills it. Nothing reads the table; it
+  records the schedule detection used.
 
 "Data through" is `max(date)` in `grocery.store_daily_metrics`; the
 last run is the row with the highest `run_id`.
@@ -94,7 +99,7 @@ For a range of business dates, `src/grocery_load.py`:
    they are reloaded with `backfill`.
 4. in one transaction, takes an advisory lock, deletes the range's rows
    from the three daily tables, inserts the new ones, upserts
-   `dim_stores` and replaces `promotions`.
+   `dim_stores` and replaces `promotions` if the schedule changed.
 
 A range that starts before the first loaded date, or after the day
 after the last one, is refused: either would change the history that
