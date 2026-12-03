@@ -36,7 +36,7 @@ assert that ordinary sim engine output produces zero anomaly flags.
 
 ## Regeneration
 
-Captured from the sim engine at commit 3e5769f with its default backfill
+Captured from the sim engine with its default backfill
 (seed 42, 2024-01-01 to 2025-12-31, bundled realism fixture). The engine
 produces byte-identical output for a given seed and date. To refresh this
 fixture, copy the three files from a sim engine `output/` tree:
