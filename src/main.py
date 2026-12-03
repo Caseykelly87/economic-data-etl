@@ -18,6 +18,7 @@ from src.config import (
 # The macro pipeline logs through stdlib logging; the grocery pipeline
 # uses structlog directly. configure_logging() below wires the structlog
 # stdlib bridge so both render the same way.
+from src.db import error_text
 from src.extract import fetch_bls_data, fetch_ers_price_outlook, fetch_fred_data
 from src.load import (
     ensure_tables_exist,
@@ -40,12 +41,12 @@ configure_logging()
 
 def _log_source_failure(source: str, label: str, exc: Exception) -> None:
     logging.error(
-        f"{source} failed for {label}: {exc}",
+        f"{source} failed for {label}: {error_text(exc)}",
         extra={
             "source": source.lower(),
             "series": label,
             "status": "failed",
-            "error": str(exc),
+            "error": error_text(exc),
             "error_type": type(exc).__name__,
         },
     )
@@ -53,12 +54,12 @@ def _log_source_failure(source: str, label: str, exc: Exception) -> None:
 
 def _fail(stage: str, exc: Exception) -> None:
     logging.error(
-        f"Pipeline failed during {stage}: {exc}",
+        f"Pipeline failed during {stage}: {error_text(exc)}",
         extra={
             "source": "pipeline",
             "stage": stage,
             "status": "failed",
-            "error": str(exc),
+            "error": error_text(exc),
             "error_type": type(exc).__name__,
         },
     )
