@@ -145,14 +145,16 @@ select * from marts.store_summary where section = 'store' order by store_id;
 
 -- /summary/stores/{store_id}
 select * from marts.store_summary where store_id = :store_id
-order by section, date nulls last, department_id nulls last, rule_id nulls last;
+order by case section when 'store' then 0 when 'day' then 1 when 'department' then 2 else 3 end,
+    date nulls last, department_id nulls last, rule_id nulls last;
 
 -- /summary/departments
 select * from marts.department_summary where period_grain = 'window' order by department_id;
 
 -- /summary/departments/{department_id}
 select * from marts.department_summary where department_id = :department_id
-order by period_grain, period nulls last, sort_order nulls last, date nulls last;
+order by case period_grain when 'window' then 0 when 'period' then 1 when 'store' then 2 else 3 end,
+    period nulls last, sort_order nulls last, date nulls last;
 ```
 
 `/summary/exceptions` filters `exception_list` by date range and pages
