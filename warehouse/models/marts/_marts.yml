@@ -281,3 +281,121 @@ models:
         description: The pipeline run that wrote the landed store row; the incremental watermark.
         constraints: [{type: not_null}]
 
+  - name: department_day
+    description: >
+      One row per store, day and department after dropping exact duplicate
+      landing rows (identical in all seven values). source_row_count is
+      how many landed rows the row stands for, so landed totals can be
+      rebuilt from it. gross_margin_dollars is net_sales times
+      gross_margin_pct, exact. Incremental: a build rebuilds the dates a
+      newer run has written.
+    config:
+      contract:
+        enforced: true
+    constraints:
+      - type: primary_key
+        columns: [date, store_id, department_id]
+    columns:
+      - name: date
+        data_type: date
+        description: Trading day.
+        constraints: [{type: not_null}]
+      - name: store_id
+        data_type: integer
+        description: Store key.
+        constraints: [{type: not_null}]
+        data_tests:
+          - relationships:
+              arguments:
+                to: ref('dim_store')
+                field: store_id
+      - name: department_id
+        data_type: integer
+        description: Department key.
+        constraints: [{type: not_null}]
+      - name: net_sales
+        data_type: numeric(14, 2)
+        description: Department net sales for the day, dollars. Can be negative after an injected integrity breach.
+        constraints: [{type: not_null}]
+      - name: transactions
+        data_type: integer
+        description: Transactions that included the department.
+        constraints: [{type: not_null}]
+      - name: units_sold
+        data_type: integer
+        description: Units sold.
+        constraints: [{type: not_null}]
+      - name: gross_margin_pct
+        data_type: numeric(9, 4)
+        description: Gross margin as a fraction of net sales.
+        constraints: [{type: not_null}]
+      - name: gross_margin_dollars
+        data_type: numeric(20, 6)
+        description: net_sales * gross_margin_pct, exact. Summed and divided by summed net sales it gives the sales-weighted margin.
+        constraints: [{type: not_null}]
+      - name: source_row_count
+        data_type: integer
+        description: Identical landed rows this row stands for; 2 for an injected duplicate.
+        constraints: [{type: not_null}]
+      - name: load_id
+        data_type: bigint
+        description: The pipeline run that wrote the landed rows; the incremental watermark.
+        constraints: [{type: not_null}]
+
+  - name: exception_list
+    description: >
+      One row per detection rule firing on a store-day, every value as
+      landed. Incremental: a build rebuilds the dates a newer run has
+      written, found from all three landing tables, so a date loaded again
+      with no flags loses its old ones.
+    config:
+      contract:
+        enforced: true
+    constraints:
+      - type: primary_key
+        columns: [date, store_id, rule_id]
+    columns:
+      - name: date
+        data_type: date
+        description: The flagged store-day's date.
+        constraints: [{type: not_null}]
+      - name: store_id
+        data_type: integer
+        description: Store key. Not tied to dim_store, so a flag for a store missing from the dimension is still served (with no name).
+        constraints: [{type: not_null}]
+      - name: rule_id
+        data_type: text
+        description: The rule that fired.
+        constraints: [{type: not_null}]
+      - name: actual_value
+        data_type: double precision
+        description: The observed value, in the rule's unit.
+        constraints: [{type: not_null}]
+      - name: expected_low
+        data_type: double precision
+        description: Lower edge of the expected range.
+        constraints: [{type: not_null}]
+      - name: expected_high
+        data_type: double precision
+        description: Upper edge of the expected range.
+        constraints: [{type: not_null}]
+      - name: distance_from_band
+        data_type: double precision
+        description: How far the value sits outside the range.
+        constraints: [{type: not_null}]
+      - name: severity_score
+        data_type: double precision
+        description: Distance in band half-widths, or abs(z).
+        constraints: [{type: not_null}]
+      - name: severity_level
+        data_type: text
+        description: info, warning or critical.
+        constraints: [{type: not_null}]
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [info, warning, critical]
+      - name: load_id
+        data_type: bigint
+        description: The pipeline run that wrote the landed flag.
+        constraints: [{type: not_null}]

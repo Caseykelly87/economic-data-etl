@@ -1,6 +1,6 @@
 {#
-    The rows of the incremental marts. Each model selects these with
-    rebuild=true, which limits them to the dates being rebuilt; with
+    The rows of the three incremental marts. Each model selects these
+    with rebuild=true, which limits them to the dates being rebuilt; with
     rebuild=false they cover every date.
 #}
 
@@ -74,4 +74,38 @@
     left join flag_counts
         on store_days.sales_date = flag_counts.flag_date
         and store_days.store_id = flag_counts.store_id
+{%- endmacro %}
+
+
+{% macro department_day_rows(rebuild=false) -%}
+    select
+        sales_date as date,
+        store_id,
+        department_id,
+        net_sales,
+        transactions,
+        units_sold,
+        gross_margin_pct,
+        cast(net_sales * gross_margin_pct as numeric(20, 6)) as gross_margin_dollars,
+        source_row_count,
+        load_id
+    from {{ ref('stg_department_daily_metrics') }}
+    where {{ rebuild_filter('sales_date') if rebuild else 'true' }}
+{%- endmacro %}
+
+
+{% macro exception_list_rows(rebuild=false) -%}
+    select
+        flag_date as date,
+        store_id,
+        rule_id,
+        actual_value,
+        expected_low,
+        expected_high,
+        distance_from_band,
+        severity_score,
+        severity_level,
+        load_id
+    from {{ ref('stg_anomaly_flags') }}
+    where {{ rebuild_filter('flag_date') if rebuild else 'true' }}
 {%- endmacro %}
