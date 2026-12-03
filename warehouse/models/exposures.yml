@@ -1,0 +1,70 @@
+version: 2
+
+# The API endpoints that read the marts (economic-data-api, database
+# mode). Each endpoint reads its mart with one statement; the query
+# shapes are in the warehouse README. dbt lists these with
+# `dbt ls --resource-type exposure` and draws them in the docs lineage.
+
+exposures:
+  - name: api_summary_dashboard
+    label: GET /summary/dashboard
+    type: application
+    maturity: medium
+    description: Dashboard page figures; one select over dashboard_summary.
+    owner:
+      name: economic-data-api
+    depends_on:
+      - ref('dashboard_summary')
+
+  - name: api_summary_stores
+    label: GET /summary/stores
+    type: application
+    maturity: medium
+    description: Stores index; the store rows of store_summary.
+    owner:
+      name: economic-data-api
+    depends_on:
+      - ref('store_summary')
+
+  - name: api_summary_store
+    label: GET /summary/stores/{store_id}
+    type: application
+    maturity: medium
+    description: One store's page; every store_summary row for the store.
+    owner:
+      name: economic-data-api
+    depends_on:
+      - ref('store_summary')
+
+  - name: api_summary_departments
+    label: GET /summary/departments
+    type: application
+    maturity: medium
+    description: Departments index; the window rows of department_summary.
+    owner:
+      name: economic-data-api
+    depends_on:
+      - ref('department_summary')
+
+  - name: api_summary_department
+    label: GET /summary/departments/{department_id}
+    type: application
+    maturity: medium
+    description: One department's page; every department_summary row for the department.
+    owner:
+      name: economic-data-api
+    depends_on:
+      - ref('department_summary')
+
+  - name: api_summary_exceptions
+    label: GET /summary/exceptions
+    type: application
+    maturity: medium
+    description: >
+      Flags in a date range, newest first, one page with counts over the
+      whole range; exception_list joined to dim_store for store names.
+    owner:
+      name: economic-data-api
+    depends_on:
+      - ref('exception_list')
+      - ref('dim_store')
