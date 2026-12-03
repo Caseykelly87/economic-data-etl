@@ -2,31 +2,47 @@ version: 2
 
 models:
   - name: dim_store
+    config:
+      contract:
+        enforced: true
     description: The store dimension, one row per store.
     columns:
       - name: store_id
+        data_type: integer
         description: Store key.
         data_tests: [unique, not_null]
       - name: store_name
+        data_type: text
         description: Display name.
       - name: address
+        data_type: text
         description: Street address.
       - name: city
+        data_type: text
         description: City.
       - name: zip_code
+        data_type: text
         description: Five-digit ZIP code, as text.
       - name: county_fips
+        data_type: text
         description: Five-digit county FIPS code, as text.
       - name: trade_area_profile
+        data_type: text
         description: suburban-family, urban-dense or value-market.
       - name: square_feet
+        data_type: integer
         description: Sales floor area.
       - name: open_date
+        data_type: date
         description: Date the store opened.
       - name: base_daily_revenue
+        data_type: numeric(14, 2)
         description: The sim's baseline daily net sales for the store, dollars.
 
   - name: dim_fiscal_date
+    config:
+      contract:
+        enforced: true
     description: >
       One row per day in the data window with calendar and fiscal fields.
       Fiscal year is the ISO week-numbering year; periods follow a 4-4-5
@@ -35,20 +51,27 @@ models:
       fall in fiscal 2026 period 1, which is therefore partial.
     columns:
       - name: calendar_date
+        data_type: date
         description: The day.
         data_tests: [unique, not_null]
       - name: calendar_year
+        data_type: integer
         description: Calendar year of the day.
       - name: calendar_month
+        data_type: integer
         description: Calendar month of the day, 1 to 12.
       - name: iso_day_of_week
+        data_type: integer
         description: 1 (Monday) to 7 (Sunday).
       - name: fiscal_year
+        data_type: integer
         description: ISO week-numbering year.
         data_tests: [not_null]
       - name: fiscal_week
+        data_type: integer
         description: ISO week, 1 to 53.
       - name: fiscal_period
+        data_type: integer
         description: 4-4-5 period, 1 to 12.
         data_tests:
           - not_null
@@ -57,9 +80,13 @@ models:
                 values: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
                 quote: false
       - name: fiscal_quarter
+        data_type: integer
         description: Fiscal quarter, 1 to 4, from the period.
 
   - name: fct_department_margin_by_fiscal_period
+    config:
+      contract:
+        enforced: true
     description: >
       One row per fiscal period and department, all stores together. Gross
       margin dollars are each department-day's net sales times its margin
@@ -78,33 +105,47 @@ models:
             columns: [fiscal_year, fiscal_period, department_id]
     columns:
       - name: fiscal_year
+        data_type: integer
         description: ISO week-numbering year.
         data_tests: [not_null]
       - name: fiscal_period
+        data_type: integer
         description: 4-4-5 period, 1 to 12.
         data_tests: [not_null]
       - name: department_id
-        description: Department key, 1 to 10.
+        data_type: integer
+        description: Department key.
         data_tests: [not_null]
       - name: first_sales_date
+        data_type: date
         description: First day of the period present in the data.
       - name: last_sales_date
+        data_type: date
         description: Last day of the period present in the data.
       - name: days_in_data
+        data_type: integer
         description: Days of the period present in the data; short for the partial periods at either end.
       - name: store_days
-        description: Department-store-day rows rolled up. Lower than days times 8 when a department row is missing.
+        data_type: integer
+        description: Department-store-day rows rolled up. Lower than days times the store count when a department row is missing.
       - name: net_sales
+        data_type: numeric(18, 2)
         description: Net sales, dollars.
         data_tests: [not_null]
       - name: units_sold
+        data_type: bigint
         description: Units sold.
       - name: gross_margin
+        data_type: numeric(18, 2)
         description: Gross margin dollars.
       - name: gross_margin_pct
+        data_type: double precision
         description: Gross margin dollars over net sales.
 
   - name: fct_anomaly_summary
+    config:
+      contract:
+        enforced: true
     description: >
       One row per detection rule, store and calendar month with at least one
       flag. Counts flagged store-days and splits them by severity.
@@ -114,9 +155,11 @@ models:
             columns: [rule_id, store_id, flag_month]
     columns:
       - name: rule_id
+        data_type: text
         description: Detection rule.
         data_tests: [not_null]
       - name: rule_group
+        data_type: text
         description: scored or unscored, from the seed detection_rule_groups.
         data_tests:
           - not_null
@@ -124,6 +167,7 @@ models:
               arguments:
                 values: [scored, unscored]
       - name: store_id
+        data_type: integer
         description: Store key.
         data_tests:
           - not_null
@@ -132,17 +176,23 @@ models:
                 to: ref('dim_store')
                 field: store_id
       - name: flag_month
+        data_type: date
         description: First day of the calendar month.
         data_tests: [not_null]
       - name: flag_count
+        data_type: bigint
         description: Store-days the rule flagged for this store in the month.
       - name: info_count
+        data_type: bigint
         description: Flags at info severity.
       - name: warning_count
+        data_type: bigint
         description: Flags at warning severity.
       - name: critical_count
+        data_type: bigint
         description: Flags at critical severity.
       - name: max_severity_score
+        data_type: double precision
         description: Largest severity score among the flags.
 
   - name: store_day
