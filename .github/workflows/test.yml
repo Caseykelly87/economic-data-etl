@@ -145,10 +145,31 @@ jobs:
         working-directory: warehouse
         run: '"$RUNNER_TEMP/dbt/bin/python" run_dbt.py build'
 
-      - name: Check the read role can read the marts after a rebuild
+      # The daily marts are incremental. A second build with nothing new
+      # must rebuild nothing; loading the frozen window again gives every
+      # date a newer run id, so the next build deletes and rebuilds every
+      # date through the incremental path. Each build runs the test that
+      # the incremental marts equal a full rebuild.
+      - name: Build again with nothing new, then after a re-load of every date
+        run: |
+          (cd warehouse && "$RUNNER_TEMP/dbt/bin/python" run_dbt.py build)
+          python -m src.grocery_cli load-canonical
+          (cd warehouse && "$RUNNER_TEMP/dbt/bin/python" run_dbt.py build)
+
+      - name: Check the read role can read every mart after a rebuild
         run: |
           (cd warehouse && "$RUNNER_TEMP/dbt/bin/python" run_dbt.py run --select marts)
-          python -c "import os, sqlalchemy as sa; e = sa.create_engine(os.environ['DATABASE_URL'].replace('postgresql://', 'postgresql+psycopg2://', 1)); c = e.connect(); c.execute(sa.text('SET ROLE ks_reader')); print(c.execute(sa.text('SELECT count(*) FROM marts.department_summary')).scalar_one())"
+          python -c "import os, sqlalchemy as sa; e = sa.create_engine(os.environ['DATABASE_URL'].replace('postgresql://', 'postgresql+psycopg2://', 1)); c = e.connect(); marts = c.execute(sa.text(\"SELECT tablename FROM pg_tables WHERE schemaname = 'marts' ORDER BY 1\")).scalars().all(); c.execute(sa.text('SET ROLE ks_reader')); [print(t, c.execute(sa.text(f'SELECT count(*) FROM marts.{t}')).scalar_one()) for t in marts]"
+
+      # Real builds that check each serving mart records the landing load
+      # it reflects, including a build stopped by a failing test. Last,
+      # because these tests drop and recreate the database's schemas.
+      - name: Run the warehouse build tests
+        env:
+          TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/warehouse_test
+        run: |
+          pip install -r requirements-dev.txt
+          KS_DBT_PYTHON="$RUNNER_TEMP/dbt/bin/python" python -m pytest -q -rs tests/test_warehouse_build_postgres.py
 
   # The suite without a database, on Windows: the Postgres tests skip
   # themselves when TEST_DATABASE_URL is unset, and everything else
