@@ -194,9 +194,35 @@ rows, so a date loaded again with no flags would keep its old ones;
 deleting by date first does not have that gap. A date removed from the
 landing tables altogether is not detected; `--full-refresh` handles that.
 
-The serving marts are rebuilt in full every run: their figures depend on
-the whole window (totals, periods, the current year), and building them
-from the daily marts takes well under a second at this size.
+The serving marts are not incremental, by decision. Most of their rows
+are one per section, store or department, and the rows that do grow
+with the data (one per day in each) are a few thousand. Each rebuilds
+from the daily marts in well under a second (0.05 to 0.49 s on two years
+of data), and many of their figures depend on the whole window (totals,
+comparison periods, the current year, rankings), so an incremental
+version would have to work out which rows a new date touches. A full
+rebuild cannot drift from the daily marts; an incremental one could.
+
+## How a reader knows a mart is current
+
+Every serving mart, and `exception_list`, carries `source_load_id` on
+every row: the landing load it reflects. A daily mart's landing load is
+`max(load_id)` of the store landing rows when it read them; a serving
+mart takes the lowest of its inputs'. Every load, a new business date or
+an old date loaded again, writes store rows under a new, higher run id,
+so a mart is current exactly when
+
+```sql
+select (select max(source_load_id) from marts.dashboard_summary)
+     = (select max(load_id) from grocery.store_daily_metrics);
+```
+
+holds (the same for each mart). This catches the case a date check
+misses: a build that rebuilds `store_day` and then stops, for example on
+a failing test, leaves the serving marts downstream of it with old
+figures and an old `source_load_id`. `tests/test_warehouse_build_postgres.py`
+reproduces that build. `exception_list` stamps the value on every row
+after each build, so a load that brought no flags still moves it.
 
 ## Why the serving marts hold finished figures
 
@@ -216,8 +242,12 @@ Generic tests (`unique`, `not_null`, `relationships`,
 `accepted_values`, and in `tests/generic/` `unique_combination` for
 multi-column keys and `at_least` for open-ended keys such as department
 ids) are declared next to each model in the `_*.yml` files, along with
-contract constraints. Twelve singular tests in `tests/` state business
-rules; each returns the rows that break the rule:
+contract constraints. Two pytest tests in the repository's `tests/`
+(`test_warehouse_build_postgres.py`, run when `KS_DBT_PYTHON` names this
+environment's python and `TEST_DATABASE_URL` a throwaway database) run
+real builds and check `source_load_id`. Twelve singular tests in
+`tests/` here state business rules; each returns the rows that break the
+rule:
 
 | Test | Rule |
 |---|---|
