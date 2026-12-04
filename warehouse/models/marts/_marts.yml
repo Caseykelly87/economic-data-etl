@@ -396,3 +396,12 @@ models:
         data_type: bigint
         description: The pipeline run that wrote the landed flag.
         constraints: [{type: not_null}]
+      - name: source_load_id
+        data_type: bigint
+        description: >
+          The landing load the table reflects, the same on every row:
+          max(load_id) of grocery.store_daily_metrics when the last build
+          read the landing tables. Also the incremental watermark, so a
+          load with no flags still moves it. Below the landing tables'
+          current max(load_id) means the table is behind.
+        constraints: [{type: not_null}]

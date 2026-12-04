@@ -83,6 +83,15 @@ models:
       - name: critical_count
         data_type: integer
         description: Window flags at critical severity (window row).
+      - name: source_load_id
+        data_type: bigint
+        description: >
+          The landing load this mart reflects, on every row: the lowest of
+          what its inputs were built from, each being max(load_id) of
+          grocery.store_daily_metrics when that input read the landing
+          tables. Every load writes store rows under a new, higher run id,
+          so a value below the landing tables' current max(load_id) means
+          this mart is behind them.
 
   - name: store_summary
     description: >
@@ -225,6 +234,15 @@ models:
       - name: severity_level
         data_type: text
         description: As landed (flag rows).
+      - name: source_load_id
+        data_type: bigint
+        description: >
+          The landing load this mart reflects, on every row: the lowest of
+          what its inputs were built from, each being max(load_id) of
+          grocery.store_daily_metrics when that input read the landing
+          tables. Every load writes store rows under a new, higher run id,
+          so a value below the landing tables' current max(load_id) means
+          this mart is behind them.
 
   - name: department_summary
     description: >
@@ -322,3 +340,12 @@ models:
       - name: total_stores
         data_type: integer
         description: Stores in the store dimension (window rows).
+      - name: source_load_id
+        data_type: bigint
+        description: >
+          The landing load this mart reflects, on every row: the lowest of
+          what its inputs were built from, each being max(load_id) of
+          grocery.store_daily_metrics when that input read the landing
+          tables. Every load writes store rows under a new, higher run id,
+          so a value below the landing tables' current max(load_id) means
+          this mart is behind them.

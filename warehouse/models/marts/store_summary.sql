@@ -313,6 +313,19 @@ flag_section as (
 
 ),
 
+-- The landing load this mart reflects: the oldest of what its inputs were
+-- built from (least ignores an empty input), so an input that was not
+-- rebuilt shows as a lower value. See macros/incremental_dates.sql.
+build_source as (
+
+    select least(
+        (select max(load_id) from {{ ref('store_day') }}),
+        (select max(load_id) from {{ ref('department_day') }}),
+        (select max(source_load_id) from {{ ref('exception_list') }})
+    ) as source_load_id
+
+),
+
 sections as (
 
     select * from store_section
@@ -364,5 +377,7 @@ select
     expected_high,
     distance_from_band,
     severity_score,
-    severity_level
+    severity_level,
+    build_source.source_load_id
 from sections
+cross join build_source

@@ -250,6 +250,14 @@ day_section as (
 
 ),
 
+-- The landing load this mart reflects: what department_day was built
+-- from. See macros/incremental_dates.sql.
+build_source as (
+
+    select max(load_id) as source_load_id from {{ ref('department_day') }}
+
+),
+
 sections as (
 
     select * from window_section
@@ -285,5 +293,7 @@ select
     exact_duplicate_rows_dropped,
     data_start,
     data_end,
-    total_stores
+    total_stores,
+    build_source.source_load_id
 from sections
+cross join build_source

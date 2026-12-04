@@ -277,6 +277,18 @@ trade_area_section as (
 
 ),
 
+-- The landing load this mart reflects: the oldest of what its inputs were
+-- built from (least ignores an empty input), so an input that was not
+-- rebuilt shows as a lower value. See macros/incremental_dates.sql.
+build_source as (
+
+    select least(
+        (select max(load_id) from {{ ref('store_day') }}),
+        (select max(source_load_id) from {{ ref('exception_list') }})
+    ) as source_load_id
+
+),
+
 sections as (
 
     select * from window_section
@@ -309,5 +321,7 @@ select
     cast(exception_count as integer) as exception_count,
     cast(info_count as integer) as info_count,
     cast(warning_count as integer) as warning_count,
-    cast(critical_count as integer) as critical_count
+    cast(critical_count as integer) as critical_count,
+    build_source.source_load_id
 from sections
+cross join build_source

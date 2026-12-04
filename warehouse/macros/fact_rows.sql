@@ -107,7 +107,8 @@
         distance_from_band,
         severity_score,
         severity_level,
-        load_id
+        load_id,
+        {{ build_source_load_id() if rebuild else landing_load_id() }} as source_load_id
     from {{ ref('stg_anomaly_flags') }}
     where {{ rebuild_filter('flag_date') if rebuild else 'true' }}
 {%- endmacro %}
