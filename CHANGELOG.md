@@ -32,6 +32,10 @@ versions follow [Semantic Versioning](https://semver.org/).
   `exception_list`: a build deletes and rebuilds only the dates written
   by a run newer than the mart's latest `load_id`, so a date loaded again
   is rebuilt too, including one that no longer has any flags.
+- `source_load_id` on every row of the serving marts and
+  `exception_list`: the landing load each reflects, so a reader can tell
+  a mart left behind by a build that stopped part way. Postgres tests
+  run real dbt builds to check it (`KS_DBT_PYTHON`).
 - Comparison periods (recent, prior, year earlier) as a SQL macro with a
   test on nine worked windows.
 - Migration `0003`: index `(department_id, date)` on
