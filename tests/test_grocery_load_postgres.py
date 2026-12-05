@@ -45,7 +45,7 @@ from src.schemas import (
 from src.sim_ingest import date_range
 from tests import canonical_tree
 from tests.canonical_tree import DEPARTMENT, FLAGS, STORE, canonical_slice, write_tree
-from tests.postgres_support import reset_database, url_or_skip
+from tests.postgres_support import clean_database, reset_database, url_or_skip
 
 pytestmark = pytest.mark.postgres
 
@@ -56,14 +56,24 @@ def _no_macro() -> str:
     raise AssertionError("the macro refresh must not run without --with-macro")
 
 
-@pytest.fixture
-def engine():
+@pytest.fixture(scope="module")
+def migrated_url():
+    """The test database, reset and migrated once for this module."""
     url = url_or_skip()
     eng = create_db_engine(url)
     reset_database(eng)
     upgrade_database(url)
-    yield eng
+    yield url
     reset_database(eng)
+    eng.dispose()
+
+
+@pytest.fixture
+def engine(migrated_url):
+    """An engine on a migrated database whose tables are all empty."""
+    eng = create_db_engine(migrated_url)
+    clean_database(eng)
+    yield eng
     eng.dispose()
 
 
