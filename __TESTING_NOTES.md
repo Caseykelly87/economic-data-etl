@@ -10,6 +10,15 @@ grocery pipeline and in-memory SQLite for the macro warehouse, plus
 Postgres files (below) that run only when a test database is given. Run
 `python -m pytest --collect-only -q` for the current test count.
 
+`python -m pytest -n auto --dist loadfile` runs the files on several
+processes (pytest-xdist). `tests/postgres_support.py` gives each worker
+its own database, named after the one in `TEST_DATABASE_URL`
+(`etl_test` becomes `etl_gw0_test`) and created on first use; the
+names still pass the throwaway-name guard
+(`test_postgres_support.py`). `loadfile` keeps a file's tests on one
+worker, so module fixtures are built once and the two dbt build tests
+never share `warehouse/target` at the same time.
+
 Tests are graded with three labels:
 
 - **Business-correctness.** Asserts a value or outcome worked out from
@@ -90,10 +99,20 @@ SHA-256 comparison of repeat runs for determinism.
   database slice equals the canonical files to the bit after a one-batch
   load, after daily runs that need both detection look-backs, and (with
   `ETL_FULL_DAILY_TEST=1`) after all 731 days loaded one at a time;
-  re-loading a date changes only `load_id`; a failure mid-date rolls
-  back; `run-daily` gap-fills and reads only its own dates from the sim
-  tree. The sim tree is rebuilt from the canonical files by
-  `tests/canonical_tree.py`. The same guard as above applies.
+  the `COPY` path writes what a row-by-row insert writes, column by
+  column; re-loading a date changes only `load_id`; a failure mid-date
+  rolls back; `run-daily` gap-fills and reads only its own dates from
+  the sim tree; each run records its trigger, a failed one included.
+  The sim tree is rebuilt from the canonical files by
+  `tests/canonical_tree.py`. The same guard as above applies. The
+  module migrates once and truncates every owned table before each test
+  (`clean_database`), falling back to a full reset when the database is
+  not at the head revision. A rollback-per-test fixture would not test
+  the same thing: the load opens its own connections, commits per date
+  and holds a session-level advisory lock.
+- `test_grocery_load_copy.py`: the `COPY` payload without a database:
+  floats parse back to the same bits, NaN is NULL, an empty string is
+  not, and `line_no` restarts on each date.
 - `test_detect_revisions.py`: dated threshold revisions. A row is judged
   by the band in force on its own date, a revision keeps the keys it does
   not name, `transactions_band` keeps the original ticket centers, bad

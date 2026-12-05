@@ -55,6 +55,13 @@ versions follow [Semantic Versioning](https://semver.org/).
 - Postgres tests for the migrations and the grocery load, including the
   731-day day-by-day equality with the canonical files
   (`ETL_FULL_DAILY_TEST=1`), and `docs/database.md`.
+- `ops.pipeline_runs.trigger` (revision `0004`): what started each run.
+  `run-daily` and `backfill` take `--trigger NAME` or read
+  `KS_RUN_TRIGGER`; the value is written when the run starts and appears
+  in `run_started` and `run_finished`. Empty means none; anything but a
+  1 to 32 character lower-case token is a usage error.
+- `pytest -n auto --dist loadfile` (pytest-xdist 3.8.0): each worker
+  creates and uses its own test database.
 
 ### Changed
 - Every warehouse mart has an enforced dbt contract.
@@ -81,6 +88,17 @@ versions follow [Semantic Versioning](https://semver.org/).
   schedule differs from the stored rows, so a daily run no longer
   replaces the whole table for every date. `load-canonical` still leaves
   it empty; the first sim load fills it.
+- The landing tables are loaded with `COPY` instead of row inserts,
+  inside the same one-transaction delete and replace; the frozen window's
+  `load-canonical` went from 1.73 s to 0.58 s and a one-batch `backfill`
+  from 3.20 s to 1.74 s. Values are identical, except that a -0.0 now
+  keeps its sign.
+- The band rules and `gross_margin_band` run on arrays through one
+  helper instead of row loops, with identical flags: one day's detection
+  went from 0.123 s to 0.089 s and the whole window's from 0.71 s to
+  0.39 s.
+- The grocery load tests migrate once per module and truncate between
+  tests instead of dropping and migrating around every test.
 
 ### Fixed
 - A run that ends outside the handled errors (Ctrl-C, a missing file, a
