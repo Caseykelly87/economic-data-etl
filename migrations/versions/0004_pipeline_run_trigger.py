@@ -1,8 +1,9 @@
 """Record what started each pipeline run.
 
-``ops.pipeline_runs.trigger`` names the source of a run, for example
-``schedule`` (the GitHub cron), ``cloud-scheduler`` (the Cloud Scheduler
-dispatch) or ``workflow_dispatch`` (started by hand), so the run history
+``ops.pipeline_runs.trigger`` names the source of a run, as the daily
+job sends it: ``cloud-scheduler`` (the Cloud Scheduler dispatch),
+``github-schedule`` (the GitHub cron), ``manual`` (started by hand) or
+``compose-rehearsal`` (the local stack rehearsal), so the run history
 shows which trigger fired. It is nullable: rows written before this
 revision, and commands run without a trigger, leave it empty. The check
 holds it to the token the load commands accept, so the API can show it

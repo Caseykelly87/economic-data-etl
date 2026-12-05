@@ -23,8 +23,9 @@ records its outcome in the run row's ``macro_status`` without letting it
 change the exit code.
 
 ``backfill`` and ``run-daily`` take ``--trigger NAME``, or read
-``KS_RUN_TRIGGER`` when the argument is absent: what started the run,
-for example ``schedule``, ``cloud-scheduler`` or ``workflow_dispatch``.
+``KS_RUN_TRIGGER`` when the argument is absent or blank: what started
+the run. The daily job sends ``cloud-scheduler``, ``github-schedule``,
+``manual`` or ``compose-rehearsal``.
 It is written to the run row's ``trigger`` column when the run starts
 and appears in the ``run_started`` and ``run_finished`` log events. An
 empty value means no trigger; anything but 1 to 32 lower-case letters,

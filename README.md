@@ -115,7 +115,8 @@ python -m src.grocery_cli run-daily --sim-output-root /path/to/sim/output   # ev
 transaction, and `pending-dates` prints the dates `run-daily` would
 load. `backfill` and `run-daily` take `--trigger NAME` (or
 `KS_RUN_TRIGGER`) and record what started the run in
-`ops.pipeline_runs.trigger`. Rows go in with `COPY`; on the frozen
+`ops.pipeline_runs.trigger`: `cloud-scheduler`, `github-schedule`,
+`manual` or `compose-rehearsal` from the daily job. Rows go in with `COPY`; on the frozen
 window `load-canonical` takes 0.58 s and a one-batch `backfill` 1.74 s. [docs/database.md](docs/database.md) has the tables, the load
 rules and how the database is tested against the canonical files.
 

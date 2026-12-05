@@ -36,7 +36,7 @@ following; `0003` and `0004` add an index and a column, noted below.
 | `rows_store`, `rows_department`, `rows_flags` | integer | Rows the run wrote |
 | `macro_status` | text | `succeeded`, `failed` or `skipped` |
 | `detail` | text | Why it failed (`interrupted by KeyboardInterrupt`, `abandoned`, an error), or a note such as "up to date through 2026-12-01" |
-| `trigger` | text, nullable (revision `0004`) | What started the run (`schedule`, `cloud-scheduler`, `workflow_dispatch`); null for `load-canonical`, for runs given none and for rows from before the column. A check holds it to 1 to 32 lower-case letters, digits, hyphens or underscores |
+| `trigger` | text, nullable (revision `0004`) | What started the run: `cloud-scheduler`, `github-schedule`, `manual` or `compose-rehearsal` from the daily job; null for `load-canonical`, for runs given none and for rows from before the column. A check holds it to 1 to 32 lower-case letters, digits, hyphens or underscores |
 
 `grocery` landing tables:
 
@@ -161,11 +161,21 @@ python -m src.grocery_cli pending-dates [--through YYYY-MM-DD]
   `skipped`.
 - `--trigger NAME` (`backfill`, `run-daily`) records what started the
   run in the row's `trigger` column, written when the run starts so a
-  failed run keeps it. Without the argument the command reads
-  `KS_RUN_TRIGGER`; an empty value in either means no trigger, so a
-  workflow can pass an input that is unset on scheduled runs. Anything
-  but 1 to 32 lower-case letters, digits, hyphens or underscores is a
-  usage error (exit 2) before the command touches the database.
+  failed run keeps it. Without the argument, or with a blank one, the
+  command reads `KS_RUN_TRIGGER`; an empty value in both means no
+  trigger, so a workflow can pass an input that is unset on scheduled
+  runs. Anything but 1 to 32 lower-case letters, digits, hyphens or
+  underscores is a usage error (exit 2) before the command touches the
+  database; `start_run` applies the same rule for any other caller.
+  `load-canonical` and `pending-dates` do not read the variable.
+  The names the daily job sends:
+
+  | Trigger | Run started by |
+  |---|---|
+  | `cloud-scheduler` | the Cloud Scheduler job dispatching the workflow |
+  | `github-schedule` | the workflow's own GitHub cron |
+  | `manual` | a dispatch from the Actions page |
+  | `compose-rehearsal` | the local stack rehearsal |
 
 Exit codes: 0 success, 1 a pipeline or database error (one
 `grocery_load_failed`, `pending_dates_failed`, `database_config_failed`,

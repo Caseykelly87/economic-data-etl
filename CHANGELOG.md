@@ -59,7 +59,9 @@ versions follow [Semantic Versioning](https://semver.org/).
   `run-daily` and `backfill` take `--trigger NAME` or read
   `KS_RUN_TRIGGER`; the value is written when the run starts and appears
   in `run_started` and `run_finished`. Empty means none; anything but a
-  1 to 32 character lower-case token is a usage error.
+  1 to 32 character lower-case token is a usage error. The daily job
+  sends `cloud-scheduler`, `github-schedule`, `manual` or
+  `compose-rehearsal`.
 - `pytest -n auto --dist loadfile` (pytest-xdist 3.8.0): each worker
   creates and uses its own test database.
 
