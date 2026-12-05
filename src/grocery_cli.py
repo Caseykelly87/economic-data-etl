@@ -47,7 +47,6 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import re
 import subprocess
 import sys
 from dataclasses import dataclass, field
@@ -72,6 +71,7 @@ from src.exceptions import DatabaseLoadError, DetectionError, SimIngestError
 from src.grocery_load import (
     LoadCounts,
     RunInProgressError,
+    check_trigger,
     finish_run,
     load_canonical,
     load_sim_range,
@@ -87,9 +87,8 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_RULES_PATH = REPO_ROOT / "config" / "detection_rules.yaml"
 DEFAULT_CANONICAL_DIR = REPO_ROOT / "data" / "processed" / "canonical"
 MACRO_TIMEOUT_SECONDS = 900
-# What started a run: a short token, the same rule as the column's check.
+# What started a run, when --trigger is absent or blank.
 TRIGGER_ENV_VAR = "KS_RUN_TRIGGER"
-TRIGGER_PATTERN = re.compile(r"[a-z0-9_-]{1,32}")
 
 # Errors a load reports as a failed run (exit 1) rather than a traceback.
 LOAD_ERRORS: tuple[type[Exception], ...] = (
@@ -144,22 +143,16 @@ def pending_dates(engine: Engine, through: date) -> list[date]:
 
 
 def resolve_trigger(argument: str | None) -> str | None:
-    """The run's trigger: ``argument`` if given, else ``KS_RUN_TRIGGER``.
+    """The run's trigger: ``argument`` unless it is absent or blank, then
+    ``KS_RUN_TRIGGER``.
 
-    An empty or blank value means no trigger (a workflow input left
-    empty). Anything else must be 1 to 32 lower-case letters, digits,
-    hyphens or underscores, or :class:`ValueError` is raised.
+    An empty or blank value in both means no trigger (a workflow input
+    left empty). Whichever value is used must pass
+    :func:`src.grocery_load.check_trigger`, or :class:`ValueError` is
+    raised.
     """
-    value = argument if argument else os.environ.get(TRIGGER_ENV_VAR, "")
-    value = value.strip()
-    if not value:
-        return None
-    if not TRIGGER_PATTERN.fullmatch(value):
-        raise ValueError(
-            f"trigger {value!r} must be 1 to 32 lower-case letters, digits, "
-            "hyphens or underscores (for example schedule or cloud-scheduler)"
-        )
-    return value
+    value = (argument or "").strip() or os.environ.get(TRIGGER_ENV_VAR, "").strip()
+    return check_trigger(value or None)
 
 
 def run_macro_refresh() -> str:
@@ -409,7 +402,7 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--end is before --start")
     trigger = None
     if args.command in ("backfill", "run-daily"):
-        source = "--trigger" if args.trigger else TRIGGER_ENV_VAR
+        source = "--trigger" if (args.trigger or "").strip() else TRIGGER_ENV_VAR
         try:
             trigger = resolve_trigger(args.trigger)
         except ValueError as exc:

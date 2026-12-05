@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import io
 import math
+import re
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
@@ -81,6 +82,9 @@ DETAIL_MAX_CHARS = 500
 # How a missing value is spelled in the COPY payload. Not the CSV default
 # (an empty field), so an empty string can never turn into NULL.
 COPY_NULL = r"\N"
+# What started a run: a short token, the same rule as the trigger
+# column's check constraint.
+TRIGGER_PATTERN = re.compile(r"[a-z0-9_-]{1,32}")
 
 
 class RunInProgressError(DatabaseLoadError):
@@ -177,16 +181,29 @@ def run_lock(engine: Engine) -> Iterator[None]:
         conn.close()
 
 
+def check_trigger(trigger: str | None) -> str | None:
+    """Return ``trigger`` if it is None or a valid name, else raise
+    :class:`ValueError` saying what a trigger may be."""
+    if trigger is not None and not TRIGGER_PATTERN.fullmatch(trigger):
+        raise ValueError(
+            f"trigger {trigger!r} must be 1 to 32 lower-case letters, digits, "
+            "hyphens or underscores (for example github-schedule or cloud-scheduler)"
+        )
+    return trigger
+
+
 def start_run(engine: Engine, trigger: str | None = None) -> int:
     """Insert a ``running`` row in ``ops.pipeline_runs`` and return its id.
 
     ``trigger`` (what started the run, or None) is written now, so a run
-    that fails or dies still says what started it.
+    that fails or dies still says what started it. It is checked with
+    :func:`check_trigger` before any SQL runs.
 
     Call it while holding :func:`run_lock`. Any row still at ``running``
     then belongs to a process that died without closing it, so it is
     closed first as ``failed`` with detail ``abandoned``.
     """
+    check_trigger(trigger)
     with engine.begin() as conn:
         conn.execute(
             text(
