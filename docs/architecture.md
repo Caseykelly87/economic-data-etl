@@ -12,14 +12,14 @@ macro warehouse tables and the error and logging conventions.
 | `src/sim_validate.py` | Data quality rules on the parsed records (row counts against the raw files, dates against folders, unique store-days, no date gaps, non-negative sales and counts). |
 | `src/sim_transform.py` | Records to output frames: orphan `store_id` check, `avg_basket_size`, labor blanked on closed days, deterministic sort. No file access. |
 | `src/sim_cli.py` | Grocery ingest CLI: load, validate, transform, then write the three parquets. |
-| `src/detect_rules.py` | Config loader and validator, the nine rule functions, severity helpers. Pure pandas. |
+| `src/detect_rules.py` | Config loader and validator, the nine rule functions, severity helpers. Pure pandas and numpy; the band rules share one array helper, `_band_flags`. |
 | `src/detect_cli.py` | Detection CLI: reads the parquets and the rules YAML, writes `anomaly_flags.parquet`. |
 | `src/atomic_io.py` | Temp-file-then-`os.replace` parquet writer used by both CLIs. |
 | `src/schemas.py` | Column contracts, typed records, `RULE_IDS`, `SEVERITY_LEVELS`, `KNOWN_PROFILES`. |
 | `src/exceptions.py` | `SimIngestError` and `DetectionError` families, and `DatabaseLoadError`. |
 | `src/db.py` | Reads `DATABASE_URL` and moves every accepted Postgres spelling onto the psycopg2 driver. |
-| `src/grocery_load.py` | Database sink: reads a date range from the sim tree, detects it with the loaded rows as history, and replaces those dates in the `grocery` landing tables in one transaction. |
-| `src/grocery_cli.py` | Database CLI: `load-canonical`, `backfill`, `run-daily`, `pending-dates`; records each run in `ops.pipeline_runs`. |
+| `src/grocery_load.py` | Database sink: reads a date range from the sim tree, detects it with the loaded rows as history, and replaces those dates in the `grocery` landing tables in one transaction (delete, then `COPY`). |
+| `src/grocery_cli.py` | Database CLI: `load-canonical`, `backfill`, `run-daily`, `pending-dates`; records each run, and what triggered it, in `ops.pipeline_runs`. |
 | `src/migrate.py`, `migrations/` | Alembic migrations for every Postgres table, and a helper to run them from Python. |
 | `scripts/build_canonical_fixtures.py` | Runs `sim_cli`, `detect_cli` and the evaluation into a staging folder, then publishes all files. |
 | `scripts/evaluate_detection.py` | Scores the department rules against the sim's `anomaly_log.csv` and counts the value rules' flags as unlabelled outliers, for the training seed and, when given, a holdout seed scored with the same thresholds. |
@@ -119,8 +119,13 @@ through from the sim unchanged (`store_name` included).
 | `department_reconciliation` | both | department `net_sales` sum differs from `total_sales` by more than `tolerance` | `tolerance, severity_level` |
 
 Severity for the band rules and `gross_margin_band`: score =
-distance past the band edge / half-width; `info` up to 1, `warning` up
-to 2, `critical` above. `revenue_zscore_28d` uses `|z|`: `info` below
+distance past the band edge / half-width (infinite for a band of no
+width); `info` up to 1, `warning` up to 2, `critical` above. Bands are
+closed: a value on an edge does not fire. These rules build their bands
+as arrays over the whole frame and pass them to one helper,
+`_band_flags`, which holds the edge test, the distance and the ladder;
+`gross_margin_band` then keeps the worst department per store-day, the
+first one in the frame on a tie. `revenue_zscore_28d` uses `|z|`: `info` below
 3, `warning` below 4, `critical` from 4. The two structural rules emit
 a fixed severity from config. Closed days are skipped by the labor,
 ticket and transactions rules; `yoy_comp` skips days with no row 364

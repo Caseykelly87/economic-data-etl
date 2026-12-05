@@ -23,7 +23,7 @@ Alembic owns every table (`alembic.ini`, `migrations/`). Revision
 it uses `IF NOT EXISTS`, so a database the macro pipeline has already
 written to is adopted with its rows, and its downgrade does nothing, so
 rolling it back never drops data it did not create. Revision `0002` creates the
-following.
+following; `0003` and `0004` add an index and a column, noted below.
 
 `ops.pipeline_runs`, one row per command run:
 
@@ -36,6 +36,7 @@ following.
 | `rows_store`, `rows_department`, `rows_flags` | integer | Rows the run wrote |
 | `macro_status` | text | `succeeded`, `failed` or `skipped` |
 | `detail` | text | Why it failed (`interrupted by KeyboardInterrupt`, `abandoned`, an error), or a note such as "up to date through 2026-12-01" |
+| `trigger` | text, nullable (revision `0004`) | What started the run (`schedule`, `cloud-scheduler`, `workflow_dispatch`); null for `load-canonical`, for runs given none and for rows from before the column. A check holds it to 1 to 32 lower-case letters, digits, hyphens or underscores |
 
 `grocery` landing tables:
 
@@ -100,8 +101,12 @@ For a range of business dates, `src/grocery_load.py`:
    already loaded window does not change the flags of those dates until
    they are reloaded with `backfill`.
 4. in one transaction, takes an advisory lock, deletes the range's rows
-   from the three daily tables, inserts the new ones, upserts
-   `dim_stores` and replaces `promotions` if the schedule changed.
+   from the three daily tables, bulk-loads the new ones with one `COPY`
+   per table, upserts `dim_stores` and replaces `promotions` if the
+   schedule changed. The `COPY` payload is CSV written by pandas, which
+   prints every float in its shortest form that parses back to the same
+   bits, with NaN as `\N` (NULL); a test compares it column by column
+   with a row-by-row insert over the whole window.
 
 A range that starts before the first loaded date, or after the day
 after the last one, is refused: either would change the history that
@@ -132,8 +137,8 @@ From the repository root, with `DATABASE_URL` set:
 alembic upgrade head
 
 python -m src.grocery_cli load-canonical [--canonical-dir data/processed/canonical]
-python -m src.grocery_cli backfill --sim-output-root R --start 2024-01-01 --end 2025-12-31
-python -m src.grocery_cli run-daily --sim-output-root R [--through YYYY-MM-DD] [--with-macro]
+python -m src.grocery_cli backfill --sim-output-root R --start 2024-01-01 --end 2025-12-31 [--trigger NAME]
+python -m src.grocery_cli run-daily --sim-output-root R [--through YYYY-MM-DD] [--with-macro] [--trigger NAME]
 python -m src.grocery_cli pending-dates [--through YYYY-MM-DD]
 ```
 
@@ -154,6 +159,13 @@ python -m src.grocery_cli pending-dates [--through YYYY-MM-DD]
   grocery load and records its result in `macro_status`. A macro failure
   does not change the exit code. Without the flag `macro_status` is
   `skipped`.
+- `--trigger NAME` (`backfill`, `run-daily`) records what started the
+  run in the row's `trigger` column, written when the run starts so a
+  failed run keeps it. Without the argument the command reads
+  `KS_RUN_TRIGGER`; an empty value in either means no trigger, so a
+  workflow can pass an input that is unset on scheduled runs. Anything
+  but 1 to 32 lower-case letters, digits, hyphens or underscores is a
+  usage error (exit 2) before the command touches the database.
 
 Exit codes: 0 success, 1 a pipeline or database error (one
 `grocery_load_failed`, `pending_dates_failed`, `database_config_failed`,
@@ -162,7 +174,8 @@ the driver's class and the SQLSTATE only, never the driver's text (it
 names the host and role and can carry the statement); `detail` is cut
 to 500 characters. Logs
 are structlog lines, JSON when stdout is not a terminal; `run_finished`
-carries the run id, status and row counts.
+carries the run id, status, trigger and row counts (`run_started` the
+run id and trigger).
 
 The sim tree must come from the sim's bundled realism fixture: leave
 `KNOT_SHORE_DB_URL` unset when running the sim for these loads.
@@ -189,8 +202,13 @@ back to the same bits) and checks, reading the tables back with
   one day at a time, equals them over the whole span; those days need
   both look-backs and both rules fire in them;
 - with `ETL_FULL_DAILY_TEST=1`, all 731 days loaded one at a time
-  produce exactly the 476 committed flags and equal the files (about 80
+  produce exactly the 476 committed flags and equal the files (about 60
   seconds);
+- the `COPY` path leaves the same text in every column as a row-by-row
+  insert of the whole window, including a flag with infinity and a
+  17-digit value. The one difference: the driver sends -0.0 as the SQL
+  expression `-0.0`, which Postgres evaluates to 0, while `COPY` keeps
+  the sign the frame holds. No canonical value is -0.0;
 - re-loading a date leaves every value and `line_no` unchanged and only
   moves `load_id`;
 - a failure while writing a date's flags rolls the date back to its
@@ -200,6 +218,35 @@ back to the same bits) and checks, reading the tables back with
   date with no folder and keeps the dates before it, and refuses an
   empty database.
 
+
+## Load and detection timings
+
+Medians of five runs on the frozen window (2024-01-01 to 2025-12-31),
+local Postgres 16, Python 3.12, a 2-core machine, before and after the
+bulk load and the array band rules:
+
+| Step | Row inserts, looped rules | `COPY`, array rules |
+|---|---|---|
+| `load-canonical` (5,848 + 58,421 + 476 rows) | 1.73 s | 0.58 s |
+| `backfill` of the window in one batch (ingest, detect, write) | 3.20 s | 1.74 s |
+| Detection of one day (2025-12-31) with the full history | 0.123 s | 0.089 s |
+| Detection of the whole window in one pass | 0.71 s | 0.39 s |
+| `run-daily` over the last 30 days, one transaction per date | 4.37 s | 3.46 s |
+| Writing one date (8 + 80 rows + flags) | 0.008 s | 0.008 s |
+
+A single date is too small for `COPY` to matter; it pays off on
+backfills and canonical loads.
+
+Detection still reads every earlier store row. Cutting the history to
+the two look-backs plus a margin was tried for every day of 2025 and
+2026-01-01 to 2026-01-20: no flag appeared, disappeared or changed
+severity, but `revenue_zscore_28d` values moved by 1 to 323 units in the
+last place on six to eight of those days, for margins of 0 to 182 days.
+pandas computes the rolling window with running sums from the start of
+the series, so the start changes the rounding and no margin fixes it.
+The database would then disagree with the canonical files, so the load
+keeps the full history; with the band rules on arrays that history
+costs well under a tenth of a second a day.
 
 ## Marts built on these tables
 
