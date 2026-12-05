@@ -50,6 +50,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.engine import Connection, Engine
+from sqlalchemy.exc import DBAPIError
 
 from src.detect_rules import detect_range
 from src.exceptions import DatabaseLoadError
@@ -312,7 +313,14 @@ def _copy_rows(
     conn: Connection, table: Table, df: pd.DataFrame, columns: tuple[str, ...], run_id: int,
 ) -> int:
     """Stream ``df`` into ``table`` with one ``COPY`` on the transaction's
-    own connection; returns the row count."""
+    own connection; returns the row count.
+
+    The cursor is the driver's own, so a COPY the database refuses raises
+    a driver error. It is wrapped as the SQLAlchemy error the row insert
+    would have raised (``DataError``, ``IntegrityError``, ...), so callers
+    handle both paths alike; the driver's message, which quotes the
+    refused value, stays on ``orig`` and is never logged.
+    """
     if df.empty:
         return 0
     payload = landing_csv(df, columns, run_id)
@@ -321,9 +329,14 @@ def _copy_rows(
         f"COPY {table.schema}.{table.name} ({target}) FROM STDIN "
         f"WITH (FORMAT csv, NULL '{COPY_NULL}')"
     )
+    driver_error = conn.dialect.loaded_dbapi.Error
     cursor = conn.connection.dbapi_connection.cursor()  # type: ignore[union-attr]
     try:
         cursor.copy_expert(sql, io.StringIO(payload))
+    except driver_error as exc:
+        raise DBAPIError.instance(
+            sql, None, exc, driver_error, dialect=conn.dialect,
+        ) from None
     finally:
         cursor.close()
     return len(df)
