@@ -220,6 +220,66 @@ def test_load_canonical_equals_the_canonical_files(engine):
     assert _scalar(engine, "SELECT max(date) FROM grocery.store_daily_metrics") == WINDOW_END
 
 
+def _rows_as_text(engine, table: str) -> list[str]:
+    """Each row as Postgres prints it (floats in their shortest exact
+    form, so -0.0, infinity and the last bit all show), run id removed."""
+    with engine.connect() as conn:
+        return [r[0] for r in conn.execute(text(
+            f"SELECT (t.*)::text FROM (SELECT * FROM grocery.{table}) t "
+            "ORDER BY date, line_no, t::text"
+        ))]
+
+
+def _insert_row_by_row(conn, table, df, columns, run_id) -> int:
+    """The reference path: one parameterised INSERT per row, values
+    converted by the driver."""
+    line_no = df.groupby("date", sort=False).cumcount()
+    rows = []
+    for values, n in zip(df[list(columns)].itertuples(index=False, name=None), line_no):
+        row = {c: grocery_load._clean(v) for c, v in zip(columns, values)}
+        rows.append({**row, "load_id": run_id, "line_no": int(n)})
+    if rows:
+        conn.execute(table.insert(), rows)
+    return len(rows)
+
+
+def test_copy_writes_exactly_what_a_row_by_row_insert_writes(engine, monkeypatch):
+    """The bulk path and the row insert it replaced leave the same bytes
+    in every column over the whole window, plus flags with the values a
+    CSV could get wrong: NaN, infinity, negative zero, 17 significant
+    digits."""
+    edge = pd.DataFrame([
+        {"date": date(2024, 1, 1), "store_id": 1, "rule_id": "revenue_band",
+         "actual_value": 0.1 + 0.2, "expected_low": -0.0, "expected_high": 1e-300,
+         "distance_from_band": 123456789.12345679, "severity_score": float("inf"),
+         "severity_level": "critical"},
+    ])
+    flags = pd.concat([FLAGS, edge], ignore_index=True)
+    snapshots = []
+    for writer in (None, _insert_row_by_row):
+        reset_database(engine)
+        upgrade_database(engine.url.render_as_string(hide_password=False))
+        if writer is not None:
+            monkeypatch.setattr(grocery_load, "_copy_rows", writer)
+        with engine.begin() as conn:
+            run_id = conn.execute(text(
+                "INSERT INTO ops.pipeline_runs (started_at, status) "
+                "VALUES (now(), 'running') RETURNING run_id"
+            )).scalar_one()
+            grocery_load.replace_dates(
+                conn, run_id, WINDOW_START, WINDOW_END, STORE, DEPARTMENT, flags,
+            )
+        snapshots.append({
+            t: _rows_as_text(engine, t)
+            for t in ("store_daily_metrics", "department_daily_metrics", "anomaly_flags")
+        })
+    copied, inserted = snapshots
+    for table in copied:
+        assert len(copied[table]) == len(inserted[table]) > 0, table
+        assert copied[table] == inserted[table], table
+    assert len(copied["store_daily_metrics"]) == len(STORE)
+
+
 def test_daily_runs_after_a_year_match_the_batch_through_both_lookbacks(engine, window_tree):
     """2024 in one batch, then 2025-01-01..2025-02-15 one day per
     transaction: every 2025 day has its yoy_comp row (364 days back) and a
@@ -286,14 +346,14 @@ def test_a_failure_part_way_through_a_date_rolls_the_date_back(
     the date keeps its earlier rows and the run is recorded as failed."""
     day = date(2024, 2, 1)
     first = backfill(engine, window_tree, WINDOW_START, day, macro_runner=_no_macro)
-    original_records = grocery_load._records
+    original_copy = grocery_load._copy_rows
 
-    def failing_records(df, columns, run_id):
+    def failing_copy(conn, table, df, columns, run_id):
         if columns == ANOMALY_FLAG_COLUMNS:
             raise grocery_load.DatabaseLoadError("simulated failure while writing flags")
-        return original_records(df, columns, run_id)
+        return original_copy(conn, table, df, columns, run_id)
 
-    monkeypatch.setattr(grocery_load, "_records", failing_records)
+    monkeypatch.setattr(grocery_load, "_copy_rows", failing_copy)
     outcome = backfill(engine, window_tree, day, day, macro_runner=_no_macro)
 
     assert outcome.status == "failed"
