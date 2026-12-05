@@ -389,6 +389,58 @@ def test_a_failure_part_way_through_a_date_rolls_the_date_back(
     assert_database_equals_canonical(engine, WINDOW_START, day)
 
 
+REJECTED_UNITS = "31337.5"
+
+
+def test_a_value_the_database_rejects_fails_the_run_without_showing_the_value(
+    engine, window_tree, monkeypatch, capfd,
+):
+    """COPY itself fails (an integer column gets a fraction): the command
+    exits 1, the run row names the error class and SQLSTATE, the date
+    keeps its earlier rows, and the rejected value appears nowhere,
+    because Actions logs are public and the row is read by /health."""
+    day = date(2024, 1, 6)
+    first = backfill(engine, window_tree, WINDOW_START, day, macro_runner=_no_macro)
+    real_csv = grocery_load.landing_csv
+
+    def one_bad_cell(df, columns, run_id):
+        payload = real_csv(df, columns, run_id)
+        if "units_sold" not in columns:
+            return payload
+        lines = payload.split("\n")
+        fields = lines[3].split(",")
+        fields[columns.index("units_sold")] = REJECTED_UNITS
+        lines[3] = ",".join(fields)
+        return "\n".join(lines)
+
+    monkeypatch.setattr(grocery_load, "landing_csv", one_bad_cell)
+    monkeypatch.setenv("DATABASE_URL", engine.url.render_as_string(hide_password=False))
+    monkeypatch.setenv("LOG_FORMAT", "json")
+    capfd.readouterr()
+
+    code = main([
+        "backfill", "--sim-output-root", str(window_tree),
+        "--start", day.isoformat(), "--end", day.isoformat(), "--trigger", "manual",
+    ])
+
+    out, err = capfd.readouterr()
+    run = _last_run(engine)
+    assert code == 1
+    assert run["status"] == "failed" and run["trigger"] == "manual"
+    assert run["detail"] == "DataError (InvalidTextRepresentation, SQLSTATE 22P02)"
+    assert '"grocery_load_failed"' in out and '"22P02"' in out
+    for shown in (out, err, run["detail"]):
+        assert REJECTED_UNITS not in shown
+        assert "COPY" not in shown
+    assert _scalar(
+        engine, "SELECT count(DISTINCT load_id) FROM grocery.department_daily_metrics",
+    ) == 1
+    assert _scalar(
+        engine, "SELECT min(load_id) FROM grocery.store_daily_metrics WHERE date = :d", d=day,
+    ) == first.run_id
+    assert_database_equals_canonical(engine, WINDOW_START, day)
+
+
 def test_run_daily_fills_every_missing_date_then_has_nothing_to_do(engine, window_tree):
     backfill(engine, window_tree, WINDOW_START, date(2024, 6, 30), macro_runner=_no_macro)
     assert pending_dates(engine, date(2024, 7, 5)) == date_range(
