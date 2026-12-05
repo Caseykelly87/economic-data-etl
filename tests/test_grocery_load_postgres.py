@@ -244,10 +244,12 @@ def _insert_row_by_row(conn, table, df, columns, run_id) -> int:
 
 
 def test_copy_writes_exactly_what_a_row_by_row_insert_writes(engine, monkeypatch):
-    """The bulk path and the row insert it replaced leave the same bytes
-    in every column over the whole window, plus flags with the values a
-    CSV could get wrong: NaN, infinity, negative zero, 17 significant
-    digits."""
+    """The bulk path and the row insert it replaced leave the same text
+    in every column over the whole window, plus a flag carrying the
+    values a CSV could get wrong: infinity, 17 significant digits, a
+    tiny exponent. One deliberate difference: the driver sends -0.0 as
+    the SQL expression ``-0.0``, which Postgres evaluates to 0, while
+    COPY keeps the sign the frame holds. No canonical value is -0.0."""
     edge = pd.DataFrame([
         {"date": date(2024, 1, 1), "store_id": 1, "rule_id": "revenue_band",
          "actual_value": 0.1 + 0.2, "expected_low": -0.0, "expected_high": 1e-300,
@@ -274,10 +276,19 @@ def test_copy_writes_exactly_what_a_row_by_row_insert_writes(engine, monkeypatch
             for t in ("store_daily_metrics", "department_daily_metrics", "anomaly_flags")
         })
     copied, inserted = snapshots
-    for table in copied:
-        assert len(copied[table]) == len(inserted[table]) > 0, table
-        assert copied[table] == inserted[table], table
     assert len(copied["store_daily_metrics"]) == len(STORE)
+    assert len(copied["department_daily_metrics"]) == len(DEPARTMENT)
+    assert len(copied["anomaly_flags"]) == len(flags)
+    edge_row = "(2024-01-01,1,revenue_band,0.30000000000000004,{},1e-300,"
+    edge_row += "123456789.12345679,Infinity,critical,1,{})".format(
+        int((FLAGS["date"] == date(2024, 1, 1)).sum()),
+    )
+    assert edge_row.format("-0") in copied["anomaly_flags"]
+    assert edge_row.format("0") in inserted["anomaly_flags"]
+    for table in copied:
+        same = [r for r in copied[table] if r != edge_row.format("-0")]
+        other = [r for r in inserted[table] if r != edge_row.format("0")]
+        assert same == other, table
 
 
 def test_daily_runs_after_a_year_match_the_batch_through_both_lookbacks(engine, window_tree):
