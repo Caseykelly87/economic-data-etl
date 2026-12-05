@@ -172,8 +172,11 @@ def run_lock(engine: Engine) -> Iterator[None]:
         conn.close()
 
 
-def start_run(engine: Engine) -> int:
+def start_run(engine: Engine, trigger: str | None = None) -> int:
     """Insert a ``running`` row in ``ops.pipeline_runs`` and return its id.
+
+    ``trigger`` (what started the run, or None) is written now, so a run
+    that fails or dies still says what started it.
 
     Call it while holding :func:`run_lock`. Any row still at ``running``
     then belongs to a process that died without closing it, so it is
@@ -189,10 +192,10 @@ def start_run(engine: Engine) -> int:
         )
         run_id = conn.execute(
             text(
-                "INSERT INTO ops.pipeline_runs (started_at, status) "
-                "VALUES (:now, 'running') RETURNING run_id"
+                "INSERT INTO ops.pipeline_runs (started_at, status, trigger) "
+                "VALUES (:now, 'running', :trigger) RETURNING run_id"
             ),
-            {"now": datetime.now(timezone.utc)},
+            {"now": datetime.now(timezone.utc), "trigger": trigger},
         ).scalar_one()
     return int(run_id)
 

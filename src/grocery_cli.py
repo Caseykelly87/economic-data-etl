@@ -22,6 +22,14 @@ macro refresh (``python -m src.main``) after the grocery load and
 records its outcome in the run row's ``macro_status`` without letting it
 change the exit code.
 
+``backfill`` and ``run-daily`` take ``--trigger NAME``, or read
+``KS_RUN_TRIGGER`` when the argument is absent: what started the run,
+for example ``schedule``, ``cloud-scheduler`` or ``workflow_dispatch``.
+It is written to the run row's ``trigger`` column when the run starts
+and appears in the ``run_started`` and ``run_finished`` log events. An
+empty value means no trigger; anything but 1 to 32 lower-case letters,
+digits, hyphens or underscores is a usage error (exit 2).
+
 Exit codes
 ----------
 0
@@ -39,6 +47,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
 from dataclasses import dataclass, field
@@ -78,6 +87,9 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_RULES_PATH = REPO_ROOT / "config" / "detection_rules.yaml"
 DEFAULT_CANONICAL_DIR = REPO_ROOT / "data" / "processed" / "canonical"
 MACRO_TIMEOUT_SECONDS = 900
+# What started a run: a short token, the same rule as the column's check.
+TRIGGER_ENV_VAR = "KS_RUN_TRIGGER"
+TRIGGER_PATTERN = re.compile(r"[a-z0-9_-]{1,32}")
 
 # Errors a load reports as a failed run (exit 1) rather than a traceback.
 LOAD_ERRORS: tuple[type[Exception], ...] = (
@@ -131,6 +143,25 @@ def pending_dates(engine: Engine, through: date) -> list[date]:
     return date_range(first, through) if first <= through else []
 
 
+def resolve_trigger(argument: str | None) -> str | None:
+    """The run's trigger: ``argument`` if given, else ``KS_RUN_TRIGGER``.
+
+    An empty or blank value means no trigger (a workflow input left
+    empty). Anything else must be 1 to 32 lower-case letters, digits,
+    hyphens or underscores, or :class:`ValueError` is raised.
+    """
+    value = argument if argument else os.environ.get(TRIGGER_ENV_VAR, "")
+    value = value.strip()
+    if not value:
+        return None
+    if not TRIGGER_PATTERN.fullmatch(value):
+        raise ValueError(
+            f"trigger {value!r} must be 1 to 32 lower-case letters, digits, "
+            "hyphens or underscores (for example schedule or cloud-scheduler)"
+        )
+    return value
+
+
 def run_macro_refresh() -> str:
     """Run ``python -m src.main`` and return ``succeeded`` or ``failed``."""
     try:
@@ -152,6 +183,7 @@ def _run(
     *,
     with_macro: bool,
     macro_runner: Callable[[], str],
+    trigger: str | None = None,
 ) -> RunOutcome:
     """Record a run around ``work`` and close it with its outcome.
 
@@ -163,10 +195,11 @@ def _run(
     cancelled job) also closes the row as failed, with the dates already
     committed, and is then raised again. The whole run holds the run
     lock, so a second command started meanwhile stops at once.
+    ``trigger`` is written with the run row when it starts.
     """
     with run_lock(engine):
-        run_id = start_run(engine)
-        log.info("run_started", run_id=run_id)
+        run_id = start_run(engine, trigger=trigger)
+        log.info("run_started", run_id=run_id, trigger=trigger)
         result = WorkResult()
         try:
             try:
@@ -195,6 +228,7 @@ def _run(
     counts = result.counts
     log.info(
         "run_finished", run_id=run_id, status=status, macro_status=macro_status,
+        trigger=trigger,
         business_date_from=result.date_from.isoformat() if result.date_from else None,
         business_date_to=result.date_to.isoformat() if result.date_to else None,
         rows_store=counts.store, rows_department=counts.department, rows_flags=counts.flags,
@@ -230,6 +264,7 @@ def run_daily(
     rules_path: Path = DEFAULT_RULES_PATH,
     with_macro: bool = False,
     macro_runner: Callable[[], str] = run_macro_refresh,
+    trigger: str | None = None,
 ) -> RunOutcome:
     """Gap-fill: load each missing date through ``through``, one
     transaction per date, stopping at the first failure. Dates committed
@@ -251,7 +286,9 @@ def run_daily(
             result.date_from = result.date_from or d
             result.date_to = d
 
-    return _run(engine, work, with_macro=with_macro, macro_runner=macro_runner)
+    return _run(
+        engine, work, with_macro=with_macro, macro_runner=macro_runner, trigger=trigger,
+    )
 
 
 def backfill(
@@ -263,6 +300,7 @@ def backfill(
     rules_path: Path = DEFAULT_RULES_PATH,
     with_macro: bool = False,
     macro_runner: Callable[[], str] = run_macro_refresh,
+    trigger: str | None = None,
 ) -> RunOutcome:
     """Load ``start..end`` from a sim output tree in one transaction."""
 
@@ -271,7 +309,9 @@ def backfill(
         result.counts = load_sim_range(engine, run_id, sim_output_root, start, end, rules)
         result.date_from, result.date_to = start, end
 
-    return _run(engine, work, with_macro=with_macro, macro_runner=macro_runner)
+    return _run(
+        engine, work, with_macro=with_macro, macro_runner=macro_runner, trigger=trigger,
+    )
 
 
 def load_canonical_files(
@@ -313,6 +353,16 @@ def build_parser() -> argparse.ArgumentParser:
             help="Detection rules YAML (default: config/detection_rules.yaml).",
         )
 
+    def add_trigger(p: argparse.ArgumentParser) -> None:
+        p.add_argument(
+            "--trigger", default=None, metavar="NAME",
+            help=(
+                "What started this run, recorded in ops.pipeline_runs.trigger "
+                f"(default: ${TRIGGER_ENV_VAR}; empty means none). 1 to 32 lower-case "
+                "letters, digits, hyphens or underscores."
+            ),
+        )
+
     def add_macro(p: argparse.ArgumentParser) -> None:
         p.add_argument(
             "--with-macro", action="store_true",
@@ -335,6 +385,7 @@ def build_parser() -> argparse.ArgumentParser:
     bf.add_argument("--end", type=_iso_date, required=True)
     add_rules(bf)
     add_macro(bf)
+    add_trigger(bf)
 
     daily = sub.add_parser("run-daily", help="Load every missing date through --through.")
     daily.add_argument("--sim-output-root", type=Path, required=True)
@@ -344,6 +395,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     add_rules(daily)
     add_macro(daily)
+    add_trigger(daily)
 
     pending = sub.add_parser("pending-dates", help="Print the dates run-daily would load.")
     pending.add_argument("--through", type=_iso_date, default=None)
@@ -355,6 +407,13 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.command == "backfill" and args.end < args.start:
         parser.error("--end is before --start")
+    trigger = None
+    if args.command in ("backfill", "run-daily"):
+        source = "--trigger" if args.trigger else TRIGGER_ENV_VAR
+        try:
+            trigger = resolve_trigger(args.trigger)
+        except ValueError as exc:
+            parser.error(f"{source}: {exc}")
     if args.verbose:
         os.environ["LOG_LEVEL"] = "debug"
     configure_logging()
@@ -392,12 +451,14 @@ def main(argv: list[str] | None = None) -> int:
                 outcome = backfill(
                     engine, args.sim_output_root, args.start, args.end,
                     rules_path=args.rules_path, with_macro=args.with_macro,
+                    trigger=trigger,
                 )
             else:
                 through = args.through or yesterday_in_business_timezone()
                 outcome = run_daily(
                     engine, args.sim_output_root, through,
                     rules_path=args.rules_path, with_macro=args.with_macro,
+                    trigger=trigger,
                 )
         except RunInProgressError:
             log.error("run_in_progress", detail="another grocery load holds the run lock")
