@@ -51,7 +51,7 @@ CONTRACT: dict[str, list[tuple[str, str, bool]]] = {
         ("finished_at", "timestamp with time zone", True), ("status", T, False),
         ("business_date_from", D, True), ("business_date_to", D, True),
         ("rows_store", INT, True), ("rows_department", INT, True), ("rows_flags", INT, True),
-        ("macro_status", T, True), ("detail", T, True),
+        ("macro_status", T, True), ("detail", T, True), ("trigger", T, True),
     ],
     "raw.fact_economic_observations": [
         ("series_id", T, False), ("series_name", T, False), ("date", T, False),
@@ -136,6 +136,38 @@ def test_department_date_index_comes_and_goes_with_its_revision(engine):
     upgrade_database(url)
     with engine.connect() as conn:
         assert "(department_id, date)" in _indexes(conn, "grocery.department_daily_metrics")
+
+
+def test_trigger_column_comes_and_goes_with_its_revision(engine):
+    """Rolling back one revision removes only the trigger column; rows
+    written before it keep everything else."""
+    url = engine.url.render_as_string(hide_password=False)
+    upgrade_database(url)
+    with engine.begin() as conn:
+        conn.execute(text(
+            "INSERT INTO ops.pipeline_runs (started_at, status, trigger) "
+            "VALUES (now(), 'succeeded', 'schedule')"
+        ))
+    downgrade_database(url, "0003")
+    with engine.connect() as conn:
+        assert [c[0] for c in _columns(conn, "ops.pipeline_runs")][-1] == "detail"
+        assert conn.execute(text("SELECT count(*) FROM ops.pipeline_runs")).scalar_one() == 1
+    upgrade_database(url)
+    with engine.connect() as conn:
+        assert conn.execute(text("SELECT trigger FROM ops.pipeline_runs")).scalar_one() is None
+
+
+@pytest.mark.parametrize("value", ["", "Schedule", "cloud scheduler", "x" * 33, "a;drop"])
+def test_trigger_values_are_short_safe_tokens(engine, value):
+    """The database refuses a trigger the CLI would refuse, so a writer
+    that skips the CLI cannot store something the run history cannot show."""
+    upgrade_database(engine.url.render_as_string(hide_password=False))
+    with pytest.raises(Exception, match="pipeline_runs_trigger_check"):
+        with engine.begin() as conn:
+            conn.execute(text(
+                "INSERT INTO ops.pipeline_runs (started_at, status, trigger) "
+                "VALUES (now(), 'running', :t)"
+            ), {"t": value})
 
 
 def test_landing_tables_accept_exact_duplicate_rows(engine):
