@@ -1285,3 +1285,104 @@ class TestRevenueZscore28d:
         assert float(z_flags.iloc[0]["severity_score"]) == pytest.approx(
             z_multiple, abs=1e-6
         )
+
+
+# ==============================================================================
+# Band semantics every band rule shares
+# ==============================================================================
+
+
+@pytest.mark.parametrize("edge", [0, 1])
+def test_a_value_exactly_on_a_band_edge_is_inside_the_band(
+    sample_dim_stores_df, detection_rules_config, edge,
+):
+    """Bands are closed intervals: a store-day at exactly the lower or the
+    upper edge does not fire."""
+    actual = _revenue_edges(detection_rules_config)[edge]
+    rows = [_metric_row(date(2024, 6, 15), 1, actual, 2300, 0.105)]
+    result = detect_rules.run_all_rules(
+        _metrics_df(rows), sample_dim_stores_df, detection_rules_config,
+    )
+    assert (result["rule_id"] == "revenue_band").sum() == 0
+
+
+def test_a_zero_width_band_scores_infinite_and_is_critical(
+    sample_dim_stores_df, detection_rules_config,
+):
+    """A band of width 0 has no half-width to measure in, so any miss is
+    as far out as it gets."""
+    cfg = {"rules": {k: dict(v) for k, v in detection_rules_config["rules"].items()},
+           "severity": dict(detection_rules_config["severity"])}
+    cfg["rules"]["labor_pct_band"] = {
+        "enabled": True,
+        "bands_by_profile": {
+            p: {"center": 0.11, "half_width_pp": 0.0}
+            for p in ("suburban-family", "urban-dense", "value-market")
+        },
+    }
+    rows = [_metric_row(date(2024, 6, 15), 1, 87400.0, 2300, 0.1101)]
+    result = detect_rules.run_all_rules(_metrics_df(rows), sample_dim_stores_df, cfg)
+    flag = result[result["rule_id"] == "labor_pct_band"].iloc[0]
+    assert flag["severity_score"] == float("inf")
+    assert flag["severity_level"] == "critical"
+
+
+def test_flags_of_several_store_days_keep_each_rows_own_values(
+    sample_dim_stores_df, detection_rules_config,
+):
+    """Two stores with different bases and profiles out of band on the
+    same day: each flag carries its own store's band, not a neighbour's."""
+    rows = [
+        _metric_row(date(2024, 6, 15), 1, 95000.0 * 0.5, 1250, 0.105),
+        _metric_row(date(2024, 6, 15), 8, 52000.0 * 0.5, 800, 0.126),
+    ]
+    result = detect_rules.run_all_rules(
+        _metrics_df(rows), sample_dim_stores_df, detection_rules_config,
+    )
+    flags = result[result["rule_id"] == "revenue_band"].set_index("store_id")
+    ratio_lower = detection_rules_config["rules"]["revenue_band"]["ratio_lower"]
+    assert flags.loc[1, "expected_low"] == 95000.0 * ratio_lower
+    assert flags.loc[8, "expected_low"] == 52000.0 * ratio_lower
+
+
+def test_yoy_comp_skips_a_prior_year_day_with_no_sales(
+    sample_dim_stores_df, detection_rules_config,
+):
+    """A ratio against zero sales is undefined, so the day is not judged."""
+    day = date(2025, 6, 14)
+    rows = [
+        _metric_row(day - timedelta(days=364), 1, 0.0, 0, float("nan")),
+        _metric_row(day, 1, 87400.0, 2300, 0.105),
+    ]
+    result = detect_rules.run_all_rules(
+        _metrics_df(rows), sample_dim_stores_df, detection_rules_config,
+    )
+    assert (result["rule_id"] == "yoy_comp").sum() == 0
+
+
+def test_gross_margin_band_tie_carries_the_first_department_in_frame_order(
+    sample_metrics_df, sample_dim_stores_df, detection_rules_config,
+):
+    """Two departments exactly as far outside the band, one below and one
+    above (binary fractions, so the distances are equal to the bit): the
+    flag carries the one that comes first in the frame."""
+    cfg = _margin_config(detection_rules_config)
+    cfg["rules"]["gross_margin_band"]["regular"] = {"center": 0.5, "half_width": 0.25}
+    for first, second in ((0.875, 0.125), (0.125, 0.875)):
+        rows = _ten_departments(D_MARGIN, 1)
+        rows[3]["gross_margin_pct"] = first
+        rows[6]["gross_margin_pct"] = second
+        flags = _margin_flags(sample_metrics_df, sample_dim_stores_df, cfg, rows, _promos())
+        assert len(flags) == 1
+        assert flags.iloc[0]["actual_value"] == first
+        assert flags.iloc[0]["distance_from_band"] == 0.125
+
+
+def test_gross_margin_band_ignores_a_missing_margin(
+    sample_metrics_df, sample_dim_stores_df, detection_rules_config,
+):
+    rows = _ten_departments(D_MARGIN, 1)
+    rows[2]["gross_margin_pct"] = float("nan")
+    flags = _margin_flags(sample_metrics_df, sample_dim_stores_df,
+                          _margin_config(detection_rules_config), rows, _promos())
+    assert len(flags) == 0
