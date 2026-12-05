@@ -398,6 +398,59 @@ def test_macro_status_is_recorded_without_failing_the_grocery_load(engine, windo
     assert _last_run(engine)["macro_status"] == "failed"
 
 
+def test_the_trigger_is_recorded_on_the_run_row_and_in_run_finished(
+    engine, window_tree, capsys, monkeypatch,
+):
+    """The run history says what started each run, and a run without a
+    trigger leaves the column empty."""
+    monkeypatch.setenv("LOG_FORMAT", "json")
+    from src.observability import configure_logging
+
+    configure_logging()
+    backfill(engine, window_tree, WINDOW_START, date(2024, 1, 2), macro_runner=_no_macro)
+    assert _last_run(engine)["trigger"] is None
+    capsys.readouterr()
+    run_daily(
+        engine, window_tree, date(2024, 1, 3), trigger="cloud-scheduler",
+        macro_runner=_no_macro,
+    )
+    assert _last_run(engine)["trigger"] == "cloud-scheduler"
+    finished = [
+        json.loads(line) for line in capsys.readouterr().out.splitlines()
+        if '"run_finished"' in line
+    ]
+    assert finished and finished[-1]["trigger"] == "cloud-scheduler"
+
+
+def test_cli_takes_the_trigger_from_the_argument_or_the_environment(
+    engine, window_tree, monkeypatch,
+):
+    monkeypatch.setenv("DATABASE_URL", engine.url.render_as_string(hide_password=False))
+    monkeypatch.setenv("KS_RUN_TRIGGER", "schedule")
+    assert main([
+        "backfill", "--sim-output-root", str(window_tree),
+        "--start", "2024-01-01", "--end", "2024-01-02",
+    ]) == 0
+    assert _last_run(engine)["trigger"] == "schedule"
+    assert main([
+        "run-daily", "--sim-output-root", str(window_tree), "--through", "2024-01-03",
+        "--trigger", "workflow_dispatch",
+    ]) == 0
+    assert _last_run(engine)["trigger"] == "workflow_dispatch"
+
+
+def test_a_failed_run_keeps_its_trigger(engine, window_tree):
+    """A failure is exactly when the trigger matters, so it is written
+    when the run starts, not when it finishes."""
+    backfill(engine, window_tree, WINDOW_START, date(2024, 1, 2), macro_runner=_no_macro)
+    outcome = run_daily(
+        engine, window_tree / "missing", date(2024, 1, 3), trigger="schedule",
+        macro_runner=_no_macro,
+    )
+    assert outcome.status == "failed"
+    assert _last_run(engine)["trigger"] == "schedule"
+
+
 def test_cli_run_daily_exit_codes_and_pending_dates(engine, window_tree, monkeypatch, capsys):
     url = engine.url.render_as_string(hide_password=False)
     monkeypatch.setenv("DATABASE_URL", url)

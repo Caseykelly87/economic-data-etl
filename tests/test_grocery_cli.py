@@ -55,3 +55,52 @@ def test_a_malformed_date_is_a_usage_error():
 def test_an_unreachable_database_exits_1(monkeypatch):
     monkeypatch.setenv("DATABASE_URL", "postgresql://u@127.0.0.1:1/nowhere?connect_timeout=1")
     assert grocery_cli.main(["run-daily", "--sim-output-root", "x", "--through", "2026-01-01"]) == 1
+
+
+@pytest.mark.parametrize("argument, env, expected", [
+    ("cloud-scheduler", "schedule", "cloud-scheduler"),
+    (None, "schedule", "schedule"),
+    (None, None, None),
+    (None, "", None),
+    ("", "", None),
+    (None, "workflow_dispatch", "workflow_dispatch"),
+])
+def test_the_trigger_argument_wins_over_the_environment(monkeypatch, argument, env, expected):
+    """A workflow can pass the trigger either way. An empty value (an
+    unset workflow input) means no trigger, not a bad one."""
+    if env is None:
+        monkeypatch.delenv(grocery_cli.TRIGGER_ENV_VAR, raising=False)
+    else:
+        monkeypatch.setenv(grocery_cli.TRIGGER_ENV_VAR, env)
+    assert grocery_cli.resolve_trigger(argument) == expected
+
+
+@pytest.mark.parametrize("value", ["Cloud-Scheduler", "cloud scheduler", "x" * 33, "a;b", "é"])
+def test_a_trigger_that_is_not_a_short_token_is_refused(value):
+    with pytest.raises(ValueError, match="lower-case letters"):
+        grocery_cli.resolve_trigger(value)
+
+
+@pytest.mark.parametrize("command", [
+    ["run-daily", "--sim-output-root", "x", "--through", "2026-01-01"],
+    ["backfill", "--sim-output-root", "x", "--start", "2026-01-01", "--end", "2026-01-01"],
+])
+def test_a_bad_trigger_argument_is_a_usage_error_before_any_database_work(
+    monkeypatch, capsys, command,
+):
+    monkeypatch.setenv("DATABASE_URL", "postgresql://u@127.0.0.1:1/nowhere?connect_timeout=1")
+    with pytest.raises(SystemExit) as excinfo:
+        grocery_cli.main([*command, "--trigger", "Not A Token"])
+    assert excinfo.value.code == 2
+    assert "--trigger" in capsys.readouterr().err
+
+
+def test_a_bad_trigger_in_the_environment_is_a_usage_error_naming_the_variable(
+    monkeypatch, capsys,
+):
+    monkeypatch.setenv("DATABASE_URL", "postgresql://u@127.0.0.1:1/nowhere?connect_timeout=1")
+    monkeypatch.setenv(grocery_cli.TRIGGER_ENV_VAR, "Cloud Scheduler")
+    with pytest.raises(SystemExit) as excinfo:
+        grocery_cli.main(["run-daily", "--sim-output-root", "x", "--through", "2026-01-01"])
+    assert excinfo.value.code == 2
+    assert grocery_cli.TRIGGER_ENV_VAR in capsys.readouterr().err
