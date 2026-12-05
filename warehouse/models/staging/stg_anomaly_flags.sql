@@ -1,5 +1,5 @@
--- One row per rule firing on a store-day. Renames only; load bookkeeping
--- is dropped.
+-- One row per rule firing on a store-day. Renames only. load_id is kept
+-- for the incremental marts.
 with source as (
 
     select * from {{ source('grocery', 'anomaly_flags') }}
@@ -17,7 +17,8 @@ renamed as (
         expected_high,
         distance_from_band,
         severity_score,
-        severity_level
+        severity_level,
+        load_id
     from source
 
 )

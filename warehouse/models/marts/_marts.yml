@@ -2,31 +2,47 @@ version: 2
 
 models:
   - name: dim_store
+    config:
+      contract:
+        enforced: true
     description: The store dimension, one row per store.
     columns:
       - name: store_id
+        data_type: integer
         description: Store key.
         data_tests: [unique, not_null]
       - name: store_name
+        data_type: text
         description: Display name.
       - name: address
+        data_type: text
         description: Street address.
       - name: city
+        data_type: text
         description: City.
       - name: zip_code
+        data_type: text
         description: Five-digit ZIP code, as text.
       - name: county_fips
+        data_type: text
         description: Five-digit county FIPS code, as text.
       - name: trade_area_profile
+        data_type: text
         description: suburban-family, urban-dense or value-market.
       - name: square_feet
+        data_type: integer
         description: Sales floor area.
       - name: open_date
+        data_type: date
         description: Date the store opened.
       - name: base_daily_revenue
+        data_type: numeric(14, 2)
         description: The sim's baseline daily net sales for the store, dollars.
 
   - name: dim_fiscal_date
+    config:
+      contract:
+        enforced: true
     description: >
       One row per day in the data window with calendar and fiscal fields.
       Fiscal year is the ISO week-numbering year; periods follow a 4-4-5
@@ -35,20 +51,27 @@ models:
       fall in fiscal 2026 period 1, which is therefore partial.
     columns:
       - name: calendar_date
+        data_type: date
         description: The day.
         data_tests: [unique, not_null]
       - name: calendar_year
+        data_type: integer
         description: Calendar year of the day.
       - name: calendar_month
+        data_type: integer
         description: Calendar month of the day, 1 to 12.
       - name: iso_day_of_week
+        data_type: integer
         description: 1 (Monday) to 7 (Sunday).
       - name: fiscal_year
+        data_type: integer
         description: ISO week-numbering year.
         data_tests: [not_null]
       - name: fiscal_week
+        data_type: integer
         description: ISO week, 1 to 53.
       - name: fiscal_period
+        data_type: integer
         description: 4-4-5 period, 1 to 12.
         data_tests:
           - not_null
@@ -57,55 +80,13 @@ models:
                 values: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
                 quote: false
       - name: fiscal_quarter
+        data_type: integer
         description: Fiscal quarter, 1 to 4, from the period.
 
-  - name: fct_store_daily_sales
-    description: >
-      One row per store-day: net sales, transactions, basket and labor
-      share, with the store's trailing 28-day average net sales. The window
-      is the day and the 27 calendar days before it; the first 27 days of
-      each store have a shorter window, marked by has_full_trailing_window.
-      The detection rule's rolling baseline is a different window: it uses
-      the 28 rows before the day and leaves the day out.
-    data_tests:
-      - unique_combination:
-          arguments:
-            columns: [sales_date, store_id]
-    columns:
-      - name: sales_date
-        description: Trading day.
-        data_tests:
-          - not_null
-          - relationships:
-              arguments:
-                to: ref('dim_fiscal_date')
-                field: calendar_date
-      - name: store_id
-        description: Store key.
-        data_tests:
-          - not_null
-          - relationships:
-              arguments:
-                to: ref('dim_store')
-                field: store_id
-      - name: net_sales
-        description: Store net sales for the day, dollars.
-        data_tests: [not_null]
-      - name: transactions
-        description: Customer transactions.
-      - name: avg_basket
-        description: Net sales per transaction, dollars.
-      - name: labor_cost_pct
-        description: Labor cost as a fraction of net sales.
-      - name: trailing_28d_avg_net_sales
-        description: Mean daily net sales over the trailing window, dollars.
-        data_tests: [not_null]
-      - name: trailing_28d_days
-        description: Days in the trailing window, 1 to 28.
-      - name: has_full_trailing_window
-        description: True when the trailing window holds all 28 days.
-
   - name: fct_department_margin_by_fiscal_period
+    config:
+      contract:
+        enforced: true
     description: >
       One row per fiscal period and department, all stores together. Gross
       margin dollars are each department-day's net sales times its margin
@@ -114,8 +95,7 @@ models:
       margin outliers are included, as they are in the landed data. The
       department rows carry no promotion flag, so this mart does not split
       promoted from regular sales. Over the frozen window its net sales
-      total $456,705,055.34, and fct_store_daily_sales totals
-      $456,705,957.38. The $902.04 difference is the sim's injected
+      total $456,705,055.34, and store_day totals $456,705,957.38. The $902.04 difference is the sim's injected
       integrity breaches: on those store-days the department rows
       deliberately do not add up to the store row. On every other
       store-day the two agree to the cent.
@@ -125,33 +105,47 @@ models:
             columns: [fiscal_year, fiscal_period, department_id]
     columns:
       - name: fiscal_year
+        data_type: integer
         description: ISO week-numbering year.
         data_tests: [not_null]
       - name: fiscal_period
+        data_type: integer
         description: 4-4-5 period, 1 to 12.
         data_tests: [not_null]
       - name: department_id
-        description: Department key, 1 to 10.
+        data_type: integer
+        description: Department key.
         data_tests: [not_null]
       - name: first_sales_date
+        data_type: date
         description: First day of the period present in the data.
       - name: last_sales_date
+        data_type: date
         description: Last day of the period present in the data.
       - name: days_in_data
+        data_type: integer
         description: Days of the period present in the data; short for the partial periods at either end.
       - name: store_days
-        description: Department-store-day rows rolled up. Lower than days times 8 when a department row is missing.
+        data_type: integer
+        description: Department-store-day rows rolled up. Lower than days times the store count when a department row is missing.
       - name: net_sales
+        data_type: numeric(18, 2)
         description: Net sales, dollars.
         data_tests: [not_null]
       - name: units_sold
+        data_type: bigint
         description: Units sold.
       - name: gross_margin
+        data_type: numeric(18, 2)
         description: Gross margin dollars.
       - name: gross_margin_pct
+        data_type: double precision
         description: Gross margin dollars over net sales.
 
   - name: fct_anomaly_summary
+    config:
+      contract:
+        enforced: true
     description: >
       One row per detection rule, store and calendar month with at least one
       flag. Counts flagged store-days and splits them by severity.
@@ -161,9 +155,11 @@ models:
             columns: [rule_id, store_id, flag_month]
     columns:
       - name: rule_id
+        data_type: text
         description: Detection rule.
         data_tests: [not_null]
       - name: rule_group
+        data_type: text
         description: scored or unscored, from the seed detection_rule_groups.
         data_tests:
           - not_null
@@ -171,6 +167,7 @@ models:
               arguments:
                 values: [scored, unscored]
       - name: store_id
+        data_type: integer
         description: Store key.
         data_tests:
           - not_null
@@ -179,113 +176,232 @@ models:
                 to: ref('dim_store')
                 field: store_id
       - name: flag_month
+        data_type: date
         description: First day of the calendar month.
         data_tests: [not_null]
       - name: flag_count
+        data_type: bigint
         description: Store-days the rule flagged for this store in the month.
       - name: info_count
+        data_type: bigint
         description: Flags at info severity.
       - name: warning_count
+        data_type: bigint
         description: Flags at warning severity.
       - name: critical_count
+        data_type: bigint
         description: Flags at critical severity.
       - name: max_severity_score
+        data_type: double precision
         description: Largest severity score among the flags.
 
-  - name: department_summary
+  - name: store_day
     description: >
-      Department aggregates for the API. One row per department over the
-      whole loaded department window (period_grain window, period_month
-      null) and one per department and calendar month (period_grain month).
-      Exact duplicate department rows are counted once and the number
-      dropped is reported. Margin is weighted by sales. Values are
-      unrounded double precision; the API rounds money to 2 decimals and
-      ratios to 6.
-    data_tests:
-      - unique_combination:
-          arguments:
-            columns: [period_grain, period_month, department_id]
-    columns:
-      - name: period_grain
-        description: window or month.
-        data_tests:
-          - not_null
-          - accepted_values:
-              arguments:
-                values: [window, month]
-      - name: period_month
-        description: First day of the calendar month; null on window rows.
-      - name: period_start
-        description: First date the department has a row in the period.
-        data_tests: [not_null]
-      - name: period_end
-        description: Last date the department has a row in the period.
-        data_tests: [not_null]
-      - name: department_id
-        description: Department key.
-        data_tests: [not_null]
-      - name: net_sales
-        description: Net sales, dollars, after dropping exact duplicate rows.
-        data_tests: [not_null]
-      - name: transactions
-        description: Transactions that included the department.
-      - name: units_sold
-        description: Units sold.
-      - name: store_count
-        description: Stores with at least one row for the department in the period.
-      - name: days_with_sales
-        description: Distinct dates with a row; avg_daily_sales is net_sales over this.
-      - name: gross_margin_dollars
-        description: Sum of net_sales times gross_margin_pct.
-      - name: gross_margin_pct
-        description: gross_margin_dollars over net_sales; null when net_sales is 0.
-      - name: revenue_share
-        description: The department's net sales over all departments' net sales in the same period.
-      - name: exact_duplicate_rows_dropped
-        description: Landing rows dropped as exact duplicates for this department and period.
-        data_tests: [not_null]
-
-  - name: store_daily_sales
-    description: >
-      One row per store-day: the landed store figures, the
-      store's name and trade area, and the day's flag counts by severity
-      (0 when none). Values are unrounded.
-    data_tests:
-      - unique_combination:
-          arguments:
-            columns: [date, store_id]
+      One row per store-day: the landed store figures with money and the
+      labor rate as exact decimals, the store's trailing 28-day average
+      sales (the day and the 27 calendar days before it; the first 27 days
+      of each store have a shorter window, marked by
+      has_full_trailing_window), and the day's flag counts by severity.
+      Incremental: a build rebuilds the dates a newer run has written and
+      the 27 days after each. The detection rule's rolling baseline is a
+      different window: it uses the 28 rows before the day and leaves the
+      day out.
+    config:
+      contract:
+        enforced: true
+    constraints:
+      - type: primary_key
+        columns: [date, store_id]
     columns:
       - name: date
+        data_type: date
         description: Trading day.
-        data_tests: [not_null]
-      - name: store_id
-        description: Store key.
+        constraints: [{type: not_null}]
         data_tests:
-          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_fiscal_date')
+                field: calendar_date
+      - name: store_id
+        data_type: integer
+        description: Store key.
+        constraints: [{type: not_null}]
+        data_tests:
           - relationships:
               arguments:
                 to: ref('dim_store')
                 field: store_id
-      - name: store_name
-        description: Display name.
-        data_tests: [not_null]
-      - name: trade_area_profile
-        description: The store's trade area type.
       - name: total_sales
-        description: Store net sales, dollars, as landed.
-        data_tests: [not_null]
+        data_type: numeric(14, 2)
+        description: Store net sales for the day, dollars.
+        constraints: [{type: not_null}]
       - name: transaction_count
+        data_type: integer
         description: Customer transactions.
+        constraints: [{type: not_null}]
       - name: avg_basket_size
-        description: Net sales per transaction; null on a day with no transactions.
+        data_type: double precision
+        description: Net sales per transaction as landed; null on a day with no transactions.
       - name: labor_cost_pct
+        data_type: numeric(9, 4)
         description: Labor cost as a fraction of net sales; null on a day with no sales.
+      - name: trailing_28d_avg_sales
+        data_type: numeric(14, 2)
+        description: Mean daily net sales over the trailing window, rounded to cents.
+        constraints: [{type: not_null}]
+      - name: trailing_28d_days
+        data_type: integer
+        description: Days in the trailing window, 1 to 28.
+        constraints: [{type: not_null}]
+      - name: has_full_trailing_window
+        data_type: boolean
+        description: True when the trailing window holds all 28 days.
+        constraints: [{type: not_null}]
       - name: flag_count
+        data_type: integer
         description: Flags on the store-day.
-        data_tests: [not_null]
+        constraints: [{type: not_null}]
       - name: info_count
+        data_type: integer
         description: Flags at info severity.
+        constraints: [{type: not_null}]
       - name: warning_count
+        data_type: integer
         description: Flags at warning severity.
+        constraints: [{type: not_null}]
       - name: critical_count
+        data_type: integer
         description: Flags at critical severity.
+        constraints: [{type: not_null}]
+      - name: load_id
+        data_type: bigint
+        description: The pipeline run that wrote the landed store row; the incremental watermark.
+        constraints: [{type: not_null}]
+
+  - name: department_day
+    description: >
+      One row per store, day and department after dropping exact duplicate
+      landing rows (identical in all seven values). source_row_count is
+      how many landed rows the row stands for, so landed totals can be
+      rebuilt from it. gross_margin_dollars is net_sales times
+      gross_margin_pct, exact. Incremental: a build rebuilds the dates a
+      newer run has written.
+    config:
+      contract:
+        enforced: true
+    constraints:
+      - type: primary_key
+        columns: [date, store_id, department_id]
+    columns:
+      - name: date
+        data_type: date
+        description: Trading day.
+        constraints: [{type: not_null}]
+      - name: store_id
+        data_type: integer
+        description: Store key.
+        constraints: [{type: not_null}]
+        data_tests:
+          - relationships:
+              arguments:
+                to: ref('dim_store')
+                field: store_id
+      - name: department_id
+        data_type: integer
+        description: Department key.
+        constraints: [{type: not_null}]
+      - name: net_sales
+        data_type: numeric(14, 2)
+        description: Department net sales for the day, dollars. Can be negative after an injected integrity breach.
+        constraints: [{type: not_null}]
+      - name: transactions
+        data_type: integer
+        description: Transactions that included the department.
+        constraints: [{type: not_null}]
+      - name: units_sold
+        data_type: integer
+        description: Units sold.
+        constraints: [{type: not_null}]
+      - name: gross_margin_pct
+        data_type: numeric(9, 4)
+        description: Gross margin as a fraction of net sales.
+        constraints: [{type: not_null}]
+      - name: gross_margin_dollars
+        data_type: numeric(20, 6)
+        description: net_sales * gross_margin_pct, exact. Summed and divided by summed net sales it gives the sales-weighted margin.
+        constraints: [{type: not_null}]
+      - name: source_row_count
+        data_type: integer
+        description: Identical landed rows this row stands for; 2 for an injected duplicate.
+        constraints: [{type: not_null}]
+      - name: load_id
+        data_type: bigint
+        description: The pipeline run that wrote the landed rows; the incremental watermark.
+        constraints: [{type: not_null}]
+
+  - name: exception_list
+    description: >
+      One row per detection rule firing on a store-day, every value as
+      landed. Incremental: a build rebuilds the dates a newer run has
+      written, found from all three landing tables, so a date loaded again
+      with no flags loses its old ones.
+    config:
+      contract:
+        enforced: true
+    constraints:
+      - type: primary_key
+        columns: [date, store_id, rule_id]
+    columns:
+      - name: date
+        data_type: date
+        description: The flagged store-day's date.
+        constraints: [{type: not_null}]
+      - name: store_id
+        data_type: integer
+        description: Store key. Not tied to dim_store, so a flag for a store missing from the dimension is still served (with no name).
+        constraints: [{type: not_null}]
+      - name: rule_id
+        data_type: text
+        description: The rule that fired.
+        constraints: [{type: not_null}]
+      - name: actual_value
+        data_type: double precision
+        description: The observed value, in the rule's unit.
+        constraints: [{type: not_null}]
+      - name: expected_low
+        data_type: double precision
+        description: Lower edge of the expected range.
+        constraints: [{type: not_null}]
+      - name: expected_high
+        data_type: double precision
+        description: Upper edge of the expected range.
+        constraints: [{type: not_null}]
+      - name: distance_from_band
+        data_type: double precision
+        description: How far the value sits outside the range.
+        constraints: [{type: not_null}]
+      - name: severity_score
+        data_type: double precision
+        description: Distance in band half-widths, or abs(z).
+        constraints: [{type: not_null}]
+      - name: severity_level
+        data_type: text
+        description: info, warning or critical.
+        constraints: [{type: not_null}]
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [info, warning, critical]
+      - name: load_id
+        data_type: bigint
+        description: The pipeline run that wrote the landed flag.
+        constraints: [{type: not_null}]
+      - name: source_load_id
+        data_type: bigint
+        description: >
+          The landing load the table reflects, the same on every row:
+          max(load_id) of grocery.store_daily_metrics when the last build
+          read the landing tables. Also the incremental watermark, so a
+          load with no flags still moves it. Below the landing tables'
+          current max(load_id) means the table is behind.
+        constraints: [{type: not_null}]

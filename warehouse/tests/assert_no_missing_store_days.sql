@@ -13,9 +13,9 @@ with expected_store_days as (
 actual_store_days as (
 
     select
-        sales_date,
+        date as sales_date,
         store_id
-    from {{ ref('fct_store_daily_sales') }}
+    from {{ ref('store_day') }}
 
 )
 

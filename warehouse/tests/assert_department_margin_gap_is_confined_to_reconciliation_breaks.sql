@@ -1,4 +1,4 @@
--- The margin mart's net sales fall short of the store sales mart by exactly
+-- The margin mart's net sales fall short of store_day's sales by exactly
 -- the department-versus-store differences on the store-days the detection
 -- layer flags as reconciliation breaks, and by nothing anywhere else. The
 -- sim's integrity breaches leave a department's rows off the store row on
@@ -6,8 +6,8 @@
 -- the gap between the marts differs from the sum over flagged store-days.
 with store_total as (
 
-    select sum(net_sales) as net_sales
-    from {{ ref('fct_store_daily_sales') }}
+    select sum(total_sales) as net_sales
+    from {{ ref('store_day') }}
 
 ),
 
@@ -42,13 +42,13 @@ department_by_store_day as (
 flagged_difference as (
 
     select
-        sum(store.net_sales - coalesce(department.department_net_sales, 0)) as net_sales
-    from {{ ref('fct_store_daily_sales') }} as store
+        sum(store.total_sales - coalesce(department.department_net_sales, 0)) as net_sales
+    from {{ ref('store_day') }} as store
     inner join reconciliation_breaks
-        on store.sales_date = reconciliation_breaks.flag_date
+        on store.date = reconciliation_breaks.flag_date
         and store.store_id = reconciliation_breaks.store_id
     left join department_by_store_day as department
-        on store.sales_date = department.sales_date
+        on store.date = department.sales_date
         and store.store_id = department.store_id
 
 )

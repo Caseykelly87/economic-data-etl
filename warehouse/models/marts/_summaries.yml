@@ -1,0 +1,351 @@
+version: 2
+
+# The serving marts: one per /summary resource. Each holds final, rounded
+# figures in rows told apart by a section column, so an endpoint reads
+# its mart with one statement and does no arithmetic. Rebuilt in full on
+# every run from the incremental daily marts. Column meaning per section
+# is in docs/ and the warehouse README.
+
+models:
+  - name: dashboard_summary
+    description: >
+      Everything /summary/dashboard shows. section is window (one row:
+      store data window, totals, severity counts), period (recent, pop,
+      yoy), day (chain sales per date), store (one per store with sales,
+      sort_order = rank by sales, then store_id) or trade_area (one per
+      profile of the store dimension, sort_order = display order). Flags
+      count only inside the store data window. Empty when there are no
+      store rows.
+    config:
+      contract:
+        enforced: true
+    data_tests:
+      - unique_combination:
+          arguments:
+            columns: [section, period, date, store_id, trade_area_profile]
+    columns:
+      - name: section
+        data_type: text
+        description: window, period, day, store or trade_area.
+        constraints: [{type: not_null}]
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [window, period, day, store, trade_area]
+      - name: period
+        data_type: text
+        description: recent, pop or yoy on period rows; null elsewhere.
+      - name: period_start
+        data_type: date
+        description: First date of the window or period.
+      - name: period_end
+        data_type: date
+        description: Last date of the window or period.
+      - name: date
+        data_type: date
+        description: The day, on day rows.
+      - name: store_id
+        data_type: integer
+        description: Store key, on store rows.
+      - name: store_name
+        data_type: text
+        description: Store name, "Store <id>" when the store is missing from the dimension.
+      - name: trade_area_profile
+        data_type: text
+        description: Profile, on trade_area rows.
+      - name: sort_order
+        data_type: integer
+        description: Rank by sales on store rows; display order on trade_area rows.
+      - name: store_count
+        data_type: integer
+        description: Dimension stores in the trade area.
+      - name: total_sales
+        data_type: double precision
+        description: Net sales, dollars, rounded to cents.
+      - name: total_transactions
+        data_type: bigint
+        description: Transactions (window, period and day rows).
+      - name: avg_labor_cost_pct
+        data_type: double precision
+        description: Mean of the store-day labor rates (not sales-weighted), 6 decimals; null when every value is missing.
+      - name: avg_sales_per_store
+        data_type: double precision
+        description: Trade area sales over its dimension store count, rounded to cents.
+      - name: exception_count
+        data_type: integer
+        description: Flags in the window or period, or of the trade area's stores within the window.
+      - name: info_count
+        data_type: integer
+        description: Window flags at info severity (window row).
+      - name: warning_count
+        data_type: integer
+        description: Window flags at warning severity (window row).
+      - name: critical_count
+        data_type: integer
+        description: Window flags at critical severity (window row).
+      - name: source_load_id
+        data_type: bigint
+        description: >
+          The landing load this mart reflects, on every row: the lowest of
+          what its inputs were built from, each being max(load_id) of
+          grocery.store_daily_metrics when that input read the landing
+          tables. Every load writes store rows under a new, higher run id,
+          so a value below the landing tables' current max(load_id) means
+          this mart is behind them.
+
+  - name: store_summary
+    description: >
+      Everything /summary/stores and /summary/stores/{store_id} show, for
+      every store in the store dimension. section is store (one row per
+      store: the dimension, whole-window totals, flag counts over all
+      dates, current-year figures), day (each date of the store's current
+      year with the same day a year earlier), department (the current
+      year's de-duplicated department mix) or flag (every flag of the
+      store, values as landed). The current year is the calendar year of
+      the store's last date.
+    config:
+      contract:
+        enforced: true
+    data_tests:
+      - unique_combination:
+          arguments:
+            columns: [section, store_id, date, department_id, rule_id]
+    columns:
+      - name: section
+        data_type: text
+        description: store, day, department or flag.
+        constraints: [{type: not_null}]
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [store, day, department, flag]
+      - name: store_id
+        data_type: integer
+        description: Store key, on every row.
+        constraints: [{type: not_null}]
+      - name: store_name
+        data_type: text
+        description: Display name (store rows).
+      - name: address
+        data_type: text
+        description: Street address (store rows).
+      - name: city
+        data_type: text
+        description: City (store rows).
+      - name: zip
+        data_type: text
+        description: Five-digit ZIP code (store rows).
+      - name: county_fips
+        data_type: text
+        description: Five-digit county FIPS code (store rows).
+      - name: trade_area_profile
+        data_type: text
+        description: Trade area profile (store rows).
+      - name: sqft
+        data_type: integer
+        description: Sales floor area (store rows).
+      - name: open_date
+        data_type: date
+        description: Opening date (store rows).
+      - name: base_daily_revenue
+        data_type: double precision
+        description: The sim's baseline daily sales (store rows).
+      - name: window_start
+        data_type: date
+        description: First date of the store data, all stores (store rows); null with no store data.
+      - name: window_end
+        data_type: date
+        description: Last date of the store data, all stores (store rows).
+      - name: total_sales
+        data_type: double precision
+        description: Whole-window sales, 0 when the store has none (store rows); the day's sales (day rows). Cents.
+      - name: total_transactions
+        data_type: bigint
+        description: Whole-window transactions, 0 when none (store rows).
+      - name: exception_count
+        data_type: integer
+        description: The store's flags over all dates (store rows).
+      - name: info_count
+        data_type: integer
+        description: Of those, info (store rows).
+      - name: warning_count
+        data_type: integer
+        description: Of those, warning (store rows).
+      - name: critical_count
+        data_type: integer
+        description: Of those, critical (store rows).
+      - name: current_year
+        data_type: integer
+        description: Calendar year of the store's last date; null when the store has no rows.
+      - name: prior_year
+        data_type: integer
+        description: current_year - 1.
+      - name: year_start
+        data_type: date
+        description: First date of the store's current-year rows.
+      - name: year_end
+        data_type: date
+        description: Last date of the store's current-year rows.
+      - name: year_total_sales
+        data_type: double precision
+        description: Current-year sales, cents; 0 with no rows.
+      - name: year_total_transactions
+        data_type: bigint
+        description: Current-year transactions; 0 with no rows.
+      - name: year_avg_labor_cost_pct
+        data_type: double precision
+        description: Mean of the current year's labor rates, 6 decimals; null when none.
+      - name: year_duplicate_rows_dropped
+        data_type: integer
+        description: Exact duplicate department rows dropped in the store's current year.
+      - name: date
+        data_type: date
+        description: The day (day rows) or the flag date (flag rows).
+      - name: prior_year_total_sales
+        data_type: double precision
+        description: Sales on the same calendar day a year earlier (day rows); null on 29 February or when that day has no row.
+      - name: department_id
+        data_type: integer
+        description: Department key (department rows).
+      - name: net_sales
+        data_type: double precision
+        description: The department's current-year net sales, cents (department rows).
+      - name: revenue_share
+        data_type: double precision
+        description: Department sales over the store's current-year department sales, 6 decimals; 0 when that total is 0.
+      - name: rule_id
+        data_type: text
+        description: Rule (flag rows).
+      - name: actual_value
+        data_type: double precision
+        description: As landed (flag rows).
+      - name: expected_low
+        data_type: double precision
+        description: As landed (flag rows).
+      - name: expected_high
+        data_type: double precision
+        description: As landed (flag rows).
+      - name: distance_from_band
+        data_type: double precision
+        description: As landed (flag rows).
+      - name: severity_score
+        data_type: double precision
+        description: As landed (flag rows).
+      - name: severity_level
+        data_type: text
+        description: As landed (flag rows).
+      - name: source_load_id
+        data_type: bigint
+        description: >
+          The landing load this mart reflects, on every row: the lowest of
+          what its inputs were built from, each being max(load_id) of
+          grocery.store_daily_metrics when that input read the landing
+          tables. Every load writes store rows under a new, higher run id,
+          so a value below the landing tables' current max(load_id) means
+          this mart is behind them.
+
+  - name: department_summary
+    description: >
+      Everything /summary/departments and /summary/departments/{department_id}
+      show, after dropping exact duplicate department rows. period_grain
+      is window (one row per department over all its rows), period
+      (recent, pop and yoy per department, from the all-department data
+      window), store (one row per department and store, sort_order = rank
+      by sales, then store_id) or day (one row per department and date).
+      Margin is weighted by sales. The window rows keep the columns and
+      meaning an earlier API release reads (period_end, net_sales,
+      transactions, units_sold, gross_margin_dollars, store_count,
+      exact_duplicate_rows_dropped).
+    config:
+      contract:
+        enforced: true
+    data_tests:
+      - unique_combination:
+          arguments:
+            columns: [period_grain, period, department_id, date, store_id]
+    columns:
+      - name: period_grain
+        data_type: text
+        description: window, period, store or day.
+        constraints: [{type: not_null}]
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [window, period, store, day]
+      - name: period
+        data_type: text
+        description: recent, pop or yoy on period rows; null elsewhere.
+      - name: period_start
+        data_type: date
+        description: First date the department has a row (window rows), or the period's first day (period rows).
+      - name: period_end
+        data_type: date
+        description: Last date the department has a row (window rows), or the period's last day (period rows).
+      - name: department_id
+        data_type: integer
+        description: Department key, on every row.
+        constraints: [{type: not_null}]
+      - name: date
+        data_type: date
+        description: The day (day rows).
+      - name: store_id
+        data_type: integer
+        description: Store key (store rows).
+      - name: store_name
+        data_type: text
+        description: Store name, "Store <id>" when missing from the dimension (store rows).
+      - name: trade_area_profile
+        data_type: text
+        description: The store's profile, "unknown" when missing from the dimension (store rows).
+      - name: sort_order
+        data_type: integer
+        description: Rank of the store within the department by sales (store rows).
+      - name: net_sales
+        data_type: double precision
+        description: Net sales, cents; 0 for a period with no rows.
+        constraints: [{type: not_null}]
+      - name: transactions
+        data_type: bigint
+        description: Transactions that included the department (window, period and store rows).
+      - name: units_sold
+        data_type: bigint
+        description: Units sold (window rows).
+      - name: store_count
+        data_type: integer
+        description: Stores with at least one row for the department (window rows).
+      - name: days_with_sales
+        data_type: integer
+        description: Distinct dates with a row (window rows).
+      - name: gross_margin_dollars
+        data_type: double precision
+        description: Sum of net_sales * gross_margin_pct, unrounded (window rows).
+      - name: gross_margin_pct
+        data_type: double precision
+        description: gross_margin_dollars over net_sales, 6 decimals; null when net_sales is 0 (window rows).
+      - name: avg_daily_sales
+        data_type: double precision
+        description: Net sales over dates with a row, cents; 0 for a period with no rows (window and period rows).
+      - name: revenue_share
+        data_type: double precision
+        description: The department's sales over all departments' sales in the window or period, 6 decimals; 0 when that total is 0.
+      - name: exact_duplicate_rows_dropped
+        data_type: integer
+        description: Landing rows dropped as exact duplicates for the department (window rows).
+      - name: data_start
+        data_type: date
+        description: First date of any department row (window rows).
+      - name: data_end
+        data_type: date
+        description: Last date of any department row (window rows).
+      - name: total_stores
+        data_type: integer
+        description: Stores in the store dimension (window rows).
+      - name: source_load_id
+        data_type: bigint
+        description: >
+          The landing load this mart reflects, on every row: the lowest of
+          what its inputs were built from, each being max(load_id) of
+          grocery.store_daily_metrics when that input read the landing
+          tables. Every load writes store rows under a new, higher run id,
+          so a value below the landing tables' current max(load_id) means
+          this mart is behind them.

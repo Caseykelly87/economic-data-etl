@@ -1,4 +1,4 @@
--- Net sales per calendar year in the store sales mart equal the published
+-- Net sales per calendar year in store_day equal the published
 -- canonical totals (vars.expected_net_sales_by_year) for each year listed
 -- there; a listed year with no data fails. Later years, added by the daily
 -- loads, are not checked. Returns each listed year that differs.
@@ -16,9 +16,9 @@ with expected as (
 actual as (
 
     select
-        cast(extract(year from sales_date) as integer) as calendar_year,
-        sum(net_sales) as actual_net_sales
-    from {{ ref('fct_store_daily_sales') }}
+        cast(extract(year from date) as integer) as calendar_year,
+        sum(total_sales) as actual_net_sales
+    from {{ ref('store_day') }}
     group by 1
 
 )

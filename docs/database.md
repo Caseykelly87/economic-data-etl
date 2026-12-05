@@ -54,7 +54,9 @@ following.
 - The three daily tables have no primary key and no uniqueness on
   `(date, store_id, ...)`: the sim injects exact duplicate department
   rows on purpose and detection is measured on finding them. Each has
-  an index on `(date)` and on `(store_id, date)`. `load_id` references
+  an index on `(date)` and on `(store_id, date)`; revision `0003` adds
+  `(department_id, date)` on `department_daily_metrics` for reads of one
+  department across every date. `load_id` references
   `ops.pipeline_runs`.
 - `line_no` is the row's 0-based position within its date in the order
   the batch transform emits rows (store rows by store; department rows
@@ -197,6 +199,33 @@ back to the same bits) and checks, reading the tables back with
   tree that also holds year-ago, later and broken folders, stops at a
   date with no folder and keeps the dates before it, and refuses an
   empty database.
+
+
+## Marts built on these tables
+
+The dbt project in `warehouse/` reads the `grocery` tables and writes
+views to `grocery_staging` and tables to `marts`
+([warehouse/README.md](../warehouse/README.md) has the lineage, the
+tests and the query each API endpoint runs):
+
+| Table | Grain | Built |
+|---|---|---|
+| `marts.store_day` | store, date | incremental by date |
+| `marts.department_day` | store, date, department (exact duplicates dropped) | incremental by date |
+| `marts.exception_list` | store, date, rule | incremental by date |
+| `marts.dashboard_summary` | rows by `section` | in full each build |
+| `marts.store_summary` | rows by `section` | in full each build |
+| `marts.department_summary` | rows by `period_grain` | in full each build |
+| `marts.dim_store`, `marts.dim_fiscal_date` | store; calendar day | in full each build |
+| `marts.fct_department_margin_by_fiscal_period`, `marts.fct_anomaly_summary` | fiscal period and department; rule, store and month | in full each build |
+
+The incremental marts use `load_id` as their watermark: a build rebuilds
+every date written by a run newer than the newest `load_id` already in
+the mart, so a date loaded again is rebuilt too. The serving marts and
+`exception_list` record the landing load they reflect in
+`source_load_id`; a value below `max(load_id)` of
+`grocery.store_daily_metrics` means the mart is behind the landing
+tables.
 
 ## Checking a real sim tree by hand
 

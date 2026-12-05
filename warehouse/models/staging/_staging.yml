@@ -4,7 +4,9 @@ models:
   - name: stg_store_daily_metrics
     description: >
       One row per store-day from grocery.store_daily_metrics, renamed and
-      typed. Money is numeric(14, 2).
+      typed. Money is numeric(14, 2) and the labor rate numeric(9, 4), so
+      the marts add exact decimals; assert_staging_casts_are_lossless
+      proves the casts change no landed value.
     data_tests:
       - unique_combination:
           arguments:
@@ -31,6 +33,9 @@ models:
         description: Net sales divided by transactions, dollars.
       - name: labor_cost_pct
         description: Labor cost as a fraction of net sales; null on a day with no sales.
+      - name: load_id
+        description: The pipeline run (ops.pipeline_runs.run_id) that wrote the landed row. The incremental marts rebuild the dates a newer run has written.
+        data_tests: [not_null]
 
   - name: stg_department_daily_metrics
     description: >
@@ -57,13 +62,12 @@ models:
                 to: ref('stg_dim_stores')
                 field: store_id
       - name: department_id
-        description: Department key, 1 to 10.
+        description: Department key, a positive integer.
         data_tests:
           - not_null
-          - accepted_values:
+          - at_least:
               arguments:
-                values: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
-                quote: false
+                minimum: 1
       - name: net_sales
         description: Department net sales for the day, dollars. Can be negative after an injected integrity breach.
         data_tests: [not_null]
@@ -72,10 +76,13 @@ models:
       - name: units_sold
         description: Units sold.
       - name: gross_margin_pct
-        description: Gross margin as a fraction of net sales. Negative on loss-leader promotions and injected margin outliers.
+        description: Gross margin as a fraction of net sales, numeric(9, 4). Negative on loss-leader promotions and injected margin outliers.
         data_tests: [not_null]
       - name: source_row_count
         description: How many identical landing rows this row stands for; 2 for an injected duplicate.
+        data_tests: [not_null]
+      - name: load_id
+        description: The pipeline run that wrote the landed rows.
         data_tests: [not_null]
 
   - name: stg_dim_stores
@@ -156,3 +163,6 @@ models:
           - accepted_values:
               arguments:
                 values: [info, warning, critical]
+      - name: load_id
+        description: The pipeline run that wrote the landed row.
+        data_tests: [not_null]

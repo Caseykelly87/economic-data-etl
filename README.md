@@ -465,14 +465,17 @@ for real data.
 
 `warehouse/` is a dbt project on Postgres. Its sources are the
 `grocery.*` landing tables; it builds staging views (schema
-`grocery_staging`) and mart tables (schema `marts`): `department_summary`, which the
-API is designed to read when it is current, and `store_daily_sales`, which
-nothing reads yet, plus a store dimension, a fiscal calendar, daily store sales with a
-trailing 28-day average, department margin by fiscal period and an
-anomaly summary. Business rules are dbt tests, for example that
-department sales reconcile to store sales except on flagged store-days
-and that 2024 and 2025 net sales equal the canonical totals. It needs
-its own environment:
+`grocery_staging`) and mart tables (schema `marts`). Three daily marts
+(`store_day`, `department_day`, `exception_list`) are incremental: each
+build rebuilds only the dates a newer pipeline run has written. Three
+serving marts (`dashboard_summary`, `store_summary`,
+`department_summary`) hold the final figures for the API's `/summary`
+endpoints, one select per request. A store dimension, a fiscal calendar,
+department margin by fiscal period and an anomaly summary complete it.
+Every mart has an enforced contract. Business rules are dbt tests, for
+example that the marts equal the landing tables to the cent, that an
+incremental build equals a full rebuild, and that 2024 and 2025 net
+sales equal the canonical totals. It needs its own environment:
 
 ```bash
 python -m venv .venv-warehouse
