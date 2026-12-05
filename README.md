@@ -113,7 +113,11 @@ python -m src.grocery_cli run-daily --sim-output-root /path/to/sim/output   # ev
 
 `backfill --start D --end D` loads a range from a sim tree in one
 transaction, and `pending-dates` prints the dates `run-daily` would
-load. [docs/database.md](docs/database.md) has the tables, the load
+load. `backfill` and `run-daily` take `--trigger NAME` (or
+`KS_RUN_TRIGGER`) and record what started the run in
+`ops.pipeline_runs.trigger`: `cloud-scheduler`, `github-schedule`,
+`manual` or `compose-rehearsal` from the daily job. Rows go in with `COPY`; on the frozen
+window `load-canonical` takes 0.58 s and a one-batch `backfill` 1.74 s. [docs/database.md](docs/database.md) has the tables, the load
 rules and how the database is tested against the canonical files.
 
 ### Macro pipeline
@@ -497,6 +501,8 @@ ruff check src tests scripts migrations warehouse
 mypy
 TEST_DATABASE_URL=postgresql://postgres:postgres@localhost:5432/etl_test \
     python -m pytest -q --cov=src --cov-report=term-missing --cov-fail-under=90
+# or on several processes; each worker creates its own database (etl_gw0_test, ...)
+TEST_DATABASE_URL=... python -m pytest -q -n auto --dist loadfile
 
 # warehouse, in its own environment, against a migrated and loaded database
 DATABASE_URL=postgresql://postgres:postgres@localhost:5432/warehouse_test alembic upgrade head
@@ -509,9 +515,12 @@ No test makes a network call: HTTP is stubbed. The macro warehouse tests run
 real SQL on in-memory SQLite. The Postgres tests (migrations, the macro
 load, the grocery load) are skipped unless `TEST_DATABASE_URL` names a
 database whose name ends in `_test` or starts with `test_`, so a plain
-`pytest` needs no database. `ETL_FULL_DAILY_TEST=1` adds the test that
-loads all 731 days one at a time (about 80 seconds, about three minutes under
-coverage); CI leaves it out and runs the shorter daily-load test that
+`pytest` needs no database. Under `-n`, each worker uses a database
+named after the one in `TEST_DATABASE_URL` and creates it on first use,
+so the role needs `CREATEDB`; `--dist loadfile` keeps each file on one
+worker, which keeps the two dbt build tests from sharing
+`warehouse/target` at the same time. `ETL_FULL_DAILY_TEST=1` adds the test that
+loads all 731 days one at a time (about 60 seconds); CI leaves it out and runs the shorter daily-load test that
 covers both detection look-backs. Docs-only changes do not trigger CI. See [__TESTING_NOTES.md](__TESTING_NOTES.md) for how the suite is
 organised.
 

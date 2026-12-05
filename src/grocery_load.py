@@ -9,9 +9,9 @@ For a range of business dates it:
 2. reads every store row already loaded before the range as detection
    history and runs :func:`src.detect_rules.detect_range`,
 3. in one transaction, deletes the range's rows from the three daily
-   tables and inserts the new ones, upserts ``grocery.dim_stores`` and
-   replaces ``grocery.promotions`` only when the schedule differs from the
-   stored one.
+   tables and bulk-loads the new ones with ``COPY``, upserts
+   ``grocery.dim_stores`` and replaces ``grocery.promotions`` only when
+   the schedule differs from the stored one.
 
 Each row carries ``load_id`` (the ``ops.pipeline_runs.run_id`` of the
 run that wrote it) and ``line_no`` (its 0-based position within its date
@@ -24,7 +24,9 @@ loads cannot interleave their deletes and inserts for the same date.
 
 from __future__ import annotations
 
+import io
 import math
+import re
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
@@ -49,6 +51,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.engine import Connection, Engine
+from sqlalchemy.exc import DBAPIError
 
 from src.detect_rules import detect_range
 from src.exceptions import DatabaseLoadError
@@ -76,6 +79,12 @@ ADVISORY_LOCK_KEY = 0x4B534752  # "KSGR" in ASCII
 RUN_LOCK_KEY = 0x4B535255  # "KSRU" in ASCII
 # ops.pipeline_runs.detail is cut to this length.
 DETAIL_MAX_CHARS = 500
+# How a missing value is spelled in the COPY payload. Not the CSV default
+# (an empty field), so an empty string can never turn into NULL.
+COPY_NULL = r"\N"
+# What started a run: a short token, the same rule as the trigger
+# column's check constraint.
+TRIGGER_PATTERN = re.compile(r"[a-z0-9_-]{1,32}")
 
 
 class RunInProgressError(DatabaseLoadError):
@@ -172,13 +181,29 @@ def run_lock(engine: Engine) -> Iterator[None]:
         conn.close()
 
 
-def start_run(engine: Engine) -> int:
+def check_trigger(trigger: str | None) -> str | None:
+    """Return ``trigger`` if it is None or a valid name, else raise
+    :class:`ValueError` saying what a trigger may be."""
+    if trigger is not None and not TRIGGER_PATTERN.fullmatch(trigger):
+        raise ValueError(
+            f"trigger {trigger!r} must be 1 to 32 lower-case letters, digits, "
+            "hyphens or underscores (for example github-schedule or cloud-scheduler)"
+        )
+    return trigger
+
+
+def start_run(engine: Engine, trigger: str | None = None) -> int:
     """Insert a ``running`` row in ``ops.pipeline_runs`` and return its id.
+
+    ``trigger`` (what started the run, or None) is written now, so a run
+    that fails or dies still says what started it. It is checked with
+    :func:`check_trigger` before any SQL runs.
 
     Call it while holding :func:`run_lock`. Any row still at ``running``
     then belongs to a process that died without closing it, so it is
     closed first as ``failed`` with detail ``abandoned``.
     """
+    check_trigger(trigger)
     with engine.begin() as conn:
         conn.execute(
             text(
@@ -189,10 +214,10 @@ def start_run(engine: Engine) -> int:
         )
         run_id = conn.execute(
             text(
-                "INSERT INTO ops.pipeline_runs (started_at, status) "
-                "VALUES (:now, 'running') RETURNING run_id"
+                "INSERT INTO ops.pipeline_runs (started_at, status, trigger) "
+                "VALUES (:now, 'running', :trigger) RETURNING run_id"
             ),
-            {"now": datetime.now(timezone.utc)},
+            {"now": datetime.now(timezone.utc), "trigger": trigger},
         ).scalar_one()
     return int(run_id)
 
@@ -287,16 +312,51 @@ def _clean(value: Any) -> Any:
     return value
 
 
-def _records(df: pd.DataFrame, columns: tuple[str, ...], run_id: int) -> list[dict]:
-    """Rows as dicts with ``load_id`` and ``line_no`` (0-based within date)."""
-    line_no = df.groupby("date", sort=False).cumcount()
-    out = []
-    for values, n in zip(df[list(columns)].itertuples(index=False, name=None), line_no):
-        row = {c: _clean(v) for c, v in zip(columns, values)}
-        row["load_id"] = run_id
-        row["line_no"] = int(n)
-        out.append(row)
-    return out
+def landing_csv(df: pd.DataFrame, columns: tuple[str, ...], run_id: int) -> str:
+    """The frame as CSV for ``COPY ... FROM STDIN``: ``columns`` in order,
+    then ``load_id`` and ``line_no`` (0-based within date, in frame order).
+
+    pandas writes each float in its shortest form that parses back to the
+    same bits (``repr``), and NaN as :data:`COPY_NULL`, so the database
+    holds exactly the frame's values.
+    """
+    out = df.loc[:, list(columns)].copy()
+    out["load_id"] = run_id
+    out["line_no"] = df.groupby("date", sort=False).cumcount().to_numpy()
+    return out.to_csv(index=False, header=False, na_rep=COPY_NULL, lineterminator="\n")
+
+
+def _copy_rows(
+    conn: Connection, table: Table, df: pd.DataFrame, columns: tuple[str, ...], run_id: int,
+) -> int:
+    """Stream ``df`` into ``table`` with one ``COPY`` on the transaction's
+    own connection; returns the row count.
+
+    The cursor is the driver's own, so a COPY the database refuses raises
+    a driver error. It is wrapped as the SQLAlchemy error the row insert
+    would have raised (``DataError``, ``IntegrityError``, ...), so callers
+    handle both paths alike; the driver's message, which quotes the
+    refused value, stays on ``orig`` and is never logged.
+    """
+    if df.empty:
+        return 0
+    payload = landing_csv(df, columns, run_id)
+    target = ", ".join((*columns, "load_id", "line_no"))
+    sql = (
+        f"COPY {table.schema}.{table.name} ({target}) FROM STDIN "
+        f"WITH (FORMAT csv, NULL '{COPY_NULL}')"
+    )
+    driver_error = conn.dialect.loaded_dbapi.Error
+    cursor = conn.connection.dbapi_connection.cursor()  # type: ignore[union-attr]
+    try:
+        cursor.copy_expert(sql, io.StringIO(payload))
+    except driver_error as exc:
+        raise DBAPIError.instance(
+            sql, None, exc, driver_error, dialect=conn.dialect,
+        ) from None
+    finally:
+        cursor.close()
+    return len(df)
 
 
 def _lock(conn: Connection) -> None:
@@ -341,7 +401,8 @@ def replace_dates(
     department_df: pd.DataFrame,
     flags_df: pd.DataFrame,
 ) -> LoadCounts:
-    """Delete ``start..end`` from the three daily tables and insert the frames."""
+    """Delete ``start..end`` from the three daily tables and bulk-load the
+    frames, inside the caller's transaction."""
     for table in DAILY_TABLES:
         conn.execute(delete(table).where(table.c.date.between(start, end)))
     batches = (
@@ -349,12 +410,7 @@ def replace_dates(
         (department_daily_metrics, department_df, DEPARTMENT_DAILY_METRICS_COLUMNS),
         (anomaly_flags, flags_df, ANOMALY_FLAG_COLUMNS),
     )
-    written = []
-    for table, df, columns in batches:
-        rows = _records(df, columns, run_id)
-        if rows:
-            conn.execute(insert(table), rows)
-        written.append(len(rows))
+    written = [_copy_rows(conn, table, df, columns, run_id) for table, df, columns in batches]
     return LoadCounts(store=written[0], department=written[1], flags=written[2])
 
 

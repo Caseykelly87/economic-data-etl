@@ -45,7 +45,7 @@ from src.schemas import (
 from src.sim_ingest import date_range
 from tests import canonical_tree
 from tests.canonical_tree import DEPARTMENT, FLAGS, STORE, canonical_slice, write_tree
-from tests.postgres_support import reset_database, url_or_skip
+from tests.postgres_support import clean_database, reset_database, url_or_skip
 
 pytestmark = pytest.mark.postgres
 
@@ -56,14 +56,24 @@ def _no_macro() -> str:
     raise AssertionError("the macro refresh must not run without --with-macro")
 
 
-@pytest.fixture
-def engine():
+@pytest.fixture(scope="module")
+def migrated_url():
+    """The test database, reset and migrated once for this module."""
     url = url_or_skip()
     eng = create_db_engine(url)
     reset_database(eng)
     upgrade_database(url)
-    yield eng
+    yield url
     reset_database(eng)
+    eng.dispose()
+
+
+@pytest.fixture
+def engine(migrated_url):
+    """An engine on a migrated database whose tables are all empty."""
+    eng = create_db_engine(migrated_url)
+    clean_database(eng)
+    yield eng
     eng.dispose()
 
 
@@ -220,6 +230,77 @@ def test_load_canonical_equals_the_canonical_files(engine):
     assert _scalar(engine, "SELECT max(date) FROM grocery.store_daily_metrics") == WINDOW_END
 
 
+def _rows_as_text(engine, table: str) -> list[str]:
+    """Each row as Postgres prints it (floats in their shortest exact
+    form, so -0.0, infinity and the last bit all show), run id removed."""
+    with engine.connect() as conn:
+        return [r[0] for r in conn.execute(text(
+            f"SELECT (t.*)::text FROM (SELECT * FROM grocery.{table}) t "
+            "ORDER BY date, line_no, t::text"
+        ))]
+
+
+def _insert_row_by_row(conn, table, df, columns, run_id) -> int:
+    """The reference path: one parameterised INSERT per row, values
+    converted by the driver."""
+    line_no = df.groupby("date", sort=False).cumcount()
+    rows = []
+    for values, n in zip(df[list(columns)].itertuples(index=False, name=None), line_no):
+        row = {c: grocery_load._clean(v) for c, v in zip(columns, values)}
+        rows.append({**row, "load_id": run_id, "line_no": int(n)})
+    if rows:
+        conn.execute(table.insert(), rows)
+    return len(rows)
+
+
+def test_copy_writes_exactly_what_a_row_by_row_insert_writes(engine, monkeypatch):
+    """The bulk path and the row insert it replaced leave the same text
+    in every column over the whole window, plus a flag carrying the
+    values a CSV could get wrong: infinity, 17 significant digits, a
+    tiny exponent. One deliberate difference: the driver sends -0.0 as
+    the SQL expression ``-0.0``, which Postgres evaluates to 0, while
+    COPY keeps the sign the frame holds. No canonical value is -0.0."""
+    edge = pd.DataFrame([
+        {"date": date(2024, 1, 1), "store_id": 1, "rule_id": "revenue_band",
+         "actual_value": 0.1 + 0.2, "expected_low": -0.0, "expected_high": 1e-300,
+         "distance_from_band": 123456789.12345679, "severity_score": float("inf"),
+         "severity_level": "critical"},
+    ])
+    flags = pd.concat([FLAGS, edge], ignore_index=True)
+    snapshots = []
+    for writer in (None, _insert_row_by_row):
+        reset_database(engine)
+        upgrade_database(engine.url.render_as_string(hide_password=False))
+        if writer is not None:
+            monkeypatch.setattr(grocery_load, "_copy_rows", writer)
+        with engine.begin() as conn:
+            run_id = conn.execute(text(
+                "INSERT INTO ops.pipeline_runs (started_at, status) "
+                "VALUES (now(), 'running') RETURNING run_id"
+            )).scalar_one()
+            grocery_load.replace_dates(
+                conn, run_id, WINDOW_START, WINDOW_END, STORE, DEPARTMENT, flags,
+            )
+        snapshots.append({
+            t: _rows_as_text(engine, t)
+            for t in ("store_daily_metrics", "department_daily_metrics", "anomaly_flags")
+        })
+    copied, inserted = snapshots
+    assert len(copied["store_daily_metrics"]) == len(STORE)
+    assert len(copied["department_daily_metrics"]) == len(DEPARTMENT)
+    assert len(copied["anomaly_flags"]) == len(flags)
+    edge_row = "(2024-01-01,1,revenue_band,0.30000000000000004,{},1e-300,"
+    edge_row += "123456789.12345679,Infinity,critical,1,{})".format(
+        int((FLAGS["date"] == date(2024, 1, 1)).sum()),
+    )
+    assert edge_row.format("-0") in copied["anomaly_flags"]
+    assert edge_row.format("0") in inserted["anomaly_flags"]
+    for table in copied:
+        same = [r for r in copied[table] if r != edge_row.format("-0")]
+        other = [r for r in inserted[table] if r != edge_row.format("0")]
+        assert same == other, table
+
+
 def test_daily_runs_after_a_year_match_the_batch_through_both_lookbacks(engine, window_tree):
     """2024 in one batch, then 2025-01-01..2025-02-15 one day per
     transaction: every 2025 day has its yoy_comp row (364 days back) and a
@@ -286,14 +367,14 @@ def test_a_failure_part_way_through_a_date_rolls_the_date_back(
     the date keeps its earlier rows and the run is recorded as failed."""
     day = date(2024, 2, 1)
     first = backfill(engine, window_tree, WINDOW_START, day, macro_runner=_no_macro)
-    original_records = grocery_load._records
+    original_copy = grocery_load._copy_rows
 
-    def failing_records(df, columns, run_id):
+    def failing_copy(conn, table, df, columns, run_id):
         if columns == ANOMALY_FLAG_COLUMNS:
             raise grocery_load.DatabaseLoadError("simulated failure while writing flags")
-        return original_records(df, columns, run_id)
+        return original_copy(conn, table, df, columns, run_id)
 
-    monkeypatch.setattr(grocery_load, "_records", failing_records)
+    monkeypatch.setattr(grocery_load, "_copy_rows", failing_copy)
     outcome = backfill(engine, window_tree, day, day, macro_runner=_no_macro)
 
     assert outcome.status == "failed"
@@ -304,6 +385,58 @@ def test_a_failure_part_way_through_a_date_rolls_the_date_back(
     assert _scalar(
         engine, "SELECT min(load_id) FROM grocery.department_daily_metrics WHERE date = :d",
         d=day,
+    ) == first.run_id
+    assert_database_equals_canonical(engine, WINDOW_START, day)
+
+
+REJECTED_UNITS = "31337.5"
+
+
+def test_a_value_the_database_rejects_fails_the_run_without_showing_the_value(
+    engine, window_tree, monkeypatch, capfd,
+):
+    """COPY itself fails (an integer column gets a fraction): the command
+    exits 1, the run row names the error class and SQLSTATE, the date
+    keeps its earlier rows, and the rejected value appears nowhere,
+    because Actions logs are public and the row is read by /health."""
+    day = date(2024, 1, 6)
+    first = backfill(engine, window_tree, WINDOW_START, day, macro_runner=_no_macro)
+    real_csv = grocery_load.landing_csv
+
+    def one_bad_cell(df, columns, run_id):
+        payload = real_csv(df, columns, run_id)
+        if "units_sold" not in columns:
+            return payload
+        lines = payload.split("\n")
+        fields = lines[3].split(",")
+        fields[columns.index("units_sold")] = REJECTED_UNITS
+        lines[3] = ",".join(fields)
+        return "\n".join(lines)
+
+    monkeypatch.setattr(grocery_load, "landing_csv", one_bad_cell)
+    monkeypatch.setenv("DATABASE_URL", engine.url.render_as_string(hide_password=False))
+    monkeypatch.setenv("LOG_FORMAT", "json")
+    capfd.readouterr()
+
+    code = main([
+        "backfill", "--sim-output-root", str(window_tree),
+        "--start", day.isoformat(), "--end", day.isoformat(), "--trigger", "manual",
+    ])
+
+    out, err = capfd.readouterr()
+    run = _last_run(engine)
+    assert code == 1
+    assert run["status"] == "failed" and run["trigger"] == "manual"
+    assert run["detail"] == "DataError (InvalidTextRepresentation, SQLSTATE 22P02)"
+    assert '"grocery_load_failed"' in out and '"22P02"' in out
+    for shown in (out, err, run["detail"]):
+        assert REJECTED_UNITS not in shown
+        assert "COPY" not in shown
+    assert _scalar(
+        engine, "SELECT count(DISTINCT load_id) FROM grocery.department_daily_metrics",
+    ) == 1
+    assert _scalar(
+        engine, "SELECT min(load_id) FROM grocery.store_daily_metrics WHERE date = :d", d=day,
     ) == first.run_id
     assert_database_equals_canonical(engine, WINDOW_START, day)
 
@@ -396,6 +529,69 @@ def test_macro_status_is_recorded_without_failing_the_grocery_load(engine, windo
     )
     assert outcome.status == "succeeded"
     assert _last_run(engine)["macro_status"] == "failed"
+
+
+def test_the_trigger_is_recorded_on_the_run_row_and_in_run_finished(
+    engine, window_tree, capsys, monkeypatch,
+):
+    """The run history says what started each run, and a run without a
+    trigger leaves the column empty."""
+    monkeypatch.setenv("LOG_FORMAT", "json")
+    from src.observability import configure_logging
+
+    configure_logging()
+    backfill(engine, window_tree, WINDOW_START, date(2024, 1, 2), macro_runner=_no_macro)
+    assert _last_run(engine)["trigger"] is None
+    capsys.readouterr()
+    run_daily(
+        engine, window_tree, date(2024, 1, 3), trigger="cloud-scheduler",
+        macro_runner=_no_macro,
+    )
+    assert _last_run(engine)["trigger"] == "cloud-scheduler"
+    finished = [
+        json.loads(line) for line in capsys.readouterr().out.splitlines()
+        if '"run_finished"' in line
+    ]
+    assert finished and finished[-1]["trigger"] == "cloud-scheduler"
+
+
+def test_cli_takes_the_trigger_from_the_argument_or_the_environment(
+    engine, window_tree, monkeypatch,
+):
+    monkeypatch.setenv("DATABASE_URL", engine.url.render_as_string(hide_password=False))
+    monkeypatch.setenv("KS_RUN_TRIGGER", "schedule")
+    assert main([
+        "backfill", "--sim-output-root", str(window_tree),
+        "--start", "2024-01-01", "--end", "2024-01-02",
+    ]) == 0
+    assert _last_run(engine)["trigger"] == "schedule"
+    assert main([
+        "run-daily", "--sim-output-root", str(window_tree), "--through", "2024-01-03",
+        "--trigger", "workflow_dispatch",
+    ]) == 0
+    assert _last_run(engine)["trigger"] == "workflow_dispatch"
+
+
+def test_a_failed_run_keeps_its_trigger(engine, window_tree):
+    """A failure is exactly when the trigger matters, so it is written
+    when the run starts, not when it finishes."""
+    backfill(engine, window_tree, WINDOW_START, date(2024, 1, 2), macro_runner=_no_macro)
+    outcome = run_daily(
+        engine, window_tree / "missing", date(2024, 1, 3), trigger="schedule",
+        macro_runner=_no_macro,
+    )
+    assert outcome.status == "failed"
+    assert _last_run(engine)["trigger"] == "schedule"
+
+
+@pytest.mark.parametrize("trigger", ["Cloud Scheduler", "", "x" * 33])
+def test_a_run_row_is_never_started_with_a_malformed_trigger(engine, trigger):
+    """Every caller, not only the CLI, gets the column's rule before any
+    SQL runs, so a bad name is a clear error rather than a check
+    violation on the bookkeeping row."""
+    with pytest.raises(ValueError, match="lower-case letters"):
+        grocery_load.start_run(engine, trigger=trigger)
+    assert _scalar(engine, "SELECT count(*) FROM ops.pipeline_runs") == 0
 
 
 def test_cli_run_daily_exit_codes_and_pending_dates(engine, window_tree, monkeypatch, capsys):
