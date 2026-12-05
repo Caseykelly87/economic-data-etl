@@ -584,6 +584,16 @@ def test_a_failed_run_keeps_its_trigger(engine, window_tree):
     assert _last_run(engine)["trigger"] == "schedule"
 
 
+@pytest.mark.parametrize("trigger", ["Cloud Scheduler", "", "x" * 33])
+def test_a_run_row_is_never_started_with_a_malformed_trigger(engine, trigger):
+    """Every caller, not only the CLI, gets the column's rule before any
+    SQL runs, so a bad name is a clear error rather than a check
+    violation on the bookkeeping row."""
+    with pytest.raises(ValueError, match="lower-case letters"):
+        grocery_load.start_run(engine, trigger=trigger)
+    assert _scalar(engine, "SELECT count(*) FROM ops.pipeline_runs") == 0
+
+
 def test_cli_run_daily_exit_codes_and_pending_dates(engine, window_tree, monkeypatch, capsys):
     url = engine.url.render_as_string(hide_password=False)
     monkeypatch.setenv("DATABASE_URL", url)

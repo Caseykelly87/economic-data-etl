@@ -64,6 +64,8 @@ def test_an_unreachable_database_exits_1(monkeypatch):
     (None, "", None),
     ("", "", None),
     (None, "workflow_dispatch", "workflow_dispatch"),
+    ("  ", "cloud-scheduler", "cloud-scheduler"),
+    ("  ", "", None),
 ])
 def test_the_trigger_argument_wins_over_the_environment(monkeypatch, argument, env, expected):
     """A workflow can pass the trigger either way. An empty value (an
@@ -95,12 +97,25 @@ def test_a_bad_trigger_argument_is_a_usage_error_before_any_database_work(
     assert "--trigger" in capsys.readouterr().err
 
 
+@pytest.mark.parametrize("argument", [None, "", "   "])
+def test_a_bad_trigger_in_the_environment_is_refused_whenever_it_would_be_used(
+    monkeypatch, argument,
+):
+    """A blank argument falls back to the environment like an empty one,
+    so a bad variable cannot slip past behind it."""
+    monkeypatch.setenv(grocery_cli.TRIGGER_ENV_VAR, "Cloud Scheduler")
+    with pytest.raises(ValueError, match="lower-case letters"):
+        grocery_cli.resolve_trigger(argument)
+
+
 def test_a_bad_trigger_in_the_environment_is_a_usage_error_naming_the_variable(
     monkeypatch, capsys,
 ):
     monkeypatch.setenv("DATABASE_URL", "postgresql://u@127.0.0.1:1/nowhere?connect_timeout=1")
     monkeypatch.setenv(grocery_cli.TRIGGER_ENV_VAR, "Cloud Scheduler")
     with pytest.raises(SystemExit) as excinfo:
-        grocery_cli.main(["run-daily", "--sim-output-root", "x", "--through", "2026-01-01"])
+        grocery_cli.main([
+            "run-daily", "--sim-output-root", "x", "--through", "2026-01-01", "--trigger", " ",
+        ])
     assert excinfo.value.code == 2
     assert grocery_cli.TRIGGER_ENV_VAR in capsys.readouterr().err
