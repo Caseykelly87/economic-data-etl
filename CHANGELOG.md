@@ -94,7 +94,9 @@ versions follow [Semantic Versioning](https://semver.org/).
   inside the same one-transaction delete and replace; the frozen window's
   `load-canonical` went from 1.73 s to 0.58 s and a one-batch `backfill`
   from 3.20 s to 1.74 s. Values are identical, except that a -0.0 now
-  keeps its sign.
+  keeps its sign. A row the database refuses during `COPY` is reported
+  like the insert path's errors: exit 1, error class and SQLSTATE on the
+  run row, the date rolled back.
 - The band rules and `gross_margin_band` run on arrays through one
   helper instead of row loops, with identical flags: one day's detection
   went from 0.123 s to 0.089 s and the whole window's from 0.71 s to

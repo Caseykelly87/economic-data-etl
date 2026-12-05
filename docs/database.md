@@ -106,7 +106,11 @@ For a range of business dates, `src/grocery_load.py`:
    schedule changed. The `COPY` payload is CSV written by pandas, which
    prints every float in its shortest form that parses back to the same
    bits, with NaN as `\N` (NULL); a test compares it column by column
-   with a row-by-row insert over the whole window.
+   with a row-by-row insert over the whole window. A row the database
+   refuses fails the load like any other database error: the date rolls
+   back, the command exits 1 and `detail` holds the error class and
+   SQLSTATE (for example `DataError (InvalidTextRepresentation, SQLSTATE
+   22P02)`), never the refused value.
 
 A range that starts before the first loaded date, or after the day
 after the last one, is refused: either would change the history that
