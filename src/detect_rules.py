@@ -547,140 +547,100 @@ def _revenue_band(
     enriched: pd.DataFrame, rule_cfg: dict, severity_cfg: dict,
     *, avg_ticket_centers: dict[str, float] | None = None,
 ) -> list[dict]:
-    flags: list[dict] = []
-    ratio_lower = float(rule_cfg["ratio_lower"])
-    ratio_upper = float(rule_cfg["ratio_upper"])
-    for row in _rows(enriched):
-        expected = float(row.base_daily_revenue)
-        low = expected * ratio_lower
-        high = expected * ratio_upper
-        half_width = (high - low) / 2.0
-        actual = float(row.total_sales)
-        flag = _maybe_flag(
-            d=row.date, store_id=int(row.store_id), rule_id="revenue_band",
-            actual=actual, low=low, high=high, half_width=half_width,
-            severity_cfg=severity_cfg,
-        )
-        if flag is not None:
-            flags.append(flag)
-    return flags
+    """total_sales against [ratio_lower, ratio_upper] x base_daily_revenue."""
+    expected = _floats(enriched["base_daily_revenue"])
+    low = expected * float(rule_cfg["ratio_lower"])
+    high = expected * float(rule_cfg["ratio_upper"])
+    return _band_flags(
+        enriched, "revenue_band", _floats(enriched["total_sales"]),
+        low, high, (high - low) / 2.0, severity_cfg,
+    )
 
 
 def _labor_pct_band(
     enriched: pd.DataFrame, rule_cfg: dict, severity_cfg: dict,
     *, avg_ticket_centers: dict[str, float] | None = None,
 ) -> list[dict]:
-    flags: list[dict] = []
+    """labor_cost_pct against the profile's center +/- half_width_pp.
+    Closed days (no sales) and days without a labor figure are skipped."""
     bands = rule_cfg["bands_by_profile"]
-    for row in _rows(enriched):
-        if float(row.total_sales) == 0:
-            continue
-        actual = row.labor_cost_pct
-        if actual is None or _isnan(actual):
-            continue
-        profile_band = bands.get(row.trade_area_profile)
-        if profile_band is None:
-            continue
-        center = float(profile_band["center"])
-        half_width = float(profile_band["half_width_pp"])
-        low = center - half_width
-        high = center + half_width
-        flag = _maybe_flag(
-            d=row.date, store_id=int(row.store_id), rule_id="labor_pct_band",
-            actual=float(actual), low=low, high=high, half_width=half_width,
-            severity_cfg=severity_cfg,
-        )
-        if flag is not None:
-            flags.append(flag)
-    return flags
+    center = _by_profile(enriched, {p: b["center"] for p, b in bands.items()})
+    half_width = _by_profile(enriched, {p: b["half_width_pp"] for p, b in bands.items()})
+    actual = _floats(enriched["labor_cost_pct"])
+    keep = _trading(enriched) & ~np.isnan(actual) & ~np.isnan(center)
+    return _band_flags(
+        enriched[keep], "labor_pct_band", actual[keep],
+        center[keep] - half_width[keep], center[keep] + half_width[keep],
+        half_width[keep], severity_cfg,
+    )
 
 
 def _avg_ticket_band(
     enriched: pd.DataFrame, rule_cfg: dict, severity_cfg: dict,
     *, avg_ticket_centers: dict[str, float] | None = None,
 ) -> list[dict]:
-    flags: list[dict] = []
+    """avg_basket_size against the profile's center +/- center x band_pct.
+    Closed days and days without a basket size are skipped."""
     bands = rule_cfg["bands_by_profile"]
-    for row in _rows(enriched):
-        if float(row.total_sales) == 0:
-            continue
-        actual = row.avg_basket_size
-        if actual is None or _isnan(actual):
-            continue
-        profile_band = bands.get(row.trade_area_profile)
-        if profile_band is None:
-            continue
-        center = float(profile_band["center"])
-        half_width = center * float(profile_band["band_pct"])
-        low = center - half_width
-        high = center + half_width
-        flag = _maybe_flag(
-            d=row.date, store_id=int(row.store_id), rule_id="avg_ticket_band",
-            actual=float(actual), low=low, high=high, half_width=half_width,
-            severity_cfg=severity_cfg,
-        )
-        if flag is not None:
-            flags.append(flag)
-    return flags
+    center = _by_profile(enriched, {p: b["center"] for p, b in bands.items()})
+    band_pct = _by_profile(enriched, {p: b["band_pct"] for p, b in bands.items()})
+    half_width = center * band_pct
+    actual = _floats(enriched["avg_basket_size"])
+    keep = _trading(enriched) & ~np.isnan(actual) & ~np.isnan(center)
+    return _band_flags(
+        enriched[keep], "avg_ticket_band", actual[keep],
+        center[keep] - half_width[keep], center[keep] + half_width[keep],
+        half_width[keep], severity_cfg,
+    )
 
 
 def _transactions_band(
     enriched: pd.DataFrame, rule_cfg: dict, severity_cfg: dict,
     *, avg_ticket_centers: dict[str, float] | None = None,
 ) -> list[dict]:
-    flags: list[dict] = []
-    ratio_lower = float(rule_cfg["ratio_lower"])
-    ratio_upper = float(rule_cfg["ratio_upper"])
-    centers = avg_ticket_centers or {}
-    for row in _rows(enriched):
-        if float(row.total_sales) == 0:
-            continue
-        center_ticket = centers.get(row.trade_area_profile)
-        if center_ticket is None:
-            continue
-        expected = float(row.base_daily_revenue) / float(center_ticket)
-        low = expected * ratio_lower
-        high = expected * ratio_upper
-        half_width = (high - low) / 2.0
-        actual = float(row.transaction_count)
-        flag = _maybe_flag(
-            d=row.date, store_id=int(row.store_id), rule_id="transactions_band",
-            actual=actual, low=low, high=high, half_width=half_width,
-            severity_cfg=severity_cfg,
-        )
-        if flag is not None:
-            flags.append(flag)
-    return flags
+    """transaction_count against [ratio_lower, ratio_upper] x the expected
+    count, base_daily_revenue / the profile's ticket center. Closed days
+    are skipped."""
+    center_ticket = _by_profile(enriched, avg_ticket_centers or {})
+    keep = _trading(enriched) & ~np.isnan(center_ticket)
+    expected = _floats(enriched["base_daily_revenue"])[keep] / center_ticket[keep]
+    low = expected * float(rule_cfg["ratio_lower"])
+    high = expected * float(rule_cfg["ratio_upper"])
+    return _band_flags(
+        enriched[keep], "transactions_band", _floats(enriched["transaction_count"])[keep],
+        low, high, (high - low) / 2.0, severity_cfg,
+    )
 
 
 def _yoy_comp(
     enriched: pd.DataFrame, rule_cfg: dict, severity_cfg: dict,
     *, avg_ticket_centers: dict[str, float] | None = None,
 ) -> list[dict]:
-    flags: list[dict] = []
+    """total_sales over the same store's total_sales :data:`YOY_LAG_DAYS`
+    earlier, against [ratio_lower, ratio_upper]. Days without that prior
+    row, or whose prior row had no sales, are skipped."""
     ratio_lower = float(rule_cfg["ratio_lower"])
     ratio_upper = float(rule_cfg["ratio_upper"])
-    half_width = (ratio_upper - ratio_lower) / 2.0
-    # Build (store_id, date) -> total_sales lookup.
-    lookup: dict[tuple[int, date], float] = {}
-    for row in _rows(enriched):
-        lookup[(int(row.store_id), row.date)] = float(row.total_sales)
-    for row in _rows(enriched):
-        prior_key = (int(row.store_id), row.date - timedelta(days=YOY_LAG_DAYS))
-        if prior_key not in lookup:
-            continue
-        prior_sales = lookup[prior_key]
-        if prior_sales == 0:
-            continue
-        ratio = float(row.total_sales) / prior_sales
-        flag = _maybe_flag(
-            d=row.date, store_id=int(row.store_id), rule_id="yoy_comp",
-            actual=ratio, low=ratio_lower, high=ratio_upper,
-            half_width=half_width, severity_cfg=severity_cfg,
-        )
-        if flag is not None:
-            flags.append(flag)
-    return flags
+    sales = _floats(enriched["total_sales"])
+    store_ids = enriched["store_id"].to_numpy(dtype=np.int64)
+    dates = list(enriched["date"])
+    by_store_day = pd.Index(list(zip(store_ids, dates)))
+    # A repeated store-day keeps its last value, as a dict lookup would.
+    last = ~by_store_day.duplicated(keep="last")
+    lookup = pd.Index(by_store_day[last])
+    prior_sales_all = sales[last]
+    lag = timedelta(days=YOY_LAG_DAYS)
+    position = lookup.get_indexer([(s, d - lag) for s, d in zip(store_ids, dates)])
+    found = position >= 0
+    prior_sales = np.where(found, prior_sales_all[position], np.nan)
+    keep = found & (prior_sales != 0)
+    ratio = sales[keep] / prior_sales[keep]
+    count = int(keep.sum())
+    return _band_flags(
+        enriched[keep], "yoy_comp", ratio,
+        np.full(count, ratio_lower), np.full(count, ratio_upper),
+        np.full(count, (ratio_upper - ratio_lower) / 2.0), severity_cfg,
+    )
 
 
 def _revenue_zscore_28d(
@@ -880,40 +840,28 @@ def _gross_margin_band(
         half = float(rule_cfg[key]["half_width"])
         bands[key] = (center - half, center + half, half)
 
-    df = department_metrics_df[["date", "store_id", "gross_margin_pct"]].copy()
-    df["band"] = np.where(promoted, "promotion", "regular")
-
-    flags: list[dict] = []
-    for group_key, group in df.groupby(["date", "store_id"], sort=True):
-        d, store_id = _store_day(group_key)
-        worst: tuple[float, float, str] | None = None
-        for margin, band in zip(group["gross_margin_pct"], group["band"]):
-            if margin is None or _isnan(margin):
-                continue
-            low, high, _ = bands[band]
-            m = float(margin)
-            if low <= m <= high:
-                continue
-            distance = (low - m) if m < low else (m - high)
-            if worst is None or distance > worst[1]:
-                worst = (m, distance, band)
-        if worst is None:
-            continue
-        m, distance, band = worst
-        low, high, half = bands[band]
-        score = distance / half if half > 0 else float("inf")
-        flags.append({
-            "date": d,
-            "store_id": int(store_id),
-            "rule_id": "gross_margin_band",
-            "actual_value": m,
-            "expected_low": low,
-            "expected_high": high,
-            "distance_from_band": distance,
-            "severity_score": score,
-            "severity_level": _severity(score, severity_cfg),
-        })
-    return flags
+    promoted = np.asarray(promoted, dtype=bool)
+    margin = _floats(department_metrics_df["gross_margin_pct"])
+    low = np.where(promoted, bands["promotion"][0], bands["regular"][0])
+    high = np.where(promoted, bands["promotion"][1], bands["regular"][1])
+    half_width = np.where(promoted, bands["promotion"][2], bands["regular"][2])
+    outside = ~np.isnan(margin) & ~((low <= margin) & (margin <= high))
+    if not outside.any():
+        return []
+    candidates = pd.DataFrame({
+        "date": department_metrics_df["date"].to_numpy()[outside],
+        "store_id": department_metrics_df["store_id"].to_numpy(dtype=np.int64)[outside],
+        "distance": _distance_past(margin[outside], low[outside], high[outside]),
+    })
+    # The department furthest past its band's edge; the first one in the
+    # frame on a tie (idxmax returns the first maximum).
+    worst = candidates.groupby(["date", "store_id"], sort=True)["distance"].idxmax()
+    pick = worst.to_numpy()
+    rows = candidates.iloc[pick]
+    return _flag_records(
+        rows, "gross_margin_band", margin[outside][pick], low[outside][pick],
+        high[outside][pick], half_width[outside][pick], severity_cfg,
+    )
 
 
 def _department_reconciliation(
@@ -1011,13 +959,6 @@ def _in_period(dates: pd.Series, period: RulePeriod) -> pd.Series:
     return keep
 
 
-def _isnan(v: Any) -> bool:
-    try:
-        return bool(np.isnan(v))
-    except (TypeError, ValueError):
-        return False
-
-
 def _rows(df: pd.DataFrame) -> Iterator[Any]:
     """``df.itertuples(index=False)`` with each row typed as ``Any``.
 
@@ -1034,42 +975,87 @@ def _store_day(key: object) -> tuple[date, int]:
     return d, int(store_id)
 
 
-def _maybe_flag(
-    *,
-    d: date,
-    store_id: int,
+def _floats(values: pd.Series) -> np.ndarray:
+    """A column as float64 (None and NA become NaN)."""
+    return values.to_numpy(dtype=np.float64, na_value=np.nan)
+
+
+def _by_profile(enriched: pd.DataFrame, values: dict[str, Any]) -> np.ndarray:
+    """Each row's profile setting as float64; NaN where the profile has none."""
+    as_float = {profile: float(v) for profile, v in values.items()}
+    return _floats(enriched["trade_area_profile"].map(as_float))
+
+
+def _trading(enriched: pd.DataFrame) -> np.ndarray:
+    """True for store-days with sales (a closed day has no ratio to judge)."""
+    return _floats(enriched["total_sales"]) != 0
+
+
+def _distance_past(actual: np.ndarray, low: np.ndarray, high: np.ndarray) -> np.ndarray:
+    """How far each value lies past the nearer edge of its band."""
+    return np.where(actual < low, low - actual, actual - high)
+
+
+def _band_flags(
+    frame: pd.DataFrame,
     rule_id: str,
-    actual: float,
-    low: float,
-    high: float,
-    half_width: float,
+    actual: np.ndarray,
+    low: np.ndarray,
+    high: np.ndarray,
+    half_width: np.ndarray,
     severity_cfg: dict,
-) -> dict | None:
-    if low <= actual <= high:
-        return None
-    distance = (low - actual) if actual < low else (actual - high)
-    score = distance / half_width if half_width > 0 else float("inf")
-    return {
-        "date": d,
-        "store_id": store_id,
+) -> list[dict]:
+    """Flags for the rows of ``frame`` whose ``actual`` lies outside the
+    closed band ``[low, high]``; the arrays are aligned with the rows.
+
+    The one definition of a band flag the band rules share: a value on an
+    edge is inside, ``distance_from_band`` is the distance past the nearer
+    edge, and ``severity_score`` is that distance in half-widths (infinite
+    for a band of no width). Flags come back in frame order.
+    """
+    outside = ~((low <= actual) & (actual <= high))
+    if not outside.any():
+        return []
+    return _flag_records(
+        frame[outside], rule_id, actual[outside], low[outside], high[outside],
+        half_width[outside], severity_cfg,
+    )
+
+
+def _flag_records(
+    rows: pd.DataFrame,
+    rule_id: str,
+    actual: np.ndarray,
+    low: np.ndarray,
+    high: np.ndarray,
+    half_width: np.ndarray,
+    severity_cfg: dict,
+) -> list[dict]:
+    """Flag dicts for out-of-band ``rows``, scored on the band ladder."""
+    distance = _distance_past(actual, low, high)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        score = np.where(half_width > 0, distance / half_width, np.inf)
+    return pd.DataFrame({
+        "date": rows["date"].to_numpy(),
+        "store_id": rows["store_id"].to_numpy(dtype=np.int64),
         "rule_id": rule_id,
         "actual_value": actual,
         "expected_low": low,
         "expected_high": high,
         "distance_from_band": distance,
         "severity_score": score,
-        "severity_level": _severity(score, severity_cfg),
-    }
+        "severity_level": _severity_levels(score, severity_cfg),
+    }).to_dict("records")
 
 
-def _severity(score: float, severity_cfg: dict) -> str:
+def _severity_levels(score: np.ndarray, severity_cfg: dict) -> np.ndarray:
+    """``info`` up to ``info_max``, ``warning`` up to ``warning_max``,
+    ``critical`` above (and for a NaN score)."""
     info_max = float(severity_cfg.get("info_max", 1.0))
     warning_max = float(severity_cfg.get("warning_max", 2.0))
-    if score <= info_max:
-        return "info"
-    if score <= warning_max:
-        return "warning"
-    return "critical"
+    return np.where(
+        score <= info_max, "info", np.where(score <= warning_max, "warning", "critical"),
+    ).astype(object)
 
 
 def _profile_to_avg_ticket(rules_config: dict | None) -> dict[str, float]:
