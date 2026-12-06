@@ -1,0 +1,10 @@
+{
+  "store_daily_metrics": {
+    "rows": 5848,
+    "value_digest": "08967ef90cca580f16432c6999f24f764253aa466ecf9cea0ff95b1b318f3165"
+  },
+  "department_daily_metrics": {
+    "rows": 58421,
+    "value_digest": "571f7ae58459af4625471e27a7109f96054f9da54c19a5f53f5b7c0bca8d04d4"
+  }
+}
