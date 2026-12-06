@@ -19,7 +19,8 @@ from __future__ import annotations
 
 import os
 import subprocess
-from datetime import date
+from datetime import date, timedelta
+from decimal import Decimal
 from pathlib import Path
 
 import pytest
@@ -195,3 +196,69 @@ def test_a_build_stopped_by_a_store_day_test_leaves_its_serving_marts_behind(
     # Marts that do not depend on store_day were rebuilt and say so.
     for mart in ("department_summary", "exception_list"):
         assert _source_load_ids(engine, mart) == {reloaded}, mart
+
+
+def _tree_with_openings(root: Path, dates: list[date], opens: dict[int, date]) -> Path:
+    """A canonical tree in which each store in ``opens`` opens on its date:
+    its dimension row says so and it has no rows before it."""
+    import pandas as pd
+
+    write_tree(root, dates)
+    dim_path = root / "dimensions" / "dim_stores.csv"
+    dim = pd.read_csv(dim_path, dtype=str, keep_default_na=False)
+    for store_id, opened in opens.items():
+        dim.loc[dim["store_id"] == str(store_id), "open_date"] = opened.isoformat()
+    dim.to_csv(dim_path, index=False)
+    for d in dates:
+        folder = root / "daily" / f"{d:%Y}" / f"{d:%m}" / f"{d:%d}"
+        for name in ("store_summary.csv", "department_sales.csv"):
+            lines = (folder / name).read_text(encoding="utf-8").splitlines()
+            kept = [lines[0]] + [
+                line for line in lines[1:]
+                if not (int(line.split(",")[1]) in opens and d < opens[int(line.split(",")[1])])
+            ]
+            (folder / name).write_text("\n".join(kept) + "\n", encoding="utf-8")
+    return root
+
+
+def test_stores_that_open_later_count_only_from_their_open_date(engine, tmp_path):
+    """Store 8 (value-market, like store 7) opens on the sixth day of a
+    40-day window; store 6 (urban-dense) opens after it. The build passes
+    its tests; store 6 is in no figure; the value-market trade area counts
+    the stores open on the last day and shares each day's sales among the
+    stores open that day."""
+    window = [date(2024, 1, 1) + timedelta(days=i) for i in range(40)]
+    opens = {8: date(2024, 1, 6), 6: date(2024, 3, 1)}
+    root = _tree_with_openings(tmp_path / "output", window, opens)
+    assert backfill(engine, root, window[0], window[-1], macro_runner=_no_macro).status \
+        == "succeeded"
+    result = _build(engine)
+    assert result.returncode == 0, result.stdout[-3000:]
+
+    with engine.connect() as conn:
+        stores = set(conn.execute(text(
+            "SELECT store_id FROM marts.store_summary WHERE section = 'store'"
+        )).scalars())
+        area = conn.execute(text(
+            "SELECT store_count, total_sales, avg_sales_per_store FROM marts.dashboard_summary "
+            "WHERE section = 'trade_area' AND trade_area_profile = 'value-market'"
+        )).one()
+        daily = conn.execute(text(
+            "SELECT date, sum(total_sales)::numeric AS sales, count(*) AS open "
+            "FROM grocery.store_daily_metrics s JOIN grocery.dim_stores d USING (store_id) "
+            "WHERE d.trade_area_profile = 'value-market' GROUP BY date"
+        )).all()
+        window_row = conn.execute(text(
+            "SELECT store_days FROM marts.dashboard_summary WHERE section = 'window'"
+        )).scalar_one()
+        total_stores = conn.execute(text(
+            "SELECT DISTINCT total_stores FROM marts.department_summary "
+            "WHERE period_grain = 'window'"
+        )).scalar_one()
+    assert 6 not in stores and 8 in stores
+    assert area.store_count == 2
+    assert {row.open for row in daily} == {1, 2}
+    per_store = sum(Decimal(str(row.sales)) / row.open for row in daily)
+    assert area.avg_sales_per_store == pytest.approx(float(per_store), abs=0.006)
+    assert window_row == 6 * 40 + 35
+    assert total_stores == 7

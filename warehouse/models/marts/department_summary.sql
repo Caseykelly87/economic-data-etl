@@ -4,7 +4,7 @@
 --   window  one row per department over all its rows: totals, store and
 --           day counts, sales-weighted margin, average daily sales, share
 --           of all departments, duplicates dropped, the all-department
---           data window and the dimension's store count
+--           data window and the number of stores that traded in it
 --   period  recent, pop and yoy per department, from the all-department
 --           data window (macros/comparison_periods.sql)
 --   store   one row per department and store with a row, ranked by sales
@@ -117,7 +117,9 @@ window_section as (
             as exact_duplicate_rows_dropped,
         data_window.window_start as data_start,
         data_window.window_end as data_end,
-        cast((select count(*) from stores) as integer) as total_stores
+        -- stores that traded in the window, not stores yet to open
+        cast((select count(distinct store_id) from department_days) as integer)
+            as total_stores
     from by_department
     cross join data_window
 

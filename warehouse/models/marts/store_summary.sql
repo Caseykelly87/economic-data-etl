@@ -1,8 +1,10 @@
 -- Everything /summary/stores and /summary/stores/{store_id} show, for
--- every store in the store dimension, in rows told apart by section:
+-- every store of the store dimension that has opened by the last date of
+-- the store data, in rows told apart by section:
 --
---   store       one row per store: the dimension, whole-window totals and
---               flag counts (all dates), and the current-year figures
+--   store       one row per store: the dimension, whether it is open on
+--               the last date, whole-window totals and flag counts (all
+--               dates), and the current-year figures
 --   day         one row per date of the store's current year, with the
 --               same day a year earlier (none for 29 February)
 --   department  the current year's department mix, after de-duplication
@@ -26,6 +28,7 @@
         cast(null as integer) as sqft,
         cast(null as date) as open_date,
         cast(null as date) as close_date,
+        cast(null as boolean) as is_open,
         cast(null as double precision) as base_daily_revenue,
         cast(null as date) as window_start,
         cast(null as date) as window_end,
@@ -213,6 +216,7 @@ store_section as (
         stores.square_feet as sqft,
         stores.open_date,
         stores.close_date,
+        stores.close_date is null or stores.close_date > data_window.window_end as is_open,
         cast(stores.base_daily_revenue as double precision) as base_daily_revenue,
         data_window.window_start,
         data_window.window_end,
@@ -244,7 +248,8 @@ store_section as (
         cast(null as double precision) as severity_score,
         cast(null as text) as severity_level
     from stores
-    cross join data_window
+    -- a store not open yet on the last date has no figures to show
+    inner join data_window on stores.open_date <= data_window.window_end
     left join window_totals on stores.store_id = window_totals.store_id
     left join flag_totals on stores.store_id = flag_totals.store_id
     left join current_years on stores.store_id = current_years.store_id
@@ -364,6 +369,7 @@ select
     sqft,
     open_date,
     close_date,
+    is_open,
     base_daily_revenue,
     window_start,
     window_end,

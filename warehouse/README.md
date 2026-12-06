@@ -268,8 +268,8 @@ rule:
 | `assert_comparison_periods_follow_the_rule` | The period macro gives the expected periods on nine worked windows |
 | `assert_department_summary_rows_add_up_to_the_window` | Each department's day and store rows add up to its window row; window revenue shares add up to 1 |
 | `assert_department_sales_reconcile_to_store_sales` | Department net sales add up to the store's net sales on every store-day, within $1, except store-days flagged `department_reconciliation` |
-| `assert_no_missing_store_days` | Every store has a row on every day of the loaded window |
-| `assert_store_sales_match_canonical_totals` | Net sales are $225,516,853.87 in 2024 and $231,189,103.51 in 2025 (`vars` in `dbt_project.yml`); later years are not checked |
+| `assert_store_days_follow_open_dates` | Every store has a row on each day of the loaded window it is open (`open_date <= date < close_date`) and none on any other day |
+| `assert_store_sales_match_canonical_totals` | Net sales per year equal the published totals of the chain the database holds (the chain its latest successful load recorded in `ops.pipeline_runs`; `vars` in `dbt_project.yml`): reference-8 $225,516,853.87 in 2024 and $231,189,103.51 in 2025, knot-shore $618,967,711.72 and $698,278,530.44; later years and unlisted chains are not checked |
 | `assert_margin_mart_keeps_all_department_sales` | The fiscal period roll-up neither drops nor double counts department sales |
 | `assert_department_margin_gap_is_confined_to_reconciliation_breaks` | The gap between `store_day`'s and the margin mart's net sales equals the department-versus-store differences on the flagged store-days, and nothing else |
 | `assert_trailing_28d_average_matches_its_window` | The trailing 28-day average equals a direct mean over the day and the 27 days before it, for every store on four probe days taken from the data; fails if the probes do not resolve |
