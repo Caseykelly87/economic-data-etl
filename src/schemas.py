@@ -56,7 +56,7 @@ class StoreSummaryRecord(NamedTuple):
     date:
         The observation date (``date_key`` parsed from ``YYYY-MM-DD``).
     store_id:
-        Integer store identifier (1 through 8 in the current sim engine).
+        Integer store identifier, from the chain's ``dim_stores.csv``.
     net_sales_total:
         Net sales after returns and discounts. Mapped to ``total_sales``
         in the target schema.
@@ -113,7 +113,8 @@ DEPARTMENT_DAILY_METRICS_COLUMNS: tuple[str, ...] = (
 DIM_STORES_FULL_COLUMNS: tuple[str, ...] = (
     "store_id",
     "store_name",
-    "address",
+    "street",
+    "subdivision",
     "city",
     "zip",
     "county_fips",
@@ -121,8 +122,17 @@ DIM_STORES_FULL_COLUMNS: tuple[str, ...] = (
     "sqft",
     "open_date",
     "base_daily_revenue",
+    "close_date",
+    "region",
 )
-"""Ordered output schema for ``dim_stores.parquet``.
+"""Ordered output schema for ``dim_stores.parquet``, in the sim's order.
+
+``street`` and ``subdivision`` say where a store is (a street name and a
+subdivision or neighbourhood, never a house number). ``city``, ``zip``
+and ``county_fips`` are empty for a chain without a places file.
+``close_date`` is empty while a store trades; a store has rows on
+``open_date <= date < close_date``. ``region`` is the chain's grouping of
+its stores, or empty.
 
 Distinct from :data:`DIM_STORES_REQUIRED_COLUMNS`, which is the
 validation contract for the source adapter (only ``store_id`` is
@@ -139,10 +149,10 @@ class DepartmentSalesRecord(NamedTuple):
     date:
         The observation date (``date_key`` parsed from ``YYYY-MM-DD``).
     store_id:
-        Integer store identifier (1 through 8 in the current sim engine).
+        Integer store identifier, from the chain's ``dim_stores.csv``.
     department_id:
-        Integer department identifier (1 through 10 in the current sim
-        engine; see ``dim_departments.csv`` for names).
+        Integer department identifier (see the sim's
+        ``dim_departments.csv`` for names).
     net_sales:
         Net sales for the store-day-department triple.
     transactions:

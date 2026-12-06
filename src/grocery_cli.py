@@ -70,6 +70,7 @@ from src.db import (
 from src.detect_rules import load_rules_config
 from src.exceptions import DatabaseLoadError, DetectionError, SimIngestError
 from src.grocery_load import (
+    CANONICAL_CHAIN_ID,
     LoadCounts,
     RunInProgressError,
     check_trigger,
@@ -81,7 +82,7 @@ from src.grocery_load import (
     start_run,
 )
 from src.observability import configure_logging
-from src.sim_ingest import date_range
+from src.sim_ingest import date_range, load_chain_identity
 
 BUSINESS_TIMEZONE = ZoneInfo("America/Chicago")
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -125,6 +126,7 @@ class WorkResult:
     counts: LoadCounts = field(default_factory=LoadCounts)
     detail: str | None = None
     error: Exception | None = None
+    chain_id: str | None = None
 
 
 def pending_dates(engine: Engine, through: date) -> list[date]:
@@ -217,12 +219,12 @@ def _run(
         finish_run(
             engine, run_id, status=status, date_from=result.date_from,
             date_to=result.date_to, counts=result.counts, macro_status=macro_status,
-            detail=detail,
+            detail=detail, chain_id=result.chain_id,
         )
     counts = result.counts
     log.info(
         "run_finished", run_id=run_id, status=status, macro_status=macro_status,
-        trigger=trigger,
+        trigger=trigger, chain_id=result.chain_id,
         business_date_from=result.date_from.isoformat() if result.date_from else None,
         business_date_to=result.date_to.isoformat() if result.date_to else None,
         rows_store=counts.store, rows_department=counts.department, rows_flags=counts.flags,
@@ -244,7 +246,7 @@ def _close_interrupted_run(
         finish_run(
             engine, run_id, status="failed", date_from=result.date_from,
             date_to=result.date_to, counts=result.counts, macro_status="skipped",
-            detail=detail,
+            detail=detail, chain_id=result.chain_id,
         )
     except Exception as close_exc:  # noqa: BLE001 - the original error is what matters
         log.error("run_close_failed", run_id=run_id, error_type=type(close_exc).__name__)
@@ -270,9 +272,12 @@ def run_daily(
         if not dates:
             result.detail = f"up to date through {through.isoformat()}"
             return
+        result.chain_id = load_chain_identity(sim_output_root).chain_id
         for d in dates:
             try:
-                result.counts += load_sim_range(engine, run_id, sim_output_root, d, d, rules)
+                result.counts += load_sim_range(
+                    engine, run_id, sim_output_root, d, d, rules, chain_id=result.chain_id,
+                )
             except LOAD_ERRORS as exc:
                 result.detail = f"stopped at {d.isoformat()}"
                 result.error = exc
@@ -300,7 +305,10 @@ def backfill(
 
     def work(run_id: int, result: WorkResult) -> None:
         rules = load_rules_config(rules_path)
-        result.counts = load_sim_range(engine, run_id, sim_output_root, start, end, rules)
+        result.chain_id = load_chain_identity(sim_output_root).chain_id
+        result.counts = load_sim_range(
+            engine, run_id, sim_output_root, start, end, rules, chain_id=result.chain_id,
+        )
         result.date_from, result.date_to = start, end
 
     return _run(
@@ -318,6 +326,7 @@ def load_canonical_files(
     """Load the committed canonical files in one transaction."""
 
     def work(run_id: int, result: WorkResult) -> None:
+        result.chain_id = CANONICAL_CHAIN_ID
         result.date_from, result.date_to, result.counts = load_canonical(
             engine, run_id, canonical_dir,
         )

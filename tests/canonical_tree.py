@@ -10,6 +10,7 @@ the same check against a real sim tree is run by hand (docs/database.md).
 
 from __future__ import annotations
 
+import json
 import math
 import shutil
 from datetime import date
@@ -19,10 +20,10 @@ import pandas as pd
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 CANONICAL = REPO_ROOT / "data" / "processed" / "canonical"
-PROMOTIONS = (
-    REPO_ROOT / "tests" / "fixtures" / "sim_engine_contract" / "output"
-    / "promotions" / "promotions.csv"
-)
+CONTRACT_OUTPUT = REPO_ROOT / "tests" / "fixtures" / "sim_engine_contract" / "output"
+PROMOTIONS = CONTRACT_OUTPUT / "promotions" / "promotions.csv"
+# The sim's own store dimension for the reference chain, as captured.
+DIM_STORES_CSV = CONTRACT_OUTPUT / "dimensions" / "dim_stores.csv"
 
 STORE = pd.read_parquet(CANONICAL / "store_daily_metrics.parquet")
 DEPARTMENT = pd.read_parquet(CANONICAL / "department_daily_metrics.parquet")
@@ -57,14 +58,19 @@ def write_day(root: Path, d: date) -> None:
     (folder / "department_sales.csv").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
-def write_tree(root: Path, dates: list[date]) -> Path:
-    """Dimension, promotions and one folder per date under ``root``."""
+def write_tree(root: Path, dates: list[date], chain_id: str | None = None) -> Path:
+    """Dimension, promotions and one folder per date under ``root``; with
+    ``chain_id``, a manifest naming that chain as the sim writes it."""
     (root / "dimensions").mkdir(parents=True, exist_ok=True)
-    DIM_STORES.to_csv(root / "dimensions" / "dim_stores.csv", index=False)
+    shutil.copyfile(DIM_STORES_CSV, root / "dimensions" / "dim_stores.csv")
     (root / "promotions").mkdir(parents=True, exist_ok=True)
     shutil.copyfile(PROMOTIONS, root / "promotions" / "promotions.csv")
     for d in dates:
         write_day(root, d)
+    if chain_id is not None:
+        (root / "manifest.json").write_text(json.dumps({
+            "chain_id": chain_id, "chain_definition_sha256": "0" * 64, "global_seed": 42,
+        }), encoding="utf-8")
     return root
 
 

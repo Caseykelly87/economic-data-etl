@@ -111,7 +111,10 @@ models:
       - name: square_feet
         description: Sales floor area.
       - name: open_date
-        description: Date the store opened.
+        description: First day the store trades.
+        data_tests: [not_null]
+      - name: close_date
+        description: First day the store no longer trades; empty while it trades.
       - name: base_daily_revenue
         description: The sim's baseline daily net sales for the store, dollars.
 

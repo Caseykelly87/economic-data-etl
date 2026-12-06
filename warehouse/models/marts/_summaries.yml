@@ -126,18 +126,24 @@ models:
       - name: store_name
         data_type: text
         description: Display name (store rows).
-      - name: address
+      - name: street
         data_type: text
-        description: Street address (store rows).
+        description: Street name, without a house number (store rows).
+      - name: subdivision
+        data_type: text
+        description: Subdivision or neighbourhood (store rows).
       - name: city
         data_type: text
-        description: City (store rows).
+        description: City (store rows); empty for a chain without places.
       - name: zip
         data_type: text
-        description: Five-digit ZIP code (store rows).
+        description: Five-digit ZIP code (store rows); empty for a chain without places.
       - name: county_fips
         data_type: text
-        description: Five-digit county FIPS code (store rows).
+        description: Five-digit county FIPS code (store rows); empty for a chain without places.
+      - name: region
+        data_type: text
+        description: The chain's region for the store (store rows), or empty.
       - name: trade_area_profile
         data_type: text
         description: Trade area profile (store rows).
@@ -146,7 +152,10 @@ models:
         description: Sales floor area (store rows).
       - name: open_date
         data_type: date
-        description: Opening date (store rows).
+        description: First day the store trades (store rows).
+      - name: close_date
+        data_type: date
+        description: First day the store no longer trades (store rows); empty while it trades.
       - name: base_daily_revenue
         data_type: double precision
         description: The sim's baseline daily sales (store rows).

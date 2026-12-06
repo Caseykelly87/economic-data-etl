@@ -147,12 +147,50 @@ def test_dim_stores_and_promotions_are_landed(engine, window_tree):
     backfill(engine, window_tree, date(2024, 1, 1), date(2024, 1, 3), macro_runner=_no_macro)
     with engine.connect() as conn:
         stores = conn.execute(text(
-            "SELECT store_id, zip, county_fips, open_date FROM grocery.dim_stores ORDER BY 1"
+            "SELECT store_id, street, subdivision, zip, county_fips, open_date, close_date, "
+            "region FROM grocery.dim_stores ORDER BY 1"
         )).fetchall()
-    assert len(stores) == 8
-    assert stores[0] == (1, "63122", "29189", date(2009, 4, 15))
+    assert len(stores) == len(pd.read_csv(canonical_tree.DIM_STORES_CSV))
+    assert stores[0] == (
+        1, "Manchester Rd", "Kirkwood", "63122", "29189", date(2009, 4, 15), None,
+        "St. Louis County West",
+    )
     promos = pd.read_csv(canonical_tree.PROMOTIONS)
     assert _scalar(engine, "SELECT count(*) FROM grocery.promotions") == len(promos)
+
+
+def _chain_ids(engine) -> list[str | None]:
+    with engine.connect() as conn:
+        return list(conn.execute(text(
+            "SELECT chain_id FROM ops.pipeline_runs ORDER BY run_id"
+        )).scalars())
+
+
+def test_each_run_records_the_chain_its_input_was_generated_for(engine, tmp_path):
+    named = write_tree(tmp_path / "named", [date(2024, 1, 1)], chain_id="reference-8")
+    unnamed = write_tree(tmp_path / "unnamed", [date(2024, 1, 2)])
+    backfill(engine, named, date(2024, 1, 1), date(2024, 1, 1), macro_runner=_no_macro)
+    run_daily(engine, unnamed, date(2024, 1, 2), macro_runner=_no_macro)
+    assert _chain_ids(engine) == ["reference-8", None]
+
+
+def test_the_canonical_files_are_recorded_as_the_reference_chain(engine):
+    load_canonical_files(engine, macro_runner=_no_macro)
+    assert _chain_ids(engine) == ["reference-8"]
+
+
+def test_a_load_of_another_chain_is_refused_and_writes_nothing(engine, tmp_path):
+    """Two chains' stores in one database would mix their histories."""
+    backfill(
+        engine, write_tree(tmp_path / "a", [date(2024, 1, 1)], chain_id="reference-8"),
+        date(2024, 1, 1), date(2024, 1, 1), macro_runner=_no_macro,
+    )
+    other = write_tree(tmp_path / "b", [date(2024, 1, 2)], chain_id="knot-shore")
+    outcome = run_daily(engine, other, date(2024, 1, 2), macro_runner=_no_macro)
+    assert outcome.status == "failed"
+    assert "another chain" in outcome.detail
+    assert _chain_ids(engine) == ["reference-8", "knot-shore"]
+    assert _scalar(engine, "SELECT max(date) FROM grocery.store_daily_metrics") == date(2024, 1, 1)
 
 
 def _promotion_writes(engine) -> list[str]:
