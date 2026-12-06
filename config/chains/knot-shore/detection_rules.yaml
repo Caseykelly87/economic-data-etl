@@ -1,0 +1,139 @@
+# Exception detection rules for the knot-shore chain (the live chain: 20
+# stores trading on 2024-01-01, two openings a year from 2024-04-22).
+#
+# Same rules, same structure and same method as config/detection_rules.yaml
+# (fitted on the 8-store reference chain); only the fitted values differ.
+# A load whose sim output names this chain in its manifest reads this file
+# (src/detect_rules.py rules_path_for_chain). The fit, the comparison with
+# the reference bands and the holdout are in fit_report.md next to this
+# file.
+#
+# How every band below was set (scripts/derive_thresholds.py):
+#   1. Take the store-days the sim did not inject an anomaly into
+#      (15,253 of 16,081 in knot-shore seed 42, 2024-01-01 to
+#      2025-12-31; for yoy_comp the day 364 days earlier must be clean
+#      too).
+#   2. Compute the statistic the rule tests, one value per store-day,
+#      per store profile where the rule is per profile.
+#   3. Take its 0.1st and 99.9th percentiles.
+#   4. Set the smallest band of the rule's own shape that holds that
+#      range, rounded outward.
+# Reproduce with
+#   python -m knot_shore init --chain knot-shore --seed 42 --output ks42
+#   python -m knot_shore backfill --chain knot-shore --seed 42 --output ks42
+#   python -m src.sim_cli --input-root ks42 --output-dir mks42
+#   python scripts/derive_thresholds.py --metrics-dir mks42 --sim-output-root ks42
+#
+# The ratio bands (revenue, transactions, yoy) are chain-wide, scaled by
+# each store's base revenue, so a store that opens later has every band
+# from its first day; the z-score needs 14 prior rows and yoy_comp a row
+# 364 days back.
+
+rules:
+  revenue_band:
+    enabled: true
+    # total_sales / base_daily_revenue, observed [0.7465, 1.5692].
+    ratio_lower: 0.746
+    ratio_upper: 1.570
+
+  labor_pct_band:
+    enabled: true
+    # labor_cost_pct per profile, observed:
+    #   suburban-family [0.1019, 0.1191]
+    #   urban-dense     [0.1121, 0.1301]
+    #   value-market    [0.1168, 0.1366]
+    bands_by_profile:
+      suburban-family: { center: 0.1105, half_width_pp: 0.0086 }
+      urban-dense:     { center: 0.1211, half_width_pp: 0.0091 }
+      value-market:    { center: 0.1267, half_width_pp: 0.0100 }
+
+  avg_ticket_band:
+    enabled: true
+    # avg_basket_size per profile, observed:
+    #   suburban-family [36.25, 41.74]
+    #   urban-dense     [26.76, 30.73]
+    #   value-market    [30.28, 35.30]
+    bands_by_profile:
+      suburban-family: { center: 38.99, band_pct: 0.071 }
+      urban-dense:     { center: 28.74, band_pct: 0.070 }
+      value-market:    { center: 32.79, band_pct: 0.077 }
+
+  transactions_band:
+    enabled: true
+    # expected count = base_daily_revenue / avg_ticket_band center for the
+    # store's profile. transaction_count / expected, observed
+    # [0.7570, 1.5895].
+    ratio_lower: 0.757
+    ratio_upper: 1.590
+
+  yoy_comp:
+    enabled: true
+    # total_sales / total_sales on the same weekday 364 days earlier,
+    # observed [0.8696, 1.2598] over 6,909 clean pairs.
+    ratio_lower: 0.869
+    ratio_upper: 1.260
+
+  # |z| of total_sales against the mean and standard deviation of the
+  # store's previous window_days rows, each window on its own. 99.8th
+  # percentile of |z| on 14,938 clean store-days.
+  revenue_zscore_28d:
+    enabled: true
+    window_days: 28
+    min_history_days: 14
+    zscore_threshold: 2.46
+
+  department_coverage:
+    enabled: true
+    expected_row_count: 10
+    detect_duplicates: true
+    severity_level: warning
+
+  # Observed: regular [0.2627, 0.5471] over 15,253 store-days, promotion
+  # [-0.1102, 0.5908] over 12,122 store-days; the same bands as the
+  # reference chain after rounding.
+  gross_margin_band:
+    enabled: true
+    regular:   { center: 0.4050, half_width: 0.1430 }
+    promotion: { center: 0.2400, half_width: 0.3510 }
+
+  department_reconciliation:
+    enabled: true
+    tolerance: 1.00
+    severity_level: warning
+
+# Dated revision, for the reason given in config/detection_rules.yaml:
+# from 2026-01-01 the sim's realism layer moves margins, prices and labor
+# with its economic fixture. The same rules are revised as for the
+# reference chain, fitted on knot-shore seed 42 over 2026-01-01 to
+# 2026-11-30 with 2025 as history (7,851 clean store-days):
+#   python -m knot_shore backfill --chain knot-shore --seed 42 --output ks42L \
+#       --start-date 2024-01-01 --days 1065
+#   python scripts/derive_thresholds.py --metrics-dir mks42L --sim-output-root ks42L \
+#       --start 2026-01-01 --end 2026-11-30
+# Observed:
+#   gross_margin_band regular [0.2598, 0.5408] -> [0.259, 0.541]
+#   avg_ticket_band suburban-family [37.56, 43.07], urban-dense
+#     [28.01, 31.26], value-market [31.73, 36.01]
+#   labor_pct_band suburban-family [0.1070, 0.1211], urban-dense
+#     [0.1178, 0.1320], value-market [0.1215, 0.1376]
+# The promotion margin band is not revised: every clean 2026 store-day
+# fits in it (observed [-0.0003, 0.4936]).
+revisions:
+  - effective_from: 2026-01-01
+    rules:
+      gross_margin_band:
+        regular:   { center: 0.4000, half_width: 0.1410 }
+      avg_ticket_band:
+        bands_by_profile:
+          suburban-family: { center: 40.32, band_pct: 0.069 }
+          urban-dense:     { center: 29.64, band_pct: 0.056 }
+          value-market:    { center: 33.87, band_pct: 0.064 }
+      labor_pct_band:
+        bands_by_profile:
+          suburban-family: { center: 0.1141, half_width_pp: 0.0072 }
+          urban-dense:     { center: 0.1249, half_width_pp: 0.0071 }
+          value-market:    { center: 0.1296, half_width_pp: 0.0082 }
+
+severity:
+  info_max: 1.0
+  warning_max: 2.0

@@ -98,6 +98,24 @@ HISTORY_DAYS = YOY_LAG_DAYS
 # Config loader
 # ==============================================================================
 
+CONFIG_DIR = Path(__file__).resolve().parent.parent / "config"
+DEFAULT_RULES_PATH = CONFIG_DIR / "detection_rules.yaml"
+
+
+def rules_path_for_chain(chain_id: str | None, config_dir: Path = CONFIG_DIR) -> Path:
+    """The rules config for a chain: its own file,
+    ``config/chains/<chain_id>/detection_rules.yaml``, when it has one,
+    otherwise ``config/detection_rules.yaml`` (fitted on the reference
+    chain). Thresholds are fitted on a chain's own clean store-days, so a
+    chain with a fit of its own is judged by it.
+    """
+    if chain_id is not None:
+        own = Path(config_dir) / "chains" / chain_id / "detection_rules.yaml"
+        if own.is_file():
+            return own
+    return Path(config_dir) / "detection_rules.yaml"
+
+
 
 def load_rules_config(
     path: Path, *, known_profiles: frozenset[str] = KNOWN_PROFILES,

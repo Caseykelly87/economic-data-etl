@@ -67,7 +67,7 @@ from src.db import (
     error_text,
     sqlstate,
 )
-from src.detect_rules import load_rules_config
+from src.detect_rules import load_rules_config, rules_path_for_chain
 from src.exceptions import DatabaseLoadError, DetectionError, SimIngestError
 from src.grocery_load import (
     CANONICAL_CHAIN_ID,
@@ -86,7 +86,6 @@ from src.sim_ingest import date_range, load_chain_identity
 
 BUSINESS_TIMEZONE = ZoneInfo("America/Chicago")
 REPO_ROOT = Path(__file__).resolve().parent.parent
-DEFAULT_RULES_PATH = REPO_ROOT / "config" / "detection_rules.yaml"
 DEFAULT_CANONICAL_DIR = REPO_ROOT / "data" / "processed" / "canonical"
 MACRO_TIMEOUT_SECONDS = 900
 # What started a run, when --trigger is absent or blank.
@@ -156,6 +155,16 @@ def resolve_trigger(argument: str | None) -> str | None:
     """
     value = (argument or "").strip() or os.environ.get(TRIGGER_ENV_VAR, "").strip()
     return check_trigger(value or None)
+
+
+def _chain_rules(sim_output_root: Path, rules_path: Path | None) -> tuple[str | None, dict]:
+    """The chain the sim tree was generated for, and the rules to judge
+    it by: ``rules_path`` when given, else the chain's own rules file if
+    it has one (:func:`src.detect_rules.rules_path_for_chain`)."""
+    chain_id = load_chain_identity(sim_output_root).chain_id
+    path = rules_path or rules_path_for_chain(chain_id)
+    log.info("detection_rules", chain_id=chain_id, rules_path=str(path))
+    return chain_id, load_rules_config(path)
 
 
 def run_macro_refresh() -> str:
@@ -257,7 +266,7 @@ def run_daily(
     sim_output_root: Path,
     through: date,
     *,
-    rules_path: Path = DEFAULT_RULES_PATH,
+    rules_path: Path | None = None,
     with_macro: bool = False,
     macro_runner: Callable[[], str] = run_macro_refresh,
     trigger: str | None = None,
@@ -267,12 +276,11 @@ def run_daily(
     before the failure stay loaded and are recorded in the run row."""
 
     def work(run_id: int, result: WorkResult) -> None:
-        rules = load_rules_config(rules_path)
         dates = pending_dates(engine, through)
         if not dates:
             result.detail = f"up to date through {through.isoformat()}"
             return
-        result.chain_id = load_chain_identity(sim_output_root).chain_id
+        result.chain_id, rules = _chain_rules(sim_output_root, rules_path)
         for d in dates:
             try:
                 result.counts += load_sim_range(
@@ -296,7 +304,7 @@ def backfill(
     start: date,
     end: date,
     *,
-    rules_path: Path = DEFAULT_RULES_PATH,
+    rules_path: Path | None = None,
     with_macro: bool = False,
     macro_runner: Callable[[], str] = run_macro_refresh,
     trigger: str | None = None,
@@ -304,8 +312,7 @@ def backfill(
     """Load ``start..end`` from a sim output tree in one transaction."""
 
     def work(run_id: int, result: WorkResult) -> None:
-        rules = load_rules_config(rules_path)
-        result.chain_id = load_chain_identity(sim_output_root).chain_id
+        result.chain_id, rules = _chain_rules(sim_output_root, rules_path)
         result.counts = load_sim_range(
             engine, run_id, sim_output_root, start, end, rules, chain_id=result.chain_id,
         )
@@ -352,8 +359,12 @@ def build_parser() -> argparse.ArgumentParser:
 
     def add_rules(p: argparse.ArgumentParser) -> None:
         p.add_argument(
-            "--rules-path", type=Path, default=DEFAULT_RULES_PATH,
-            help="Detection rules YAML (default: config/detection_rules.yaml).",
+            "--rules-path", type=Path, default=None,
+            help=(
+                "Detection rules YAML (default: the chain's own, "
+                "config/chains/<chain>/detection_rules.yaml, when the sim "
+                "output names a chain that has one; else config/detection_rules.yaml)."
+            ),
         )
 
     def add_trigger(p: argparse.ArgumentParser) -> None:

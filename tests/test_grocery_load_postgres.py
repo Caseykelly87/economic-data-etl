@@ -175,6 +175,28 @@ def test_the_canonical_files_are_recorded_as_the_reference_chain(engine):
     assert _chain_ids(engine) == ["reference-8"]
 
 
+@pytest.mark.parametrize("chain_id, rules_file", [
+    ("knot-shore", "config/chains/knot-shore/detection_rules.yaml"),
+    ("reference-8", "config/detection_rules.yaml"),
+    (None, "config/detection_rules.yaml"),
+])
+def test_a_load_judges_a_chain_by_its_own_rules(
+    engine, tmp_path, monkeypatch, chain_id, rules_file,
+):
+    from src import grocery_cli
+
+    read: list[Path] = []
+    real = grocery_cli.load_rules_config
+    monkeypatch.setattr(
+        grocery_cli, "load_rules_config", lambda path: read.append(Path(path)) or real(path),
+    )
+    tree = write_tree(tmp_path / "t", [date(2024, 1, 1)], chain_id=chain_id)
+    assert backfill(
+        engine, tree, date(2024, 1, 1), date(2024, 1, 1), macro_runner=_no_macro,
+    ).status == "succeeded"
+    assert read == [canonical_tree.REPO_ROOT / rules_file]
+
+
 def test_a_load_of_another_chain_is_refused_and_writes_nothing(engine, tmp_path):
     """Two chains' stores in one database would mix their histories."""
     backfill(
