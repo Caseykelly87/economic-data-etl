@@ -28,6 +28,12 @@ Statistics per rule:
   lowest and the highest margin among that kind of row; the lower bound
   comes from the lows and the upper bound from the highs.
 
+The revenue, transactions and yoy ratio bands are chain-wide: one band
+for every store, scaled by its own base revenue. The output also reports
+each profile's own ratio band (``ratio_bands_by_profile``), worked out
+the same way, so a fit report can show whether per-profile ratio bands
+would be tighter; the rules do not read them.
+
 Like ``evaluate_detection.py``, this script reads the sim's anomaly log
 and nothing in ``src/`` imports it.
 
@@ -82,6 +88,14 @@ def _ceil(x: float, digits: int) -> float:
 
 def _q(series: pd.Series, p: float) -> float:
     return float(np.quantile(series.to_numpy(dtype=float), p))
+
+
+def _ratio_band(ratios: pd.Series, lo_p: float, hi_p: float) -> dict:
+    lo, hi = _q(ratios, lo_p), _q(ratios, hi_p)
+    return {
+        "ratio_lower": _floor(lo, 3), "ratio_upper": _ceil(hi, 3), "observed": [lo, hi],
+        "store_days": int(len(ratios)),
+    }
 
 
 def _in_window(dates: pd.Series, start: date | None, end: date | None) -> pd.Series:
@@ -178,15 +192,33 @@ def derive(
         "ratio_lower": _floor(lo, 3), "ratio_upper": _ceil(hi, 3), "observed": [lo, hi],
     }
 
+    by_profile: dict[str, dict] = {"revenue_band": {}, "transactions_band": {}, "yoy_comp": {}}
+    revenue_ratio = open_clean["total_sales"] / open_clean["base_daily_revenue"]
+    transactions_ratio = r
+    for name in sorted(set(open_clean["trade_area_profile"])):
+        in_profile = open_clean["trade_area_profile"] == name
+        by_profile["revenue_band"][name] = _ratio_band(revenue_ratio[in_profile], lo_p, hi_p)
+        by_profile["transactions_band"][name] = _ratio_band(
+            transactions_ratio[in_profile], lo_p, hi_p,
+        )
+
     # yoy_comp: both days clean
     sales = {(d, int(s)): v for d, s, v in zip(m["date"], m["store_id"], m["total_sales"])}
     ratios = []
-    for d, s, v in zip(clean["date"], clean["store_id"], clean["total_sales"]):
+    ratio_profiles: list[str] = []
+    for d, s, v, store_profile in zip(
+        clean["date"], clean["store_id"], clean["total_sales"], clean["trade_area_profile"],
+    ):
         prior_key = (d - timedelta(days=YOY_LAG_DAYS), int(s))
         prior = sales.get(prior_key)
         if prior and prior_key not in injected:
             ratios.append(v / prior)
+            ratio_profiles.append(str(store_profile))
     r = pd.Series(ratios, dtype=float)
+    pair_profiles = pd.Series(ratio_profiles, dtype=object)
+    for name in sorted(set(ratio_profiles)):
+        by_profile["yoy_comp"][name] = _ratio_band(r[pair_profiles == name], lo_p, hi_p)
+    out["ratio_bands_by_profile"] = by_profile
     if r.empty:
         out["yoy_comp"] = {"fitted": False, "reason": "no clean pairs in the window"}
     else:
