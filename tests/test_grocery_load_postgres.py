@@ -98,20 +98,16 @@ def _table(engine, table: str, columns: tuple[str, ...], start: date, end: date)
 
 
 def assert_database_equals_canonical(engine, start: date, end: date) -> None:
-    """Rows, order (date, line_no) and values to the bit. The committed
-    flags still hold the z-scores of a running rolling sum, so until they
-    are regenerated a flag's values may differ in their last bits; its
-    store-day, rule and severity may not."""
+    """Rows, order (date, line_no) and values to the bit."""
     for table, columns, frame in (
         ("store_daily_metrics", STORE_DAILY_METRICS_COLUMNS, STORE),
         ("department_daily_metrics", DEPARTMENT_DAILY_METRICS_COLUMNS, DEPARTMENT),
         ("anomaly_flags", ANOMALY_FLAG_COLUMNS, FLAGS),
     ):
-        exact = table != "anomaly_flags"
         pd.testing.assert_frame_equal(
             _table(engine, table, columns, start, end),
             canonical_slice(frame, start, end),
-            check_dtype=False, check_exact=exact, rtol=1e-12, atol=0, obj=table,
+            check_dtype=False, check_exact=True, obj=table,
         )
 
 

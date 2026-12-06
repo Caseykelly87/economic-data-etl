@@ -79,13 +79,8 @@ def _batch(start: date, end: date) -> pd.DataFrame:
 
 
 def test_one_range_over_the_window_equals_the_committed_flags():
-    """The committed file holds the flags of a running rolling sum, so the
-    z-score values may differ in their last bits until it is regenerated;
-    every flag, rule and severity is the same."""
     assert len(BATCH) == 476
-    keys = ["date", "store_id", "rule_id", "severity_level"]
-    pd.testing.assert_frame_equal(BATCH[keys], COMMITTED[keys], check_dtype=False)
-    pd.testing.assert_frame_equal(BATCH, COMMITTED, check_dtype=False, rtol=1e-12, atol=0)
+    _assert_same(BATCH, COMMITTED)
 
 
 @pytest.mark.parametrize("day", [
