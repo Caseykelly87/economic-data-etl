@@ -282,11 +282,14 @@ tests and the query each API endpoint runs):
 
 The incremental marts use `load_id` as their watermark: a build rebuilds
 every date written by a run newer than the newest `load_id` already in
-the mart, so a date loaded again is rebuilt too. The serving marts and
-`exception_list` record the landing load they reflect in
-`source_load_id`; a value below `max(load_id)` of
-`grocery.store_daily_metrics` means the mart is behind the landing
-tables.
+the mart, so a date loaded again is rebuilt too (`exception_list` takes
+its watermark from `marts.mart_builds`, so a load without flags moves
+it). Each build of a serving mart (`dashboard_summary`, `store_summary`,
+`department_summary`, `exception_list`) writes one row to
+`marts.mart_builds`: the landing load it reflects and when it was built.
+A value below `max(load_id)` of `grocery.store_daily_metrics` means the
+mart is behind the landing tables; the one-statement check is in
+[warehouse/README.md](../warehouse/README.md#how-a-reader-knows-a-mart-is-current).
 
 ## Checking a real sim tree by hand
 

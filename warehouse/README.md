@@ -205,24 +205,34 @@ rebuild cannot drift from the daily marts; an incremental one could.
 
 ## How a reader knows a mart is current
 
-Every serving mart, and `exception_list`, carries `source_load_id` on
-every row: the landing load it reflects. A daily mart's landing load is
+Each serving mart's build writes one row to `marts.mart_builds`
+(`mart_name`, `source_load_id`, `built_at`): the landing load the mart
+reflects and when it was built. A daily mart's landing load is
 `max(load_id)` of the store landing rows when it read them; a serving
 mart takes the lowest of its inputs'. Every load, a new business date or
 an old date loaded again, writes store rows under a new, higher run id,
 so a mart is current exactly when
 
 ```sql
-select (select max(source_load_id) from marts.dashboard_summary)
-     = (select max(load_id) from grocery.store_daily_metrics);
+select builds.source_load_id is not distinct from landing.load_id as current,
+       builds.built_at
+from (select max(load_id) as load_id from grocery.store_daily_metrics) as landing
+left join marts.mart_builds as builds on builds.mart_name = 'dashboard_summary';
 ```
 
-holds (the same for each mart). This catches the case a date check
-misses: a build that rebuilds `store_day` and then stops, for example on
-a failing test, leaves the serving marts downstream of it with old
-figures and an old `source_load_id`. `tests/test_warehouse_build_postgres.py`
-reproduces that build. `exception_list` stamps the value on every row
-after each build, so a load that brought no flags still moves it.
+returns true (the same for `store_summary`, `department_summary` and
+`exception_list`). A mart with no row has never been built by this
+version and is not current. This catches the case a date check misses: a
+build that rebuilds `store_day` and then stops, for example on a failing
+test, leaves the serving marts downstream of it with old figures and an
+old row. `tests/test_warehouse_build_postgres.py` reproduces that build.
+
+The record is one row per mart, so writing it costs the same however
+large the mart is. `exception_list` is incremental: a build deletes and
+inserts only the dates it rebuilds, and its row in `mart_builds` is also
+its watermark, so a load that brought no flags still moves it. The three
+table marts also keep `source_load_id` on their rows (they are rebuilt
+in full anyway); it always equals their `mart_builds` row.
 
 ## Why the serving marts hold finished figures
 

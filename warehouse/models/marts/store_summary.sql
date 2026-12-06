@@ -11,6 +11,8 @@
 -- The current year is the calendar year of the store's last date. Sums
 -- are exact; averages and ratios are rounded once (macros/rounding.sql).
 -- Rebuilt in full on every run from the daily marts.
+-- Each build records the landing load it reflects in marts.mart_builds.
+{{ config(post_hook="{{ record_mart_build_from_rows() }}") }}
 {#- Null placeholders for the columns a section does not use. -#}
 {%- set no_store_columns -%}
         cast(null as text) as store_name,
@@ -315,13 +317,14 @@ flag_section as (
 
 -- The landing load this mart reflects: the oldest of what its inputs were
 -- built from (least ignores an empty input), so an input that was not
--- rebuilt shows as a lower value. See macros/incremental_dates.sql.
+-- rebuilt shows as a lower value. exception_list records its load in
+-- marts.mart_builds. See macros/incremental_dates.sql.
 build_source as (
 
     select least(
         (select max(load_id) from {{ ref('store_day') }}),
         (select max(load_id) from {{ ref('department_day') }}),
-        (select max(source_load_id) from {{ ref('exception_list') }})
+        {{ recorded_load_id('exception_list') }}
     ) as source_load_id
 
 ),

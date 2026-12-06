@@ -17,6 +17,8 @@
 -- earlier reader of this mart selects (period_grain, period_end,
 -- department_id, net_sales, transactions, units_sold,
 -- gross_margin_dollars, store_count, exact_duplicate_rows_dropped).
+-- Each build records the landing load it reflects in marts.mart_builds.
+{{ config(post_hook="{{ record_mart_build_from_rows() }}") }}
 {%- set no_window_columns -%}
         cast(null as bigint) as units_sold,
         cast(null as integer) as store_count,

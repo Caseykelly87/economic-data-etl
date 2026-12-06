@@ -22,6 +22,12 @@ vars:
   # net sales. Matches department_reconciliation in config/detection_rules.yaml.
   reconciliation_tolerance: 1.00
 
+# marts.mart_builds records, per serving mart, the landing load its last
+# build read (macros/incremental_dates.sql); the builds write it, so it
+# must exist before any model runs.
+on-run-start:
+  - "{{ create_mart_builds() }}"
+
 # The read role also needs to reach the schema the marts live in, and
 # select on any table this user creates there later, so a mart dbt has
 # just created is readable even before its own grant runs (the grants
@@ -30,6 +36,7 @@ vars:
 on-run-end:
   - "{% if env_var('KS_READ_ROLE', '') %}grant usage on schema marts to {{ env_var('KS_READ_ROLE') }}{% endif %}"
   - "{% if env_var('KS_READ_ROLE', '') %}alter default privileges in schema marts grant select on tables to {{ env_var('KS_READ_ROLE') }}{% endif %}"
+  - "{% if env_var('KS_READ_ROLE', '') %}grant select on marts.mart_builds to {{ env_var('KS_READ_ROLE') }}{% endif %}"
 
 models:
   knot_shore_warehouse:

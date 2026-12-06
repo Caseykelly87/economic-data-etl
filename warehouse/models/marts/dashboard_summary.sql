@@ -11,6 +11,8 @@
 -- rounded once (macros/rounding.sql). Flags count only inside the store
 -- data window. With no store rows the mart is empty. Rebuilt in full on
 -- every run from the daily marts; it holds about one row per day.
+-- Each build records the landing load it reflects in marts.mart_builds.
+{{ config(post_hook="{{ record_mart_build_from_rows() }}") }}
 with store_days as (
 
     select
@@ -276,12 +278,13 @@ trade_area_section as (
 
 -- The landing load this mart reflects: the oldest of what its inputs were
 -- built from (least ignores an empty input), so an input that was not
--- rebuilt shows as a lower value. See macros/incremental_dates.sql.
+-- rebuilt shows as a lower value. exception_list records its load in
+-- marts.mart_builds. See macros/incremental_dates.sql.
 build_source as (
 
     select least(
         (select max(load_id) from {{ ref('store_day') }}),
-        (select max(source_load_id) from {{ ref('exception_list') }})
+        {{ recorded_load_id('exception_list') }}
     ) as source_load_id
 
 ),

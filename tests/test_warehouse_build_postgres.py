@@ -5,9 +5,10 @@ The business rule: a reader must be able to tell a serving mart that is
 behind the landing tables from one that is current. Every load, a new
 business date or a date loaded again, writes store rows under a new run
 id, so ``max(load_id)`` of ``grocery.store_daily_metrics`` moves on every
-load. Each serving mart stores that value, as it stood when the mart's
-inputs were read, in ``source_load_id``; a mart whose value is below the
-landing maximum is behind.
+load. Each serving mart's build writes that value, as it stood when the
+mart's inputs were read, to its row of ``marts.mart_builds``; a mart whose
+value is below the landing maximum is behind. The value is one row per
+mart, so recording it costs the same however many rows the mart has.
 
 dbt runs in its own environment (requirements-warehouse.txt), so these
 tests run only when ``KS_DBT_PYTHON`` names that environment's python as
@@ -80,9 +81,27 @@ def _landing_load_id(engine) -> int:
 
 
 def _source_load_ids(engine, mart: str) -> set[int]:
+    """The landing load the mart's last build recorded in marts.mart_builds."""
     with engine.connect() as conn:
-        rows = conn.execute(text(f"SELECT DISTINCT source_load_id FROM marts.{mart}")).all()
+        rows = conn.execute(
+            text("SELECT source_load_id FROM marts.mart_builds WHERE mart_name = :mart"),
+            {"mart": mart},
+        ).all()
     return {int(r[0]) for r in rows}
+
+
+def _is_current(engine, mart: str) -> bool:
+    """The currency check the API runs, as one statement."""
+    return bool(_scalar(engine, CURRENCY_SQL.replace(":mart", f"'{mart}'")))
+
+
+# The statement documented for the API (warehouse/README.md): a mart is
+# current when its recorded landing load is the landing tables' newest.
+CURRENCY_SQL = """
+SELECT builds.source_load_id IS NOT DISTINCT FROM landing.load_id
+FROM (SELECT max(load_id) AS load_id FROM grocery.store_daily_metrics) AS landing
+LEFT JOIN marts.mart_builds AS builds ON builds.mart_name = :mart
+"""
 
 
 def _reload_with_store_one_raised(engine, tmp_path: Path, amount: float) -> None:
@@ -108,6 +127,32 @@ def test_every_serving_mart_records_the_landing_load_it_was_built_from(engine):
     landing = _landing_load_id(engine)
     for mart in SERVING_MARTS:
         assert _source_load_ids(engine, mart) == {landing}, mart
+        assert _is_current(engine, mart), mart
+
+
+def test_an_incremental_build_leaves_the_rows_of_unchanged_dates_alone(engine, tmp_path):
+    """Loading one date again rebuilds that date's flags and records the
+    new load once; the other dates' flag rows are not rewritten (their
+    row versions, xmin, stay the same)."""
+    load_canonical_files(engine, macro_runner=_no_macro)
+    assert _build(engine).returncode == 0
+    untouched = "SELECT xmin::text FROM marts.exception_list WHERE date <> :d ORDER BY xmin::text"
+    with engine.connect() as conn:
+        before = conn.execute(text(untouched), {"d": RELOADED}).scalars().all()
+        assert not conn.execute(text(
+            "SELECT 1 FROM information_schema.columns WHERE table_schema = 'marts' "
+            "AND table_name = 'exception_list' AND column_name = 'source_load_id'"
+        )).first()
+
+    _reload_with_store_one_raised(engine, tmp_path, 0.0)
+    result = _build(engine)
+    assert result.returncode == 0, result.stdout[-2000:]
+    reloaded = _landing_load_id(engine)
+    with engine.connect() as conn:
+        after = conn.execute(text(untouched), {"d": RELOADED}).scalars().all()
+    assert after == before
+    assert _source_load_ids(engine, "exception_list") == {reloaded}
+    assert _is_current(engine, "exception_list")
 
 
 def test_a_build_stopped_by_a_store_day_test_leaves_its_serving_marts_behind(
@@ -138,6 +183,7 @@ def test_a_build_stopped_by_a_store_day_test_leaves_its_serving_marts_behind(
     # ...but the marts downstream of it were skipped: old figures, old load.
     for mart in ("dashboard_summary", "store_summary"):
         assert _source_load_ids(engine, mart) == {first}, mart
+        assert not _is_current(engine, mart), mart
     assert _scalar(
         engine, "SELECT total_sales FROM marts.dashboard_summary WHERE section = 'window'",
     ) == total_before
