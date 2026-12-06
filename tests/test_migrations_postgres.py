@@ -170,7 +170,7 @@ def test_chain_columns_come_and_go_with_their_revision(engine):
     with engine.begin() as conn:
         conn.execute(text(
             "INSERT INTO grocery.dim_stores (store_id, store_name, address, open_date) "
-            "VALUES (1, 'Kirkwood', '10250 Manchester Rd', '2009-04-15')"
+            "VALUES (1, 'Kirkwood', '100 Example St', '2009-04-15')"
         ))
         conn.execute(text(
             "INSERT INTO ops.pipeline_runs (started_at, status) VALUES (now(), 'succeeded')"
