@@ -6,7 +6,7 @@ For a range of business dates it:
 
 1. reads those date folders from a sim output tree
    (:func:`src.sim_cli.build_outputs` with ``dates``),
-2. reads every store row already loaded before the range as detection
+2. reads the store rows of the 364 days before the range as detection
    history and runs :func:`src.detect_rules.detect_range`,
 3. in one transaction, deletes the range's rows from the three daily
    tables and bulk-loads the new ones with ``COPY``, upserts
@@ -53,7 +53,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.exc import DBAPIError
 
-from src.detect_rules import detect_range
+from src.detect_rules import HISTORY_DAYS, detect_range
 from src.exceptions import DatabaseLoadError
 from src.schemas import (
     ANOMALY_FLAG_COLUMNS,
@@ -269,16 +269,20 @@ def loaded_date_bounds(conn: Connection) -> tuple[date | None, date | None]:
     return row[0], row[1]
 
 
-def read_store_rows(conn: Connection, before: date) -> pd.DataFrame:
-    """Every loaded store row dated before ``before``, in load order,
-    typed like the batch transform's frame."""
+def read_store_rows(
+    conn: Connection, before: date, since: date | None = None,
+) -> pd.DataFrame:
+    """The loaded store rows dated before ``before`` (and on or after
+    ``since``, when given), in load order, typed like the batch
+    transform's frame."""
     result = conn.execute(
         text(
             "SELECT date, store_id, total_sales, transaction_count, avg_basket_size, "
             "labor_cost_pct FROM grocery.store_daily_metrics "
-            "WHERE date < :before ORDER BY date, line_no"
+            "WHERE date < :before AND (CAST(:since AS date) IS NULL OR date >= :since) "
+            "ORDER BY date, line_no"
         ),
-        {"before": before},
+        {"before": before, "since": since},
     )
     df = pd.DataFrame(result.fetchall(), columns=list(STORE_DAILY_METRICS_COLUMNS))
     return _type_store_frame(df)
@@ -367,7 +371,7 @@ def check_range_allowed(conn: Connection, start: date, end: date) -> None:
     """Refuse a load that would start before the loaded dates or leave a
     hole after them.
 
-    Detection reads every earlier store row as history, so loading a date
+    Detection reads the earlier store rows as history, so loading a date
     before the first loaded one would change the history of dates already
     detected, and a hole would shift both look-back windows. Replacing
     dates inside the loaded window, or appending right after it, is
@@ -498,7 +502,11 @@ def load_sim_range(
         promotions_df = load_promotions(
             Path(sim_output_root) / "promotions" / "promotions.csv"
         )
-        history = read_store_rows(conn, before=start)
+        # Detection reads back at most HISTORY_DAYS; older rows cannot
+        # change a flag, so the read stays the same size as history grows.
+        history = read_store_rows(
+            conn, before=start, since=start - timedelta(days=HISTORY_DAYS),
+        )
         flags = detect_range(
             history, store_df, department_df, dim_df, rules_config,
             start=start, end=end, promotions_df=promotions_df,

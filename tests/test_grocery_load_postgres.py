@@ -19,7 +19,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 
 import pandas as pd
@@ -98,16 +98,20 @@ def _table(engine, table: str, columns: tuple[str, ...], start: date, end: date)
 
 
 def assert_database_equals_canonical(engine, start: date, end: date) -> None:
-    """Rows, order (date, line_no) and values to the bit."""
+    """Rows, order (date, line_no) and values to the bit. The committed
+    flags still hold the z-scores of a running rolling sum, so until they
+    are regenerated a flag's values may differ in their last bits; its
+    store-day, rule and severity may not."""
     for table, columns, frame in (
         ("store_daily_metrics", STORE_DAILY_METRICS_COLUMNS, STORE),
         ("department_daily_metrics", DEPARTMENT_DAILY_METRICS_COLUMNS, DEPARTMENT),
         ("anomaly_flags", ANOMALY_FLAG_COLUMNS, FLAGS),
     ):
+        exact = table != "anomaly_flags"
         pd.testing.assert_frame_equal(
             _table(engine, table, columns, start, end),
             canonical_slice(frame, start, end),
-            check_dtype=False, check_exact=True, obj=table,
+            check_dtype=False, check_exact=exact, rtol=1e-12, atol=0, obj=table,
         )
 
 
@@ -319,6 +323,27 @@ def test_daily_runs_after_a_year_match_the_batch_through_both_lookbacks(engine, 
     assert _scalar(
         engine, "SELECT count(DISTINCT load_id) FROM grocery.store_daily_metrics"
     ) == 2
+
+
+def test_a_daily_load_reads_only_the_364_days_before_it(engine, window_tree, monkeypatch):
+    """The history read stays the same size however long the database's
+    history grows: older rows cannot change a flag."""
+    backfill(engine, window_tree, WINDOW_START, date(2025, 3, 1), macro_runner=_no_macro)
+    seen: list[pd.DataFrame] = []
+    real = grocery_load.read_store_rows
+
+    def spy(conn, before, since=None):
+        rows = real(conn, before, since)
+        seen.append(rows)
+        return rows
+
+    monkeypatch.setattr(grocery_load, "read_store_rows", spy)
+    outcome = run_daily(engine, window_tree, date(2025, 3, 2), macro_runner=_no_macro)
+    assert outcome.status == "succeeded"
+    (history,) = seen
+    assert min(history["date"]) == date(2025, 3, 2) - timedelta(days=364)
+    assert max(history["date"]) == date(2025, 3, 1)
+    assert_database_equals_canonical(engine, WINDOW_START, date(2025, 3, 2))
 
 
 @pytest.mark.skipif(

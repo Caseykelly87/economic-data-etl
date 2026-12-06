@@ -61,7 +61,11 @@ sys.path.insert(0, str(REPO_ROOT))
 
 import yaml  # noqa: E402
 
-from src.detect_rules import YOY_LAG_DAYS, active_promotion_mask  # noqa: E402
+from src.detect_rules import (  # noqa: E402
+    YOY_LAG_DAYS,
+    active_promotion_mask,
+    trailing_window_stats,
+)
 
 DEFAULT_TAIL = 0.001
 
@@ -196,12 +200,16 @@ def derive(
     zcfg = rules_config["rules"]["revenue_zscore_28d"]
     window = int(zcfg.get("window_days", 28))
     min_hist = int(zcfg.get("min_history_days", 14))
-    df = m.sort_values(["store_id", "date"]).reset_index(drop=True)
-    by_store = df.groupby("store_id", sort=False)["total_sales"]
-    mean = by_store.transform(lambda s: s.shift(1).rolling(window, min_periods=min_hist).mean())
-    std = by_store.transform(
-        lambda s: s.shift(1).rolling(window, min_periods=min_hist).std(ddof=1)
-    )
+    df = m.sort_values(["store_id", "date"], kind="mergesort").reset_index(drop=True)
+    store_sales = df["total_sales"].to_numpy(dtype=np.float64)
+    mean_values = np.full(len(df), np.nan)
+    std_values = np.full(len(df), np.nan)
+    for positions in df.groupby("store_id", sort=False).indices.values():
+        mean_values[positions], std_values[positions] = trailing_window_stats(
+            store_sales[positions], window, min_hist,
+        )
+    mean = pd.Series(mean_values, index=df.index)
+    std = pd.Series(std_values, index=df.index)
     valid = mean.notna() & std.notna() & (std > 0) & ~df["injected"] & df["in_window"]
     z = ((df.loc[valid, "total_sales"] - mean[valid]) / std[valid]).abs()
     if z.empty:
