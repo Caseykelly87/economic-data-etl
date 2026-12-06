@@ -42,9 +42,11 @@ SHA-256 comparison of repeat runs for determinism.
   rule name and file in the log, and that nothing was written. Also the
   deliberate exceptions (repeated department rows and negative
   department sales and one missing department are accepted; a
-  store-day with no department rows is not), a store missing its first
-  or last day or absent from every file is a gap, and a failed run
-  leaves earlier outputs byte-identical.
+  store-day with no department rows is not), an open store missing its
+  first or last day or absent from every file fails, a store that opens
+  or closes inside the window needs rows exactly on its open dates and a
+  row outside them fails, and a failed run leaves earlier outputs
+  byte-identical.
 - `test_sim_ingest.py`, `test_sim_ingest_department.py`: the date-tree
   walk, parsing into typed records, required columns, missing files,
   and rows whose field count differs from the header.
@@ -102,7 +104,10 @@ SHA-256 comparison of repeat runs for determinism.
   the `COPY` path writes what a row-by-row insert writes, column by
   column; re-loading a date changes only `load_id`; a failure mid-date
   rolls back; `run-daily` gap-fills and reads only its own dates from
-  the sim tree; each run records its trigger, a failed one included.
+  the sim tree, and only the 364 days of history before them; each run
+  records its trigger, a failed one included, and the chain its sim
+  output names; a load of another chain is refused, and each chain is
+  detected with its own rules.
   The sim tree is rebuilt from the canonical files by
   `tests/canonical_tree.py`. The same guard as above applies. The
   module migrates once and truncates every owned table before each test
@@ -121,8 +126,24 @@ SHA-256 comparison of repeat runs for determinism.
 - `test_report_window_flags.py`: clean-day flag counts leave out injected
   store-days and stay inside the window.
 - `test_detect_range.py`: detection over a range with earlier rows as
-  history equals the batch run, for one range and for single days; a
-  history cut to the longest look-back does not.
+  history equals the batch run to the bit, for one range and for single
+  days, with history cut 364 days back or anywhere earlier; the z-score's
+  window statistics are the window's own; a store that opens later gets
+  its z-score from its 15th day and its yoy comparison from day 364.
+- `test_chain_input.py`: the sim's chain output: dim_stores columns in
+  the sim's order, empty places, padded codes, open and close dates, and
+  the manifest's chain fields.
+- `test_chain_rules.py`: a chain with its own fit gets its own rules,
+  with the reference rules' shape; every other chain gets the reference
+  rules.
+- `test_profiles.py`: the known profiles are the rows of
+  `config/profiles/trade_area_profiles.csv`, which the warehouse reads as
+  a seed; a profile added there is accepted by the rules loader.
+- `test_canonical_guarantee.py`: the canonical files keep the values
+  pinned in `tests/fixtures/canonical_pre_chain/` before the chain
+  change: metrics bit for bit, flags with the same keys and severities
+  and values within 1e-12 relative, the store dimension changed only in
+  its address fields.
 - `test_main.py`: the pipeline against SQLite with stubbed fetches: one
   failing FRED series, a failing BLS batch or an empty ERS parse still
   loads the other sources and exits 1; the second run uses the loaded

@@ -70,8 +70,14 @@ schema name as it is:
 
 | Schema | Holds |
 |---|---|
-| `grocery_staging` | staging views and the `detection_rule_groups` seed |
-| `marts` | mart tables |
+| `grocery_staging` | staging views and the `detection_rule_groups` and `trade_area_profiles` seeds |
+| `marts` | mart tables, and `mart_builds` (one row per serving mart's last build) |
+
+The `trade_area_profiles` seed is `config/profiles/trade_area_profiles.csv`
+(a second seed path in `dbt_project.yml`), the file the pipeline reads
+for its known profiles, so staging checks each store's profile against
+the same list and the dashboard orders trade areas by its
+`display_order`.
 
 ## Lineage
 
@@ -122,9 +128,19 @@ Rebuilt in full on every run from the daily marts.
 | Mart | Sections | Read by |
 |---|---|---|
 | `dashboard_summary` | `window`, `period` (recent, pop, yoy), `day`, `store`, `trade_area` | `GET /summary/dashboard` |
-| `store_summary` | `store`, `day` (current year with the year before), `department`, `flag` | `GET /summary/stores`, `GET /summary/stores/{store_id}` |
+| `store_summary` | `store`, `day` (current year with the year before), `department`, `flag`; stores that have opened by the last date only | `GET /summary/stores`, `GET /summary/stores/{store_id}` |
 | `department_summary` (`period_grain`) | `window`, `period`, `store`, `day` | `GET /summary/departments`, `GET /summary/departments/{department_id}` |
 | `exception_list` with `dim_store` | | `GET /summary/exceptions` |
+
+Stores that open and close: a store trades on `open_date <= date <
+close_date`. Trade area rows count the profile's stores open on the
+window's last day (`store_count`) and give sales per store as each day's
+sales shared among the stores open that day, summed
+(`avg_sales_per_store`); `department_summary.total_stores` counts the
+stores that traded in the window; the window and period rows of
+`dashboard_summary` count store-days (`store_days`), the denominator of a
+flag rate. With the same stores open every day these equal plain counts
+and averages.
 
 Arithmetic: sums are exact decimals; every average and ratio is rounded
 once, money to 2 decimals and ratios to 6, half away from zero
@@ -164,8 +180,9 @@ lateral page).
 
 ### Analysis marts (tables)
 
-- `dim_store`, and `dim_fiscal_date` with the sim's 4-4-5 fiscal calendar
-  over the loaded window
+- `dim_store` (every store of the chain, also stores not open yet, with
+  `open_date` and `close_date`), and `dim_fiscal_date` with the sim's
+  4-4-5 fiscal calendar over the loaded window
 - `fct_department_margin_by_fiscal_period`: chain-wide net sales and
   sales-weighted gross margin per fiscal period and department
 - `fct_anomaly_summary`: flags per rule, store and month, split by
@@ -252,10 +269,12 @@ Generic tests (`unique`, `not_null`, `relationships`,
 `accepted_values`, and in `tests/generic/` `unique_combination` for
 multi-column keys and `at_least` for open-ended keys such as department
 ids) are declared next to each model in the `_*.yml` files, along with
-contract constraints. Two pytest tests in the repository's `tests/`
-(`test_warehouse_build_postgres.py`, run when `KS_DBT_PYTHON` names this
-environment's python and `TEST_DATABASE_URL` a throwaway database) run
-real builds and check `source_load_id`. Twelve singular tests in
+contract constraints. The pytest tests in the repository's
+`tests/test_warehouse_build_postgres.py` (run when `KS_DBT_PYTHON` names
+this environment's python and `TEST_DATABASE_URL` a throwaway database)
+run real builds and check `marts.mart_builds`, that an incremental build
+leaves unchanged dates' rows untouched, and the figures when stores open
+part-way through. Twelve singular tests in
 `tests/` here state business rules; each returns the rows that break the
 rule:
 
