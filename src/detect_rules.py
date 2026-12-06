@@ -92,16 +92,21 @@ YOY_LAG_DAYS = 364
 # ==============================================================================
 
 
-def load_rules_config(path: Path) -> dict:
+def load_rules_config(
+    path: Path, *, known_profiles: frozenset[str] = KNOWN_PROFILES,
+) -> dict:
     """Load and structurally validate ``config/detection_rules.yaml``.
+
+    ``known_profiles`` defaults to the profiles file
+    (:data:`src.schemas.KNOWN_PROFILES`).
 
     Raises
     ------
     DetectionConfigError
         When a required top-level section is missing, when any rule
         referenced in :data:`RULE_IDS` is absent, when a profile-keyed
-        band references a profile not in :data:`KNOWN_PROFILES`, or
-        when a required key inside any rule block is missing.
+        band references a profile not in ``known_profiles``, or when a
+        required key inside any rule block is missing.
     """
     with Path(path).open("r", encoding="utf-8") as f:
         cfg = yaml.safe_load(f)
@@ -126,12 +131,10 @@ def load_rules_config(path: Path) -> dict:
                 missing_rule=rule_id,
             )
 
-    _validate_profile_keys(rules.get("labor_pct_band", {}), path,
-                            rule_id="labor_pct_band")
-    _validate_profile_keys(rules.get("avg_ticket_band", {}), path,
-                            rule_id="avg_ticket_band")
+    for rule_id in ("labor_pct_band", "avg_ticket_band"):
+        _validate_profile_keys(rules.get(rule_id, {}), path, rule_id, known_profiles)
     _validate_required_keys(rules, path)
-    _validate_revisions(cfg, path)
+    _validate_revisions(cfg, path, known_profiles)
 
     return cfg
 
@@ -200,7 +203,7 @@ def _as_date(value: object) -> date | None:
     return None
 
 
-def _validate_revisions(cfg: dict, path: Path) -> None:
+def _validate_revisions(cfg: dict, path: Path, known_profiles: frozenset[str]) -> None:
     revisions = cfg.get("revisions")
     if revisions is None:
         return
@@ -234,7 +237,9 @@ def _validate_revisions(cfg: dict, path: Path) -> None:
     for period in rule_periods(cfg)[1:]:
         _validate_required_keys(period.rules, path)
         for rule_id in ("labor_pct_band", "avg_ticket_band"):
-            _validate_profile_keys(period.rules.get(rule_id, {}), path, rule_id=rule_id)
+            _validate_profile_keys(
+                period.rules.get(rule_id, {}), path, rule_id, known_profiles,
+            )
             base_profiles = set((base_rules.get(rule_id) or {}).get("bands_by_profile") or {})
             revised = set((period.rules.get(rule_id) or {}).get("bands_by_profile") or {})
             missing = sorted(base_profiles - revised)
@@ -300,11 +305,13 @@ def _validate_required_keys(rules: dict, path: Path) -> None:
                 )
 
 
-def _validate_profile_keys(rule_cfg: dict, path: Path, rule_id: str) -> None:
+def _validate_profile_keys(
+    rule_cfg: dict, path: Path, rule_id: str, known_profiles: frozenset[str],
+) -> None:
     bands = rule_cfg.get("bands_by_profile", {})
     if not isinstance(bands, dict):
         return
-    unknown = sorted(set(bands.keys()) - KNOWN_PROFILES)
+    unknown = sorted(set(bands.keys()) - known_profiles)
     if unknown:
         raise DetectionConfigError(
             "unknown trade_area_profile referenced by rule",

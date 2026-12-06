@@ -28,7 +28,7 @@ models:
         description: Five-digit county FIPS code, as text.
       - name: trade_area_profile
         data_type: text
-        description: suburban-family, urban-dense or value-market.
+        description: One of the profiles in the trade_area_profiles seed.
       - name: square_feet
         data_type: integer
         description: Sales floor area.

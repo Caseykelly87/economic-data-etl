@@ -10,7 +10,9 @@ shape of :class:`StoreSummaryRecord`.
 
 from __future__ import annotations
 
+import csv
 from datetime import date
+from pathlib import Path
 from typing import NamedTuple
 
 STORE_SUMMARY_REQUIRED_COLUMNS: frozenset[str] = frozenset(
@@ -209,7 +211,20 @@ department ``net_sales`` sum matches the store-grain ``total_sales``;
 it is the only rule that reads both grains.
 """
 
-KNOWN_PROFILES: frozenset[str] = frozenset(
-    {"suburban-family", "urban-dense", "value-market"}
+PROFILES_PATH = Path(__file__).resolve().parent.parent / "config" / "profiles" / (
+    "trade_area_profiles.csv"
 )
-"""Trade area profiles defined by the live sim engine seed config."""
+"""The one list of trade area profiles. The warehouse reads the same file
+as a dbt seed (``warehouse/dbt_project.yml`` seed-paths), so a store's
+profile is checked against the same names in Python and in SQL."""
+
+
+def load_known_profiles(path: Path = PROFILES_PATH) -> frozenset[str]:
+    """The ``trade_area_profile`` column of the profiles file."""
+    with Path(path).open(encoding="utf-8", newline="") as f:
+        return frozenset(row["trade_area_profile"] for row in csv.DictReader(f))
+
+
+KNOWN_PROFILES: frozenset[str] = load_known_profiles()
+"""Trade area profiles a store may have. A profile also needs bands in
+the detection rules config before a store with it can be checked."""

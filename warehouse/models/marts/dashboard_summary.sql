@@ -249,16 +249,11 @@ trade_area_section as (
         cast(null as integer) as store_id,
         cast(null as text) as store_name,
         members.trade_area_profile,
-        -- the order the dashboard has always shown, then any other
-        -- profile alphabetically
+        -- the profiles file's display order (seed trade_area_profiles),
+        -- then any profile it does not list, alphabetically
         cast(row_number() over (
             order by
-                case members.trade_area_profile
-                    when 'suburban-family' then 1
-                    when 'urban-dense' then 2
-                    when 'value-market' then 3
-                    else 4
-                end,
+                min(profiles.display_order) nulls last,
                 members.trade_area_profile
         ) as integer) as sort_order,
         cast(count(*) as integer) as store_count,
@@ -271,6 +266,8 @@ trade_area_section as (
         cast(null as bigint) as warning_count,
         cast(null as bigint) as critical_count
     from trade_area_members as members
+    left join {{ ref('trade_area_profiles') }} as profiles
+        on members.trade_area_profile = profiles.trade_area_profile
     -- no trade areas without store data, as on the dashboard
     where exists (select 1 from data_window)
     group by members.trade_area_profile

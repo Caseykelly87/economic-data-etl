@@ -13,9 +13,9 @@ models:
       store data window, totals, severity counts), period (recent, pop,
       yoy), day (chain sales per date), store (one per store with sales,
       sort_order = rank by sales, then store_id) or trade_area (one per
-      profile of the store dimension, sort_order = display order). Flags
-      count only inside the store data window. Empty when there are no
-      store rows.
+      profile of the store dimension, sort_order = the display order in
+      the trade_area_profiles seed). Flags count only inside the store
+      data window. Empty when there are no store rows.
     config:
       contract:
         enforced: true
