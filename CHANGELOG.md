@@ -6,6 +6,67 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+The pipeline takes the simulator's chains: stores that open and close,
+any number of them, and a chain id on every run. The canonical files are
+regenerated for the reference chain (re-baseline below).
+
+### Added
+- Each run records the chain its sim output was generated for
+  (`ops.pipeline_runs.chain_id`, revision `0005`, read from the sim's
+  `manifest.json`); `load-canonical` records `reference-8`. A load of
+  another chain than the database holds is refused.
+- Per-chain detection rules: a chain with its own fit keeps it in
+  `config/chains/<chain>/detection_rules.yaml`, which the load commands
+  use when the sim output names that chain. `knot-shore` has one, fitted
+  on its seed-42 clean store-days with the same method, with its fit,
+  clean-day rates and seed-43 holdout in `fit_report.md` (scored rules
+  recall 0.998, no false positives).
+- `config/profiles/trade_area_profiles.csv`: the one list of trade area
+  profiles and their display order, read by the pipeline and by the
+  warehouse as a seed.
+- `marts.mart_builds`: one row per serving mart with the landing load
+  its last build reflects and when it was built; the one-statement
+  currency check is in `warehouse/README.md`.
+- `dashboard_summary.store_days` (window and period rows) and
+  `store_summary.is_open` (store rows).
+- `derive_thresholds.py` also reports each profile's own ratio bands.
+
+### Changed
+- dim_stores follows the simulator's columns: `street` (no house number)
+  and `subdivision` replace `address`; `close_date` and `region` are
+  added; city, ZIP and county may be empty. Revision `0005` renames the
+  landing column and clears it until the next load; staging, `dim_store`
+  and `store_summary` carry the new columns.
+- The data quality rule `no_date_gaps` becomes
+  `store_days_follow_open_dates`: a store has rows exactly on the dates
+  it is open. The dbt test `assert_no_missing_store_days` becomes
+  `assert_store_days_follow_open_dates` with the same rule.
+- `revenue_zscore_28d` takes each window's mean and deviation from that
+  window alone, and the daily load reads only the 364 days of history
+  detection can use, so its read no longer grows with the database.
+- Trade area rows count the stores open on the window's last day and
+  share each day's sales among the stores open that day;
+  `department_summary.total_stores` counts stores that traded;
+  `store_summary` leaves out stores not open yet. On the frozen window
+  every value is unchanged.
+- The canonical totals dbt test checks the published totals of the chain
+  the database holds (reference-8 or knot-shore).
+- `exception_list` no longer carries `source_load_id` on every row (each
+  build rewrote the whole table to stamp it); its first build after this
+  change drops the column, and its watermark is its `mart_builds` row.
+- `grocery_cli --rules-path` defaults to the chain's own rules.
+
+### Re-baseline
+- The canonical files come from the simulator's `reference-8` chain.
+  `dim_stores.parquet` has the new columns (`07bde615`);
+  `anomaly_flags.parquet` (`793c9c11`) has the same 476 flags with 37
+  z-score values changed in their last bits (at most 3.4e-14 relative).
+  The store and department metric files and `detection_quality.json`
+  are byte-identical. A test holds the files to the values pinned before
+  the change.
+
+## [1.2.0] - 2026-12-05
+
 ### Added
 - Postgres schema under Alembic (`alembic.ini`, `migrations/`): revision
   `0001` for the macro warehouse tables, revision `0002` for the
