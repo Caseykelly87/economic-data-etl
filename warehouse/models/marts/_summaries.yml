@@ -34,7 +34,11 @@ models:
                 values: [window, period, day, store, trade_area]
       - name: period
         data_type: text
-        description: recent, pop or yoy on period rows; null elsewhere.
+        description: >
+          recent, pop or yoy on period rows; null elsewhere. Period figures
+          are chain totals over every store trading in the period, so stores
+          opened since the earlier period count as growth (not same-store);
+          store_days says how many store-days each period holds.
       - name: period_start
         data_type: date
         description: First date of the window or period.

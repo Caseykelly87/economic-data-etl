@@ -148,6 +148,13 @@ once, money to 2 decimals and ratios to 6, half away from zero
 tables. Margins are weighted by sales (margin dollars over net sales).
 Department figures are after de-duplication. The recent, prior and
 year-earlier periods follow the rule in `macros/comparison_periods.sql`.
+The period rows are chain totals over every store that traded in each
+period, so a store opened since the earlier period counts as growth in
+the period-over-period and year-over-year comparison; they are not
+same-store figures. `store_days` on each period row shows how much of the
+change is store count. The detection rule `yoy_comp` is different: it
+compares each store with itself 364 days earlier, so an opening never
+looks like growth there.
 
 The query each endpoint runs:
 

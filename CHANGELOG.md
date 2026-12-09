@@ -14,7 +14,9 @@ regenerated for the reference chain (re-baseline below).
 - Each run records the chain its sim output was generated for
   (`ops.pipeline_runs.chain_id`, revision `0005`, read from the sim's
   `manifest.json`); `load-canonical` records `reference-8`. A load of
-  another chain than the database holds is refused.
+  another chain than the database holds is refused; history with no
+  recorded chain counts as `reference-8`, so only an empty database takes
+  any chain.
 - Per-chain detection rules: a chain with its own fit keeps it in
   `config/chains/<chain>/detection_rules.yaml`, which the load commands
   use when the sim output names that chain. `knot-shore` has one, fitted

@@ -116,7 +116,9 @@ transaction, and `pending-dates` prints the dates `run-daily` would
 load. Each run records in `ops.pipeline_runs.chain_id` the chain its sim
 output names (`load-canonical` records `reference-8`), detects with that
 chain's rules, and is refused if the database already holds another
-chain. Detection reads only the 364 days of store rows before the dates
+chain. History loaded before runs recorded their chain counts as
+`reference-8`, the only chain loaded then; only a database with no
+grocery history takes any chain. Detection reads only the 364 days of store rows before the dates
 it loads, which is all the look-back rules use. `backfill` and `run-daily` take `--trigger NAME` (or
 `KS_RUN_TRIGGER`) and record what started the run in
 `ops.pipeline_runs.trigger`: `cloud-scheduler`, `github-schedule`,
@@ -243,7 +245,7 @@ The table below is the reference chain's.
 | `labor_pct_band` | labor cost % is outside the profile band | 0.1106 ± 0.0085, 0.1211 ± 0.0091, 0.1260 ± 0.0108 |
 | `avg_ticket_band` | average basket is outside the profile band | $38.97 ± 7.0%, $28.71 ± 7.3%, $32.74 ± 7.5% |
 | `transactions_band` | transactions / (base revenue / profile ticket center) is outside the band | [0.761, 1.602] |
-| `yoy_comp` | sales / sales on the same weekday 364 days earlier is outside the band | [0.876, 1.245] |
+| `yoy_comp` | a store's sales / the same store's sales on the same weekday 364 days earlier is outside the band (per store, so an opening is never growth here; the dashboard's chain yoy includes new stores, see warehouse/README.md) | [0.876, 1.245] |
 | `revenue_zscore_28d` | sales are this many standard deviations from the mean of the store's previous 28 rows (each window's mean and deviation from that window alone) | 2.43 |
 | `department_coverage` | a store-day does not have exactly 10 department rows, or repeats a department | |
 | `gross_margin_band` | any department's gross margin is outside its band: promoted rows (department on promotion that day) vs regular rows | promoted [-0.111, 0.591], regular [0.262, 0.548] |

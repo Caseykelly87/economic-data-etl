@@ -37,7 +37,7 @@ following; `0003`, `0004` and `0005` add an index and columns, noted below.
 | `macro_status` | text | `succeeded`, `failed` or `skipped` |
 | `detail` | text | Why it failed (`interrupted by KeyboardInterrupt`, `abandoned`, an error), or a note such as "up to date through 2026-12-01" |
 | `trigger` | text, nullable (revision `0004`) | What started the run: `cloud-scheduler`, `github-schedule`, `manual` or `compose-rehearsal` from the daily job; null for `load-canonical`, for runs given none and for rows from before the column. A check holds it to 1 to 32 lower-case letters, digits, hyphens or underscores |
-| `chain_id` | text, nullable (revision `0005`) | The chain the run's sim output was generated for, from its `manifest.json` (`reference-8` for `load-canonical`); null for output without a chain and for rows from before the column. The database holds the chain of its latest successful run that names one, and a load of another chain fails. A check holds it to the sim's chain id rule |
+| `chain_id` | text, nullable (revision `0005`) | The chain the run's sim output was generated for, from its `manifest.json` (`reference-8` for `load-canonical`); null for output without a chain and for rows from before the column. The database holds the chain of its latest run that names one and succeeded or committed dates; with no such run, history that exists predates recorded chains and is `reference-8`; an empty database holds none. A load of another chain fails, and the run's `detail` names both chains. A check holds it to the sim's chain id rule |
 
 `grocery` landing tables:
 
