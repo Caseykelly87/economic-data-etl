@@ -274,25 +274,42 @@ def loaded_date_bounds(conn: Connection) -> tuple[date | None, date | None]:
 
 
 def loaded_chain_id(conn: Connection) -> str | None:
-    """The chain the database holds: the one the latest successful run
-    that named a chain loaded (None when no run named one)."""
-    return conn.execute(text(
-        "SELECT chain_id FROM ops.pipeline_runs WHERE status = 'succeeded' "
-        "AND chain_id IS NOT NULL ORDER BY run_id DESC LIMIT 1"
+    """The chain the database holds.
+
+    The chain of the latest run that recorded one and either succeeded or
+    committed dates (``run-daily`` keeps the dates it loaded before a
+    failure; a refused run commits none). With no such run but store rows
+    present, the history predates runs recording their chain, and every
+    load then was of the reference chain the canonical files come from,
+    so it is :data:`CANONICAL_CHAIN_ID`. None only for a database with no
+    grocery history.
+    """
+    recorded = conn.execute(text(
+        "SELECT chain_id FROM ops.pipeline_runs WHERE chain_id IS NOT NULL "
+        "AND (status = 'succeeded' OR business_date_from IS NOT NULL) "
+        "ORDER BY run_id DESC LIMIT 1"
     )).scalar_one_or_none()
+    if recorded is not None:
+        return str(recorded)
+    has_history = conn.execute(
+        text("SELECT EXISTS (SELECT 1 FROM grocery.store_daily_metrics)")
+    ).scalar_one()
+    return CANONICAL_CHAIN_ID if has_history else None
 
 
 def check_chain_allowed(conn: Connection, chain_id: str | None) -> None:
-    """Refuse input generated for another chain than the database holds.
+    """Refuse input generated for another chain than the database holds
+    (:func:`loaded_chain_id`).
 
     Two chains' store ids overlap (both start at 1), so their rows would
     mix in one history. Input that names no chain (an older sim tree) is
-    let through, as is the first chain a database loads.
+    let through, as is any chain onto a database with no grocery history.
     """
     loaded = loaded_chain_id(conn)
     if chain_id is not None and loaded is not None and chain_id != loaded:
         raise DatabaseLoadError(
-            "input is for another chain than the database holds",
+            f"input is for another chain than the database holds: the input is "
+            f"{chain_id}, the database holds {loaded}",
             database_chain=loaded, input_chain=chain_id,
         )
 
