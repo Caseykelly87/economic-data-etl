@@ -32,7 +32,6 @@ macro warehouse tables and the error and logging conventions.
 | `src/main.py` | Macro pipeline entry point. |
 | `src/config.py` | Paths, env vars, series catalogs, mart routing. |
 | `src/observability.py` | structlog setup shared with stdlib logging. |
-| `scripts/download_food_atlas.py` | One-off download of the USDA Food Environment Atlas for St. Louis County and City. Not used by either pipeline. |
 | `warehouse/` | dbt project on Postgres: staging views and marts over the `grocery` landing tables, with tests. See [warehouse/README.md](../warehouse/README.md). |
 
 ## Grocery data flow

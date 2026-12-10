@@ -62,6 +62,10 @@ regenerated for the reference chain (re-baseline below).
   change drops the column, and its watermark is its `mart_builds` row.
 - `grocery_cli --rules-path` defaults to the chain's own rules.
 
+### Removed
+- `scripts/download_food_atlas.py`, a one-off download nothing read, and
+  `openpyxl` and `et_xmlfile`, which only it needed.
+
 ### Fixed
 - `run-daily` with no dates to load refreshes `dim_stores` from the sim
   output's store file and records the chain, so columns revision `0005`
