@@ -1,0 +1,63 @@
+# Detection rules for the four-profile test chain. The reference rules
+# (config/detection_rules.yaml, without its dated revisions) plus bands
+# for rural-edge, a profile the pipeline's own config never names. The
+# rural-edge bands are centered on the chain's output: labor_cost_pct
+# [0.1417, 0.1567] and avg_basket_size [43.45, 47.71] over 33 store-days.
+
+rules:
+  revenue_band:
+    enabled: true
+    ratio_lower: 0.749
+    ratio_upper: 1.566
+
+  labor_pct_band:
+    enabled: true
+    bands_by_profile:
+      suburban-family: { center: 0.1106, half_width_pp: 0.0085 }
+      urban-dense:     { center: 0.1211, half_width_pp: 0.0091 }
+      value-market:    { center: 0.1260, half_width_pp: 0.0108 }
+      rural-edge:      { center: 0.1490, half_width_pp: 0.0105 }
+
+  avg_ticket_band:
+    enabled: true
+    bands_by_profile:
+      suburban-family: { center: 38.97, band_pct: 0.070 }
+      urban-dense:     { center: 28.71, band_pct: 0.073 }
+      value-market:    { center: 32.74, band_pct: 0.075 }
+      rural-edge:      { center: 45.50, band_pct: 0.075 }
+
+  transactions_band:
+    enabled: true
+    ratio_lower: 0.761
+    ratio_upper: 1.602
+
+  yoy_comp:
+    enabled: true
+    ratio_lower: 0.876
+    ratio_upper: 1.245
+
+  revenue_zscore_28d:
+    enabled: true
+    window_days: 28
+    min_history_days: 14
+    zscore_threshold: 2.43
+
+  department_coverage:
+    enabled: true
+    expected_row_count: 10
+    detect_duplicates: true
+    severity_level: warning
+
+  gross_margin_band:
+    enabled: true
+    regular:   { center: 0.4050, half_width: 0.1430 }
+    promotion: { center: 0.2400, half_width: 0.3510 }
+
+  department_reconciliation:
+    enabled: true
+    tolerance: 1.00
+    severity_level: warning
+
+severity:
+  info_max: 1.0
+  warning_max: 2.0

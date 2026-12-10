@@ -1,0 +1,2 @@
+date_key,store_id,department_id,anomaly_type,description
+2025-03-06,1,10,missing_department,Department 10 row omitted from store 1 output

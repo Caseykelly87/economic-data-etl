@@ -1,0 +1,54 @@
+# A chain with a fourth trade-area profile, rural-edge, defined here and
+# nowhere in the pipeline's config. Its stores and bands live only in this
+# folder: chain.yaml for the sim, detection_rules.yaml for detection.
+# output/ is the sim's backfill of this file (see README.md).
+chain_id: four-profile-test
+seed: 7
+calendar:
+  start: 2025-01-01
+  end: 2025-12-31
+profiles:
+  - name: rural-edge
+    dept_share:
+      Produce: 0.09
+      Meat & Seafood: 0.15
+      Dairy & Eggs: 0.12
+      Bakery: 0.03
+      Deli & Prepared: 0.04
+      Frozen: 0.09
+      Grocery (Center Store): 0.30
+      Beverages: 0.08
+      Snacks & Candy: 0.04
+      Health/Beauty/Household: 0.06
+    dow_factors: [0.80, 0.82, 0.86, 0.90, 1.15, 1.25, 1.22]
+    snap_factor: 1.12
+    labor_pct: 0.14
+    avg_ticket_base: 44.0
+    sqft_range: [24000, 28000]
+    base_daily_revenue_range: [38000.0, 42000.0]
+stores:
+  - store_id: 1
+    profile: suburban-family
+    sqft: 45000
+    base_daily_revenue: 95000.0
+    open_date: 2010-01-01
+  - store_id: 2
+    profile: urban-dense
+    sqft: 28000
+    base_daily_revenue: 68000.0
+    open_date: 2010-01-01
+  - store_id: 3
+    profile: value-market
+    sqft: 33000
+    base_daily_revenue: 54000.0
+    open_date: 2010-01-01
+  - store_id: 4
+    profile: rural-edge
+    sqft: 26000
+    base_daily_revenue: 40000.0
+    open_date: 2010-01-01
+  - store_id: 5
+    profile: rural-edge
+    sqft: 25000
+    base_daily_revenue: 39000.0
+    open_date: 2025-03-10

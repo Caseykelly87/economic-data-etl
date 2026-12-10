@@ -115,6 +115,14 @@ SHA-256 comparison of repeat runs for determinism.
   not at the head revision. A rollback-per-test fixture would not test
   the same thing: the load opens its own connections, commits per date
   and holds a session-level advisory lock.
+- `test_four_profile_chain_postgres.py`: a chain with a fourth trade
+  area profile (`tests/fixtures/four_profile_chain/`: a chain file, the
+  sim's output for it and a rules file) loads, passes the data quality
+  rules and is detected with its own bands; rules without a band for the
+  profile stop the load naming the store and profile; and every dbt
+  model builds and passes its tests on it, the new profile sorting after
+  the three the profiles seed lists. The dbt test needs `KS_DBT_PYTHON`
+  as below.
 - `test_grocery_load_copy.py`: the `COPY` payload without a database:
   floats parse back to the same bits, NaN is NULL, an empty string is
   not, and `line_no` restarts on each date.
