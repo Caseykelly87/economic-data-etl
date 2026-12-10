@@ -100,14 +100,10 @@ models:
         description: Five-digit county FIPS code, as text.
       - name: trade_area_profile
         description: >
-          The store's trade area type, which sets its detection bands. One of
-          the profiles in the trade_area_profiles seed.
-        data_tests:
-          - not_null
-          - relationships:
-              arguments:
-                to: ref('trade_area_profiles')
-                field: trade_area_profile
+          The store's trade area type, which picks its detection bands in the
+          chain's rules file. Any name the chain defines; the
+          trade_area_profiles seed only sets display order.
+        data_tests: [not_null]
       - name: square_feet
         description: Sales floor area.
       - name: open_date

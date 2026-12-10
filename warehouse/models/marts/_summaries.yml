@@ -14,7 +14,7 @@ models:
       (recent, pop, yoy), day (chain sales per date), store (one per store
       with sales, sort_order = rank by sales, then store_id) or trade_area
       (one per profile with store data, sort_order = the display order in
-      the trade_area_profiles seed). Flags count only inside the store
+      the trade_area_profiles seed, then unlisted profiles by name). Flags count only inside the store
       data window. Empty when there are no store rows.
     config:
       contract:

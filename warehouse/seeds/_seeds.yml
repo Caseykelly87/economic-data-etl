@@ -26,10 +26,10 @@ seeds:
 
   - name: trade_area_profiles
     description: >
-      The trade area profiles a store may have, and the order the dashboard
-      lists them in. The file is config/profiles/trade_area_profiles.csv
-      (a seed path in dbt_project.yml), the same file the pipeline's
-      Python reads, so both check stores against one list.
+      The order the dashboard lists trade area profiles in. The file is
+      config/profiles/trade_area_profiles.csv (a seed path in
+      dbt_project.yml). It does not limit which profiles a store may have:
+      a profile it does not list sorts after the listed ones.
     config:
       column_types:
         trade_area_profile: text
