@@ -609,6 +609,76 @@ def test_run_daily_fills_every_missing_date_then_has_nothing_to_do(engine, windo
     assert_database_equals_canonical(engine, WINDOW_START, date(2024, 7, 5))
 
 
+def _streets(engine) -> list[tuple]:
+    with engine.connect() as conn:
+        return [tuple(r) for r in conn.execute(text(
+            "SELECT store_id, street, subdivision, region FROM grocery.dim_stores ORDER BY 1"
+        ))]
+
+
+def _blank_places(engine) -> None:
+    """What revision 0005 left behind: street cleared, the new columns empty."""
+    with engine.begin() as conn:
+        conn.execute(text(
+            "UPDATE grocery.dim_stores SET street = NULL, subdivision = NULL, region = NULL"
+        ))
+
+
+def test_a_run_with_no_dates_to_load_still_refreshes_the_store_dimension(engine, tmp_path):
+    """The store dimension follows the sim's current files on every run,
+    not only on days a date is loaded: a migration that cleared a column,
+    or a renamed store, is fixed by the next run. The job gives a run
+    with no dates the sim's init output (dimensions, promotions and
+    manifest, no daily folders)."""
+    day = date(2024, 1, 1)
+    loaded = write_tree(tmp_path / "loaded", [day], chain_id="reference-8")
+    backfill(engine, loaded, day, day, macro_runner=_no_macro)
+    expected = _streets(engine)
+    _blank_places(engine)
+    stores_before = _scalar(engine, "SELECT count(*) FROM grocery.store_daily_metrics")
+
+    init_only = write_tree(tmp_path / "init", [], chain_id="reference-8")
+    outcome = run_daily(engine, init_only, day, macro_runner=_no_macro)
+
+    assert outcome.status == "succeeded" and outcome.counts.store == 0
+    assert _streets(engine) == expected
+    assert expected[0] == (1, "Manchester Rd", "Kirkwood", "St. Louis County West")
+    assert "dim_stores refreshed" in (outcome.detail or "")
+    assert _last_run(engine)["chain_id"] == "reference-8"
+    assert _scalar(engine, "SELECT count(*) FROM grocery.store_daily_metrics") == stores_before
+
+
+def test_a_run_with_no_dates_refuses_another_chains_store_dimension(engine, tmp_path):
+    day = date(2024, 1, 1)
+    loaded = write_tree(tmp_path / "loaded", [day], chain_id="reference-8")
+    backfill(engine, loaded, day, day, macro_runner=_no_macro)
+    before = _streets(engine)
+
+    other = write_tree(tmp_path / "other", [], chain_id="knot-shore")
+    outcome = run_daily(engine, other, day, macro_runner=_no_macro)
+
+    assert outcome.status == "failed"
+    assert "another chain" in (outcome.detail or "")
+    assert _streets(engine) == before
+
+
+def test_a_run_with_no_dates_and_no_store_file_says_the_dimension_was_not_refreshed(
+    engine, tmp_path,
+):
+    day = date(2024, 1, 1)
+    loaded = write_tree(tmp_path / "loaded", [day], chain_id="reference-8")
+    backfill(engine, loaded, day, day, macro_runner=_no_macro)
+    _blank_places(engine)
+    empty = tmp_path / "empty"
+    empty.mkdir()
+
+    outcome = run_daily(engine, empty, day, macro_runner=_no_macro)
+
+    assert outcome.status == "succeeded"
+    assert "dim_stores not refreshed" in (outcome.detail or "")
+    assert _streets(engine)[0] == (1, None, None, None)
+
+
 def test_run_daily_reads_only_its_own_dates_from_a_folder_holding_others(
     engine, tmp_path,
 ):
