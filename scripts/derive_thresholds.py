@@ -28,6 +28,12 @@ Statistics per rule:
   lowest and the highest margin among that kind of row; the lower bound
   comes from the lows and the upper bound from the highs.
 
+The revenue, transactions and yoy ratio bands are chain-wide: one band
+for every store, scaled by its own base revenue. The output also reports
+each profile's own ratio band (``ratio_bands_by_profile``), worked out
+the same way, so a fit report can show whether per-profile ratio bands
+would be tighter; the rules do not read them.
+
 Like ``evaluate_detection.py``, this script reads the sim's anomaly log
 and nothing in ``src/`` imports it.
 
@@ -61,7 +67,11 @@ sys.path.insert(0, str(REPO_ROOT))
 
 import yaml  # noqa: E402
 
-from src.detect_rules import YOY_LAG_DAYS, active_promotion_mask  # noqa: E402
+from src.detect_rules import (  # noqa: E402
+    YOY_LAG_DAYS,
+    active_promotion_mask,
+    trailing_window_stats,
+)
 
 DEFAULT_TAIL = 0.001
 
@@ -78,6 +88,14 @@ def _ceil(x: float, digits: int) -> float:
 
 def _q(series: pd.Series, p: float) -> float:
     return float(np.quantile(series.to_numpy(dtype=float), p))
+
+
+def _ratio_band(ratios: pd.Series, lo_p: float, hi_p: float) -> dict:
+    lo, hi = _q(ratios, lo_p), _q(ratios, hi_p)
+    return {
+        "ratio_lower": _floor(lo, 3), "ratio_upper": _ceil(hi, 3), "observed": [lo, hi],
+        "store_days": int(len(ratios)),
+    }
 
 
 def _in_window(dates: pd.Series, start: date | None, end: date | None) -> pd.Series:
@@ -174,15 +192,33 @@ def derive(
         "ratio_lower": _floor(lo, 3), "ratio_upper": _ceil(hi, 3), "observed": [lo, hi],
     }
 
+    by_profile: dict[str, dict] = {"revenue_band": {}, "transactions_band": {}, "yoy_comp": {}}
+    revenue_ratio = open_clean["total_sales"] / open_clean["base_daily_revenue"]
+    transactions_ratio = r
+    for name in sorted(set(open_clean["trade_area_profile"])):
+        in_profile = open_clean["trade_area_profile"] == name
+        by_profile["revenue_band"][name] = _ratio_band(revenue_ratio[in_profile], lo_p, hi_p)
+        by_profile["transactions_band"][name] = _ratio_band(
+            transactions_ratio[in_profile], lo_p, hi_p,
+        )
+
     # yoy_comp: both days clean
     sales = {(d, int(s)): v for d, s, v in zip(m["date"], m["store_id"], m["total_sales"])}
     ratios = []
-    for d, s, v in zip(clean["date"], clean["store_id"], clean["total_sales"]):
+    ratio_profiles: list[str] = []
+    for d, s, v, store_profile in zip(
+        clean["date"], clean["store_id"], clean["total_sales"], clean["trade_area_profile"],
+    ):
         prior_key = (d - timedelta(days=YOY_LAG_DAYS), int(s))
         prior = sales.get(prior_key)
         if prior and prior_key not in injected:
             ratios.append(v / prior)
+            ratio_profiles.append(str(store_profile))
     r = pd.Series(ratios, dtype=float)
+    pair_profiles = pd.Series(ratio_profiles, dtype=object)
+    for name in sorted(set(ratio_profiles)):
+        by_profile["yoy_comp"][name] = _ratio_band(r[pair_profiles == name], lo_p, hi_p)
+    out["ratio_bands_by_profile"] = by_profile
     if r.empty:
         out["yoy_comp"] = {"fitted": False, "reason": "no clean pairs in the window"}
     else:
@@ -196,12 +232,16 @@ def derive(
     zcfg = rules_config["rules"]["revenue_zscore_28d"]
     window = int(zcfg.get("window_days", 28))
     min_hist = int(zcfg.get("min_history_days", 14))
-    df = m.sort_values(["store_id", "date"]).reset_index(drop=True)
-    by_store = df.groupby("store_id", sort=False)["total_sales"]
-    mean = by_store.transform(lambda s: s.shift(1).rolling(window, min_periods=min_hist).mean())
-    std = by_store.transform(
-        lambda s: s.shift(1).rolling(window, min_periods=min_hist).std(ddof=1)
-    )
+    df = m.sort_values(["store_id", "date"], kind="mergesort").reset_index(drop=True)
+    store_sales = df["total_sales"].to_numpy(dtype=np.float64)
+    mean_values = np.full(len(df), np.nan)
+    std_values = np.full(len(df), np.nan)
+    for positions in df.groupby("store_id", sort=False).indices.values():
+        mean_values[positions], std_values[positions] = trailing_window_stats(
+            store_sales[positions], window, min_hist,
+        )
+    mean = pd.Series(mean_values, index=df.index)
+    std = pd.Series(std_values, index=df.index)
     valid = mean.notna() & std.notna() & (std > 0) & ~df["injected"] & df["in_window"]
     z = ((df.loc[valid, "total_sales"] - mean[valid]) / std[valid]).abs()
     if z.empty:

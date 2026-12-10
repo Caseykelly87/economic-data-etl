@@ -136,7 +136,7 @@ def build_outputs(
     log.info("walking_store_summary_tree", input_root=str(input_root))
     summaries = list(load_store_summaries(input_root, dates=dates))
     log.info("ingestion_records_collected", record_count=len(summaries))
-    validate_store_summaries(summaries, input_root, dim_stores["store_id"], dates)
+    validate_store_summaries(summaries, input_root, dim_stores, dates)
     log.info("validation_passed", grain="store_day", record_count=len(summaries))
     outputs[OUTPUT_FILENAME] = build_store_daily_metrics(summaries, dim_stores)
 

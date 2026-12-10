@@ -11,9 +11,11 @@ in without any change to downstream ``sim_transform`` or ``sim_cli``.
 from __future__ import annotations
 
 import csv
+import json
+import re
 from datetime import date, timedelta
 from pathlib import Path
-from typing import Iterator, Sequence
+from typing import Iterator, NamedTuple, Sequence
 
 import pandas as pd
 
@@ -166,14 +168,18 @@ def load_department_sales(
 def load_dim_stores(root: Path) -> pd.DataFrame:
     """Read ``{root}/dimensions/dim_stores.csv`` into a DataFrame.
 
-    Only ``store_id`` is contractually required (and coerced to ``int``);
-    other columns pass through unchanged so they remain available to any
-    future caller without schema changes here.
+    ``store_id`` is required (and coerced to ``int``), and so is a valid
+    ``open_date`` for every store: validation and the marts decide on
+    which dates a store must have rows from it. ``close_date``, when the
+    column is present, is empty or a date after ``open_date``, and is
+    kept as ISO text like ``open_date``. Other columns pass through
+    unchanged.
 
     Raises
     ------
     SchemaValidationError
-        When the file is missing, unreadable, or lacks required columns.
+        When the file is missing, unreadable, lacks required columns, or
+        a store has no valid open date or closes on or before it opens.
     """
     csv_path = Path(root) / "dimensions" / "dim_stores.csv"
     if not csv_path.is_file():
@@ -192,7 +198,101 @@ def load_dim_stores(root: Path) -> pd.DataFrame:
         )
 
     df["store_id"] = df["store_id"].astype(int)
+    if "close_date" in df.columns:
+        # An all-empty column reads as floats; keep it text like open_date.
+        df["close_date"] = pd.Series(
+            [None if pd.isna(v) else str(v) for v in df["close_date"]],
+            index=df.index, dtype="str",
+        )
+    _check_store_dates(df, csv_path)
     return df
+
+
+def _iso_date_or_none(value: object) -> date | None:
+    if value is None or (isinstance(value, float) and pd.isna(value)):
+        return None
+    try:
+        return date.fromisoformat(str(value))
+    except ValueError:
+        return None
+
+
+def _check_store_dates(df: pd.DataFrame, csv_path: Path) -> None:
+    """Every store opens on a real date and closes, if at all, after it."""
+    if "open_date" not in df.columns:
+        raise SchemaValidationError(
+            "dim_stores.csv has no open_date column",
+            path=str(csv_path), missing_columns=["open_date"],
+        )
+    closes = df["close_date"] if "close_date" in df.columns else [None] * len(df)
+    for store_id, opened, closed in zip(df["store_id"], df["open_date"], closes):
+        open_date = _iso_date_or_none(opened)
+        if open_date is None:
+            raise SchemaValidationError(
+                "store has no valid open_date",
+                path=str(csv_path), store_id=int(store_id), open_date=str(opened),
+            )
+        if closed is None or (isinstance(closed, float) and pd.isna(closed)):
+            continue
+        close_date = _iso_date_or_none(closed)
+        if close_date is None or close_date <= open_date:
+            raise SchemaValidationError(
+                "store close_date is not a date after its open_date",
+                path=str(csv_path), store_id=int(store_id),
+                open_date=open_date.isoformat(), close_date=str(closed),
+            )
+
+
+class ChainIdentity(NamedTuple):
+    """The chain a sim output tree was generated for, from its manifest.
+
+    Both are None for a tree whose manifest predates chains, or that has
+    no manifest (the test trees rebuilt from the canonical files).
+    """
+
+    chain_id: str | None
+    definition_sha256: str | None
+
+
+# The sim's own rule for a chain id, and a hex SHA-256.
+CHAIN_ID_PATTERN = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
+SHA256_PATTERN = re.compile(r"[0-9a-f]{64}")
+
+
+def load_chain_identity(root: Path) -> ChainIdentity:
+    """Read ``chain_id`` and ``chain_definition_sha256`` from
+    ``{root}/manifest.json``.
+
+    Raises
+    ------
+    SchemaValidationError
+        When the manifest is not a JSON object, or a chain field is
+        present but not the shape the sim writes.
+    """
+    path = Path(root) / "manifest.json"
+    if not path.is_file():
+        return ChainIdentity(None, None)
+    try:
+        manifest = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise SchemaValidationError(
+            "manifest.json is not readable JSON", path=str(path), cause=str(exc),
+        ) from exc
+    if not isinstance(manifest, dict):
+        raise SchemaValidationError("manifest.json is not a JSON object", path=str(path))
+    chain_id = manifest.get("chain_id")
+    digest = manifest.get("chain_definition_sha256")
+    if chain_id is not None and not (
+        isinstance(chain_id, str) and CHAIN_ID_PATTERN.fullmatch(chain_id)
+    ):
+        raise SchemaValidationError(
+            "manifest chain_id is not a chain id", path=str(path), chain_id=repr(chain_id),
+        )
+    if digest is not None and not (isinstance(digest, str) and SHA256_PATTERN.fullmatch(digest)):
+        raise SchemaValidationError(
+            "manifest chain_definition_sha256 is not a SHA-256 hex digest", path=str(path),
+        )
+    return ChainIdentity(chain_id, digest)
 
 
 PROMOTIONS_REQUIRED_COLUMNS: tuple[str, ...] = ("department_id", "start_date", "end_date")

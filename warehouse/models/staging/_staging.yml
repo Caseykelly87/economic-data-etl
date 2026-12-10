@@ -99,16 +99,22 @@ models:
       - name: county_fips
         description: Five-digit county FIPS code, as text.
       - name: trade_area_profile
-        description: The store's trade area type, which sets its detection bands.
+        description: >
+          The store's trade area type, which sets its detection bands. One of
+          the profiles in the trade_area_profiles seed.
         data_tests:
           - not_null
-          - accepted_values:
+          - relationships:
               arguments:
-                values: [suburban-family, urban-dense, value-market]
+                to: ref('trade_area_profiles')
+                field: trade_area_profile
       - name: square_feet
         description: Sales floor area.
       - name: open_date
-        description: Date the store opened.
+        description: First day the store trades.
+        data_tests: [not_null]
+      - name: close_date
+        description: First day the store no longer trades; empty while it trades.
       - name: base_daily_revenue
         description: The sim's baseline daily net sales for the store, dollars.
 

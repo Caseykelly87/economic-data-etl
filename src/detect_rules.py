@@ -22,8 +22,9 @@ One rolling-baseline rule evaluates at store-day grain against the
 ``store_daily_metrics`` frame, comparing each day's ``total_sales``
 against a learned per-store baseline instead of a configured band:
 
-* ``revenue_zscore_28d``: z-score of ``total_sales`` against the
-  trailing 28-day rolling mean and stddev for the store
+* ``revenue_zscore_28d``: z-score of ``total_sales`` against the mean
+  and standard deviation of the store's previous 28 rows, each window's
+  statistics computed from that window alone
 
 Three rules evaluate per store-day against the department-grain
 ``department_daily_metrics`` frame, when that frame is supplied. Margin
@@ -87,21 +88,50 @@ DEPARTMENT_RULE_IDS: tuple[str, ...] = (
 # anomalies.
 YOY_LAG_DAYS = 364
 
+# Store history detection needs before the first date it judges: the row
+# yoy_comp compares with (YOY_LAG_DAYS back). The z-score's 28 prior rows
+# lie inside it. Every statistic is computed from its own window, so
+# history older than this cannot change a flag.
+HISTORY_DAYS = YOY_LAG_DAYS
+
 # ==============================================================================
 # Config loader
 # ==============================================================================
 
+CONFIG_DIR = Path(__file__).resolve().parent.parent / "config"
+DEFAULT_RULES_PATH = CONFIG_DIR / "detection_rules.yaml"
 
-def load_rules_config(path: Path) -> dict:
+
+def rules_path_for_chain(chain_id: str | None, config_dir: Path = CONFIG_DIR) -> Path:
+    """The rules config for a chain: its own file,
+    ``config/chains/<chain_id>/detection_rules.yaml``, when it has one,
+    otherwise ``config/detection_rules.yaml`` (fitted on the reference
+    chain). Thresholds are fitted on a chain's own clean store-days, so a
+    chain with a fit of its own is judged by it.
+    """
+    if chain_id is not None:
+        own = Path(config_dir) / "chains" / chain_id / "detection_rules.yaml"
+        if own.is_file():
+            return own
+    return Path(config_dir) / "detection_rules.yaml"
+
+
+
+def load_rules_config(
+    path: Path, *, known_profiles: frozenset[str] = KNOWN_PROFILES,
+) -> dict:
     """Load and structurally validate ``config/detection_rules.yaml``.
+
+    ``known_profiles`` defaults to the profiles file
+    (:data:`src.schemas.KNOWN_PROFILES`).
 
     Raises
     ------
     DetectionConfigError
         When a required top-level section is missing, when any rule
         referenced in :data:`RULE_IDS` is absent, when a profile-keyed
-        band references a profile not in :data:`KNOWN_PROFILES`, or
-        when a required key inside any rule block is missing.
+        band references a profile not in ``known_profiles``, or when a
+        required key inside any rule block is missing.
     """
     with Path(path).open("r", encoding="utf-8") as f:
         cfg = yaml.safe_load(f)
@@ -126,12 +156,10 @@ def load_rules_config(path: Path) -> dict:
                 missing_rule=rule_id,
             )
 
-    _validate_profile_keys(rules.get("labor_pct_band", {}), path,
-                            rule_id="labor_pct_band")
-    _validate_profile_keys(rules.get("avg_ticket_band", {}), path,
-                            rule_id="avg_ticket_band")
+    for rule_id in ("labor_pct_band", "avg_ticket_band"):
+        _validate_profile_keys(rules.get(rule_id, {}), path, rule_id, known_profiles)
     _validate_required_keys(rules, path)
-    _validate_revisions(cfg, path)
+    _validate_revisions(cfg, path, known_profiles)
 
     return cfg
 
@@ -200,7 +228,7 @@ def _as_date(value: object) -> date | None:
     return None
 
 
-def _validate_revisions(cfg: dict, path: Path) -> None:
+def _validate_revisions(cfg: dict, path: Path, known_profiles: frozenset[str]) -> None:
     revisions = cfg.get("revisions")
     if revisions is None:
         return
@@ -234,7 +262,9 @@ def _validate_revisions(cfg: dict, path: Path) -> None:
     for period in rule_periods(cfg)[1:]:
         _validate_required_keys(period.rules, path)
         for rule_id in ("labor_pct_band", "avg_ticket_band"):
-            _validate_profile_keys(period.rules.get(rule_id, {}), path, rule_id=rule_id)
+            _validate_profile_keys(
+                period.rules.get(rule_id, {}), path, rule_id, known_profiles,
+            )
             base_profiles = set((base_rules.get(rule_id) or {}).get("bands_by_profile") or {})
             revised = set((period.rules.get(rule_id) or {}).get("bands_by_profile") or {})
             missing = sorted(base_profiles - revised)
@@ -300,11 +330,13 @@ def _validate_required_keys(rules: dict, path: Path) -> None:
                 )
 
 
-def _validate_profile_keys(rule_cfg: dict, path: Path, rule_id: str) -> None:
+def _validate_profile_keys(
+    rule_cfg: dict, path: Path, rule_id: str, known_profiles: frozenset[str],
+) -> None:
     bands = rule_cfg.get("bands_by_profile", {})
     if not isinstance(bands, dict):
         return
-    unknown = sorted(set(bands.keys()) - KNOWN_PROFILES)
+    unknown = sorted(set(bands.keys()) - known_profiles)
     if unknown:
         raise DetectionConfigError(
             "unknown trade_area_profile referenced by rule",
@@ -457,12 +489,12 @@ def detect_range(
     before the day. The department rules judge each store-day on its own
     rows, so they need no history.
 
-    History has to be every loaded store row before ``start``, not only
-    the last 364 days. pandas computes a rolling mean and deviation with
-    running sums along the whole series, so where the series begins moves
-    the z-score's last few bits, and the flags would no longer equal a
-    batch run over the same data. With the full history they are equal
-    to the bit (``tests/test_detect_range.py``).
+    History needs only the :data:`HISTORY_DAYS` (364) days before
+    ``start``: the z-score takes each window's mean and deviation from
+    that window's own values (:func:`trailing_window_stats`), so where
+    the series begins cannot move a bit, and the flags equal a batch run
+    over the same data to the bit (``tests/test_detect_range.py``). Older
+    rows may be passed and change nothing.
 
     Returns flags for the range only, in the batch order
     (``date, store_id, rule_id``).
@@ -643,32 +675,73 @@ def _yoy_comp(
     )
 
 
+def trailing_window_stats(
+    values: np.ndarray, window: int, min_periods: int,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Mean and sample standard deviation (ddof=1) of the up to ``window``
+    values before each position, from that window's values alone.
+
+    Position ``i`` uses ``values[max(0, i - window):i]``; with fewer than
+    ``min_periods`` values its mean and deviation are NaN. Each window is
+    summed on its own, in the same order wherever the series starts, so a
+    window's statistics depend on its values and nothing else: cutting
+    older history leaves them bit for bit the same. (A running rolling
+    sum, as pandas computes one, carries rounding from the start of the
+    series into every later window.)
+    """
+    values = np.asarray(values, dtype=np.float64)
+    count = len(values)
+    mean = np.full(count, np.nan)
+    std = np.full(count, np.nan)
+    if count == 0:
+        return mean, std
+    # Full windows, all at once: row j of the view is values[j:j + window],
+    # the window before position j + window.
+    if count > window:
+        full = np.lib.stride_tricks.sliding_window_view(values[:-1], window)
+        full_mean = full.sum(axis=1) / window
+        deviation = full - full_mean[:, None]
+        mean[window:] = full_mean
+        std[window:] = np.sqrt((deviation * deviation).sum(axis=1) / (window - 1))
+    # The first positions see a shorter window (a store's first weeks).
+    for i in range(max(min_periods, 1), min(window - 1, count - 1) + 1):
+        part = values[:i]
+        part_mean = part.sum() / i
+        mean[i] = part_mean
+        if i > 1:
+            deviation = part - part_mean
+            std[i] = np.sqrt((deviation * deviation).sum() / (i - 1))
+    return mean, std
+
+
 def _revenue_zscore_28d(
     enriched: pd.DataFrame, rule_cfg: dict, severity_cfg: dict,
     *, avg_ticket_centers: dict[str, float] | None = None,
 ) -> list[dict]:
     """Flag store-days whose ``total_sales`` is far from the store's recent baseline.
 
-    For each store-day, the trailing rolling mean and stddev of
-    ``total_sales`` are computed over the prior ``window_days``
-    observations for that store (the current row is excluded from its
-    own window, the same shape as ``yoy_comp`` comparing against an
-    independent row 364 days earlier). A store-day fires when the resulting
-    ``|z|`` is at least ``zscore_threshold``.
+    For each store-day, the mean and sample standard deviation of
+    ``total_sales`` over the store's prior ``window_days`` rows (the
+    current row is excluded from its own window, the same shape as
+    ``yoy_comp`` comparing against an independent row 364 days earlier)
+    are computed from that window alone (:func:`trailing_window_stats`).
+    A store-day fires when the resulting ``|z|`` is at least
+    ``zscore_threshold``.
 
     Semantics of ``min_history_days``: counts prior observations
     excluding the current row. With ``min_history_days=14`` a store's
-    earliest evaluable day is its 15th observation; rows with fewer
-    than 14 prior observations are silently skipped, the same way
-    ``yoy_comp`` silently skips dates without a T-364 row. Rows whose
-    rolling stddev is zero or NaN are also skipped: z-score is
-    undefined when the recent history is constant.
+    earliest evaluable day is its 15th observation, so a store that opens
+    part-way through the data is judged from its 15th day, on a window of
+    14 to 28 rows until it has 28. Rows with fewer prior observations are
+    silently skipped, the same way ``yoy_comp`` silently skips dates
+    without a T-364 row. Rows whose window deviation is zero are also
+    skipped: z-score is undefined when the recent history is constant.
 
     Flag fields mirror the band-rule shape for portability:
-    ``expected_low`` and ``expected_high`` both carry the rolling mean
+    ``expected_low`` and ``expected_high`` both carry the window mean
     (the point-estimate baseline this rule learned), ``actual_value``
     is the observed ``total_sales``, ``distance_from_band`` is
-    ``|actual - rolling_mean|`` in dollars, and ``severity_score`` is
+    ``|actual - mean|`` in dollars, and ``severity_score`` is
     ``|z|``, a unitless distance in stddev-multiples rather than a
     distance in band-half-widths.
     """
@@ -680,39 +753,29 @@ def _revenue_zscore_28d(
         return []
 
     df = enriched[["date", "store_id", "total_sales"]].sort_values(
-        ["store_id", "date"]
+        ["store_id", "date"], kind="mergesort",
     ).reset_index(drop=True)
+    actual = _floats(df["total_sales"])
+    window_mean = np.full(len(df), np.nan)
+    window_std = np.full(len(df), np.nan)
+    for positions in df.groupby("store_id", sort=False).indices.values():
+        window_mean[positions], window_std[positions] = trailing_window_stats(
+            actual[positions], window, min_periods,
+        )
 
-    sales_by_store = df.groupby("store_id", sort=False)["total_sales"]
-    rolling_mean = sales_by_store.transform(
-        lambda s: s.shift(1).rolling(window=window, min_periods=min_periods).mean()
-    )
-    rolling_std = sales_by_store.transform(
-        lambda s: s.shift(1).rolling(window=window, min_periods=min_periods).std(ddof=1)
-    )
-
-    valid = rolling_mean.notna() & rolling_std.notna() & (rolling_std > 0)
-    if not valid.any():
-        return []
-
-    actual = df["total_sales"].astype(float)
-    abs_z = pd.Series(np.nan, index=df.index, dtype="float64")
-    abs_z.loc[valid] = (
-        (actual.loc[valid] - rolling_mean.loc[valid]) / rolling_std.loc[valid]
-    ).abs()
-
+    valid = ~np.isnan(window_mean) & ~np.isnan(window_std) & (window_std > 0)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        abs_z = np.abs((actual - window_mean) / window_std)
     fire = valid & (abs_z >= threshold)
     if not fire.any():
         return []
 
-    fired_idx = df.index[fire]
-    fired_mean = rolling_mean.loc[fired_idx].astype(float).to_numpy()
-    fired_actual = actual.loc[fired_idx].to_numpy()
-    fired_abs_z = abs_z.loc[fired_idx].to_numpy()
-
+    fired_mean = window_mean[fire]
+    fired_actual = actual[fire]
+    fired_abs_z = abs_z[fire]
     fired = pd.DataFrame({
-        "date": df.loc[fired_idx, "date"].to_numpy(),
-        "store_id": df.loc[fired_idx, "store_id"].astype(np.int64).to_numpy(),
+        "date": df["date"].to_numpy()[fire],
+        "store_id": df["store_id"].to_numpy(dtype=np.int64)[fire],
         "rule_id": "revenue_zscore_28d",
         "actual_value": fired_actual,
         "expected_low": fired_mean,

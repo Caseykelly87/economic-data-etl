@@ -221,51 +221,119 @@ def test_find_duplicate_department_keys_names_each_repeat(sim_tree):
 
 
 # ---------------------------------------------------------------------------
-# no_date_gaps
+# store_days_follow_open_dates
 # ---------------------------------------------------------------------------
+
+RULE = "store_days_follow_open_dates"
+
+
+def _drop_store_day(root: Path, day: str, store_id: int) -> None:
+    """Remove a store-day from both the store and the department file."""
+    _drop_line(_summary(root, day), f"2024-06-{day},{store_id},")
+    dept = _departments(root, day)
+    lines = dept.read_text(encoding="utf-8").splitlines(keepends=True)
+    dept.write_text(
+        "".join(line for line in lines if not line.startswith(f"2024-06-{day},{store_id},")),
+        encoding="utf-8",
+    )
+
+
+def _set_store_dates(root: Path, store_id: int, open_date: str, close_date: str = "") -> None:
+    """Give one store of the fixture's dimension other open and close dates."""
+    import pandas as pd
+
+    path = root / "dimensions" / "dim_stores.csv"
+    dim = pd.read_csv(path, dtype=str, keep_default_na=False)
+    if "close_date" not in dim.columns:
+        dim["close_date"] = ""
+    row = dim["store_id"] == str(store_id)
+    dim.loc[row, "open_date"] = open_date
+    dim.loc[row, "close_date"] = close_date
+    dim.to_csv(path, index=False)
 
 
 def test_store_missing_a_day_inside_its_range_fails(sim_tree, tmp_path, capsys):
-    _drop_line(_summary(sim_tree, "16"), "2024-06-16,5,")
-    # Keep the department file consistent so only the gap rule can fire.
-    dept = _departments(sim_tree, "16")
-    lines = dept.read_text(encoding="utf-8").splitlines(keepends=True)
-    dept.write_text(
-        "".join(line for line in lines if not line.startswith("2024-06-16,5,")),
-        encoding="utf-8",
-    )
+    _drop_store_day(sim_tree, "16", 5)
     assert _run_cli(sim_tree, tmp_path / "out") == 1
     failure = _failure(capsys)
-    assert failure["rule"] == "no_date_gaps"
+    assert failure["rule"] == RULE
     assert "2024-06-16" in failure["error"]
     assert _ends_with(failure["path"], "06", "16", "store_summary.csv")
 
 
-def test_store_missing_the_first_day_is_a_gap(sim_tree, tmp_path, capsys):
-    # The sim writes every store on every date, so a store whose rows
-    # start a day late is missing data, not a late opening.
-    _drop_line(_summary(sim_tree, "15"), "2024-06-15,8,")
+def test_an_open_store_missing_the_first_day_fails(sim_tree, tmp_path, capsys):
+    # Store 8 opened years before the window, so a first row a day late
+    # is missing data, not a late opening.
+    _drop_store_day(sim_tree, "15", 8)
     assert _run_cli(sim_tree, tmp_path / "out") == 1
     failure = _failure(capsys)
-    assert failure["rule"] == "no_date_gaps"
+    assert failure["rule"] == RULE
     assert "2024-06-15" in failure["error"]
 
 
-def test_store_missing_the_last_day_is_a_gap(sim_tree, tmp_path, capsys):
-    _drop_line(_summary(sim_tree, "17"), "2024-06-17,3,")
+def test_store_missing_the_last_day_fails(sim_tree, tmp_path, capsys):
+    _drop_store_day(sim_tree, "17", 3)
     assert _run_cli(sim_tree, tmp_path / "out") == 1
     failure = _failure(capsys)
-    assert failure["rule"] == "no_date_gaps"
+    assert failure["rule"] == RULE
     assert _ends_with(failure["path"], "06", "17", "store_summary.csv")
 
 
-def test_store_in_dim_stores_absent_from_every_file_is_a_gap(sim_tree, tmp_path, capsys):
+def test_an_open_store_absent_from_every_file_fails(sim_tree, tmp_path, capsys):
     for day in ("15", "16", "17"):
-        _drop_line(_summary(sim_tree, day), f"2024-06-{day},8,")
+        _drop_store_day(sim_tree, day, 8)
     assert _run_cli(sim_tree, tmp_path / "out") == 1
     failure = _failure(capsys)
-    assert failure["rule"] == "no_date_gaps"
+    assert failure["rule"] == RULE
     assert "store_id=8" in failure["error"] or "'store_id': 8" in failure["error"]
+
+
+def test_a_store_that_opens_inside_the_window_has_rows_from_its_open_date(sim_tree, tmp_path):
+    _set_store_dates(sim_tree, 8, "2024-06-16")
+    _drop_store_day(sim_tree, "15", 8)
+    assert _run_cli(sim_tree, tmp_path / "out") == 0
+
+
+def test_a_store_not_open_yet_needs_no_rows(sim_tree, tmp_path):
+    _set_store_dates(sim_tree, 8, "2024-07-01")
+    for day in ("15", "16", "17"):
+        _drop_store_day(sim_tree, day, 8)
+    assert _run_cli(sim_tree, tmp_path / "out") == 0
+
+
+def test_a_store_that_closed_has_no_rows_from_its_close_date(sim_tree, tmp_path):
+    _set_store_dates(sim_tree, 2, "2011-08-22", close_date="2024-06-17")
+    _drop_store_day(sim_tree, "17", 2)
+    assert _run_cli(sim_tree, tmp_path / "out") == 0
+
+
+def test_a_row_before_the_store_opens_fails(sim_tree, tmp_path, capsys):
+    _set_store_dates(sim_tree, 8, "2024-06-16")
+    assert _run_cli(sim_tree, tmp_path / "out") == 1
+    failure = _failure(capsys)
+    assert failure["rule"] == RULE
+    assert "before" in failure["error"] and "2024-06-15" in failure["error"]
+    assert _ends_with(failure["path"], "06", "15", "store_summary.csv")
+
+
+def test_a_row_on_the_close_date_fails(sim_tree, tmp_path, capsys):
+    _set_store_dates(sim_tree, 2, "2011-08-22", close_date="2024-06-17")
+    assert _run_cli(sim_tree, tmp_path / "out") == 1
+    failure = _failure(capsys)
+    assert failure["rule"] == RULE
+    assert "2024-06-17" in failure["error"]
+
+
+def test_a_store_that_opens_inside_the_window_but_skips_its_first_day_fails(
+    sim_tree, tmp_path, capsys,
+):
+    _set_store_dates(sim_tree, 8, "2024-06-16")
+    _drop_store_day(sim_tree, "15", 8)
+    _drop_store_day(sim_tree, "16", 8)
+    assert _run_cli(sim_tree, tmp_path / "out") == 1
+    failure = _failure(capsys)
+    assert failure["rule"] == RULE
+    assert "2024-06-16" in failure["error"]
 
 
 # ---------------------------------------------------------------------------

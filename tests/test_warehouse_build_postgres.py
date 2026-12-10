@@ -5,9 +5,10 @@ The business rule: a reader must be able to tell a serving mart that is
 behind the landing tables from one that is current. Every load, a new
 business date or a date loaded again, writes store rows under a new run
 id, so ``max(load_id)`` of ``grocery.store_daily_metrics`` moves on every
-load. Each serving mart stores that value, as it stood when the mart's
-inputs were read, in ``source_load_id``; a mart whose value is below the
-landing maximum is behind.
+load. Each serving mart's build writes that value, as it stood when the
+mart's inputs were read, to its row of ``marts.mart_builds``; a mart whose
+value is below the landing maximum is behind. The value is one row per
+mart, so recording it costs the same however many rows the mart has.
 
 dbt runs in its own environment (requirements-warehouse.txt), so these
 tests run only when ``KS_DBT_PYTHON`` names that environment's python as
@@ -18,7 +19,8 @@ from __future__ import annotations
 
 import os
 import subprocess
-from datetime import date
+from datetime import date, timedelta
+from decimal import Decimal
 from pathlib import Path
 
 import pytest
@@ -80,9 +82,27 @@ def _landing_load_id(engine) -> int:
 
 
 def _source_load_ids(engine, mart: str) -> set[int]:
+    """The landing load the mart's last build recorded in marts.mart_builds."""
     with engine.connect() as conn:
-        rows = conn.execute(text(f"SELECT DISTINCT source_load_id FROM marts.{mart}")).all()
+        rows = conn.execute(
+            text("SELECT source_load_id FROM marts.mart_builds WHERE mart_name = :mart"),
+            {"mart": mart},
+        ).all()
     return {int(r[0]) for r in rows}
+
+
+def _is_current(engine, mart: str) -> bool:
+    """The currency check the API runs, as one statement."""
+    return bool(_scalar(engine, CURRENCY_SQL.replace(":mart", f"'{mart}'")))
+
+
+# The statement documented for the API (warehouse/README.md): a mart is
+# current when its recorded landing load is the landing tables' newest.
+CURRENCY_SQL = """
+SELECT builds.source_load_id IS NOT DISTINCT FROM landing.load_id
+FROM (SELECT max(load_id) AS load_id FROM grocery.store_daily_metrics) AS landing
+LEFT JOIN marts.mart_builds AS builds ON builds.mart_name = :mart
+"""
 
 
 def _reload_with_store_one_raised(engine, tmp_path: Path, amount: float) -> None:
@@ -108,6 +128,32 @@ def test_every_serving_mart_records_the_landing_load_it_was_built_from(engine):
     landing = _landing_load_id(engine)
     for mart in SERVING_MARTS:
         assert _source_load_ids(engine, mart) == {landing}, mart
+        assert _is_current(engine, mart), mart
+
+
+def test_an_incremental_build_leaves_the_rows_of_unchanged_dates_alone(engine, tmp_path):
+    """Loading one date again rebuilds that date's flags and records the
+    new load once; the other dates' flag rows are not rewritten (their
+    row versions, xmin, stay the same)."""
+    load_canonical_files(engine, macro_runner=_no_macro)
+    assert _build(engine).returncode == 0
+    untouched = "SELECT xmin::text FROM marts.exception_list WHERE date <> :d ORDER BY xmin::text"
+    with engine.connect() as conn:
+        before = conn.execute(text(untouched), {"d": RELOADED}).scalars().all()
+        assert not conn.execute(text(
+            "SELECT 1 FROM information_schema.columns WHERE table_schema = 'marts' "
+            "AND table_name = 'exception_list' AND column_name = 'source_load_id'"
+        )).first()
+
+    _reload_with_store_one_raised(engine, tmp_path, 0.0)
+    result = _build(engine)
+    assert result.returncode == 0, result.stdout[-2000:]
+    reloaded = _landing_load_id(engine)
+    with engine.connect() as conn:
+        after = conn.execute(text(untouched), {"d": RELOADED}).scalars().all()
+    assert after == before
+    assert _source_load_ids(engine, "exception_list") == {reloaded}
+    assert _is_current(engine, "exception_list")
 
 
 def test_a_build_stopped_by_a_store_day_test_leaves_its_serving_marts_behind(
@@ -138,6 +184,7 @@ def test_a_build_stopped_by_a_store_day_test_leaves_its_serving_marts_behind(
     # ...but the marts downstream of it were skipped: old figures, old load.
     for mart in ("dashboard_summary", "store_summary"):
         assert _source_load_ids(engine, mart) == {first}, mart
+        assert not _is_current(engine, mart), mart
     assert _scalar(
         engine, "SELECT total_sales FROM marts.dashboard_summary WHERE section = 'window'",
     ) == total_before
@@ -149,3 +196,69 @@ def test_a_build_stopped_by_a_store_day_test_leaves_its_serving_marts_behind(
     # Marts that do not depend on store_day were rebuilt and say so.
     for mart in ("department_summary", "exception_list"):
         assert _source_load_ids(engine, mart) == {reloaded}, mart
+
+
+def _tree_with_openings(root: Path, dates: list[date], opens: dict[int, date]) -> Path:
+    """A canonical tree in which each store in ``opens`` opens on its date:
+    its dimension row says so and it has no rows before it."""
+    import pandas as pd
+
+    write_tree(root, dates)
+    dim_path = root / "dimensions" / "dim_stores.csv"
+    dim = pd.read_csv(dim_path, dtype=str, keep_default_na=False)
+    for store_id, opened in opens.items():
+        dim.loc[dim["store_id"] == str(store_id), "open_date"] = opened.isoformat()
+    dim.to_csv(dim_path, index=False)
+    for d in dates:
+        folder = root / "daily" / f"{d:%Y}" / f"{d:%m}" / f"{d:%d}"
+        for name in ("store_summary.csv", "department_sales.csv"):
+            lines = (folder / name).read_text(encoding="utf-8").splitlines()
+            kept = [lines[0]] + [
+                line for line in lines[1:]
+                if not (int(line.split(",")[1]) in opens and d < opens[int(line.split(",")[1])])
+            ]
+            (folder / name).write_text("\n".join(kept) + "\n", encoding="utf-8")
+    return root
+
+
+def test_stores_that_open_later_count_only_from_their_open_date(engine, tmp_path):
+    """Store 8 (value-market, like store 7) opens on the sixth day of a
+    40-day window; store 6 (urban-dense) opens after it. The build passes
+    its tests; store 6 is in no figure; the value-market trade area counts
+    the stores open on the last day and shares each day's sales among the
+    stores open that day."""
+    window = [date(2024, 1, 1) + timedelta(days=i) for i in range(40)]
+    opens = {8: date(2024, 1, 6), 6: date(2024, 3, 1)}
+    root = _tree_with_openings(tmp_path / "output", window, opens)
+    assert backfill(engine, root, window[0], window[-1], macro_runner=_no_macro).status \
+        == "succeeded"
+    result = _build(engine)
+    assert result.returncode == 0, result.stdout[-3000:]
+
+    with engine.connect() as conn:
+        stores = set(conn.execute(text(
+            "SELECT store_id FROM marts.store_summary WHERE section = 'store'"
+        )).scalars())
+        area = conn.execute(text(
+            "SELECT store_count, total_sales, avg_sales_per_store FROM marts.dashboard_summary "
+            "WHERE section = 'trade_area' AND trade_area_profile = 'value-market'"
+        )).one()
+        daily = conn.execute(text(
+            "SELECT date, sum(total_sales)::numeric AS sales, count(*) AS open "
+            "FROM grocery.store_daily_metrics s JOIN grocery.dim_stores d USING (store_id) "
+            "WHERE d.trade_area_profile = 'value-market' GROUP BY date"
+        )).all()
+        window_row = conn.execute(text(
+            "SELECT store_days FROM marts.dashboard_summary WHERE section = 'window'"
+        )).scalar_one()
+        total_stores = conn.execute(text(
+            "SELECT DISTINCT total_stores FROM marts.department_summary "
+            "WHERE period_grain = 'window'"
+        )).scalar_one()
+    assert 6 not in stores and 8 in stores
+    assert area.store_count == 2
+    assert {row.open for row in daily} == {1, 2}
+    per_store = sum(Decimal(str(row.sales)) / row.open for row in daily)
+    assert area.avg_sales_per_store == pytest.approx(float(per_store), abs=0.006)
+    assert window_row == 6 * 40 + 35
+    assert total_stores == 7

@@ -6,21 +6,34 @@ profile: knot_shore_warehouse
 model-paths: ["models"]
 test-paths: ["tests"]
 macro-paths: ["macros"]
-seed-paths: ["seeds"]
+seed-paths: ["seeds", "../config/profiles"]
 target-path: "target"
 clean-targets: ["target", "logs"]
 
 vars:
-  # Net sales per calendar year in the committed canonical files. The
-  # singular test assert_store_sales_match_canonical_totals checks the
-  # marts against these, so a change to the canonical data has to update
-  # them on purpose. Later years (the daily loads) are not checked.
-  expected_net_sales_by_year:
-    "2024": 225516853.87
-    "2025": 231189103.51
+  # Net sales per calendar year of each chain's published output (seed 42,
+  # bundled realism fixture): reference-8 is the committed canonical
+  # files, knot-shore the simulator's live chain. The singular test
+  # assert_store_sales_match_canonical_totals checks the marts against
+  # the chain the database holds, so a change to either chain's data has
+  # to update them on purpose. Later years (the daily loads) are not
+  # checked, and a chain not listed here is not checked.
+  expected_net_sales_by_chain:
+    reference-8:
+      "2024": 225516853.87
+      "2025": 231189103.51
+    knot-shore:
+      "2024": 618967711.72
+      "2025": 698278530.44
   # Dollars a store-day's department net sales may differ from its store
   # net sales. Matches department_reconciliation in config/detection_rules.yaml.
   reconciliation_tolerance: 1.00
+
+# marts.mart_builds records, per serving mart, the landing load its last
+# build read (macros/incremental_dates.sql); the builds write it, so it
+# must exist before any model runs.
+on-run-start:
+  - "{{ create_mart_builds() }}"
 
 # The read role also needs to reach the schema the marts live in, and
 # select on any table this user creates there later, so a mart dbt has
@@ -30,6 +43,7 @@ vars:
 on-run-end:
   - "{% if env_var('KS_READ_ROLE', '') %}grant usage on schema marts to {{ env_var('KS_READ_ROLE') }}{% endif %}"
   - "{% if env_var('KS_READ_ROLE', '') %}alter default privileges in schema marts grant select on tables to {{ env_var('KS_READ_ROLE') }}{% endif %}"
+  - "{% if env_var('KS_READ_ROLE', '') %}grant select on marts.mart_builds to {{ env_var('KS_READ_ROLE') }}{% endif %}"
 
 models:
   knot_shore_warehouse:

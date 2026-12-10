@@ -10,12 +10,12 @@ models:
   - name: dashboard_summary
     description: >
       Everything /summary/dashboard shows. section is window (one row:
-      store data window, totals, severity counts), period (recent, pop,
-      yoy), day (chain sales per date), store (one per store with sales,
-      sort_order = rank by sales, then store_id) or trade_area (one per
-      profile of the store dimension, sort_order = display order). Flags
-      count only inside the store data window. Empty when there are no
-      store rows.
+      store data window, totals, severity counts, store-days), period
+      (recent, pop, yoy), day (chain sales per date), store (one per store
+      with sales, sort_order = rank by sales, then store_id) or trade_area
+      (one per profile with store data, sort_order = the display order in
+      the trade_area_profiles seed). Flags count only inside the store
+      data window. Empty when there are no store rows.
     config:
       contract:
         enforced: true
@@ -34,7 +34,11 @@ models:
                 values: [window, period, day, store, trade_area]
       - name: period
         data_type: text
-        description: recent, pop or yoy on period rows; null elsewhere.
+        description: >
+          recent, pop or yoy on period rows; null elsewhere. Period figures
+          are chain totals over every store trading in the period, so stores
+          opened since the earlier period count as growth (not same-store);
+          store_days says how many store-days each period holds.
       - name: period_start
         data_type: date
         description: First date of the window or period.
@@ -58,7 +62,7 @@ models:
         description: Rank by sales on store rows; display order on trade_area rows.
       - name: store_count
         data_type: integer
-        description: Dimension stores in the trade area.
+        description: Stores of the trade area open on the window's last day (trade_area rows).
       - name: total_sales
         data_type: double precision
         description: Net sales, dollars, rounded to cents.
@@ -70,7 +74,11 @@ models:
         description: Mean of the store-day labor rates (not sales-weighted), 6 decimals; null when every value is missing.
       - name: avg_sales_per_store
         data_type: double precision
-        description: Trade area sales over its dimension store count, rounded to cents.
+        description: >
+          Trade area sales per store: each day's sales divided by the
+          trade area's stores open that day, summed over the window,
+          rounded to cents. With the same stores open every day this is
+          sales over the store count.
       - name: exception_count
         data_type: integer
         description: Flags in the window or period, or of the trade area's stores within the window.
@@ -83,6 +91,12 @@ models:
       - name: critical_count
         data_type: integer
         description: Window flags at critical severity (window row).
+      - name: store_days
+        data_type: bigint
+        description: >
+          Store rows in the window or period (window and period rows): the
+          number of store-days traded, the denominator of a flag rate
+          when stores open and close.
       - name: source_load_id
         data_type: bigint
         description: >
@@ -96,8 +110,10 @@ models:
   - name: store_summary
     description: >
       Everything /summary/stores and /summary/stores/{store_id} show, for
-      every store in the store dimension. section is store (one row per
-      store: the dimension, whole-window totals, flag counts over all
+      every store of the dimension that has opened by the last date of the
+      store data (none when there is no store data). section is store (one
+      row per store: the dimension, whether it is open on that date,
+      whole-window totals, flag counts over all
       dates, current-year figures), day (each date of the store's current
       year with the same day a year earlier), department (the current
       year's de-duplicated department mix) or flag (every flag of the
@@ -126,18 +142,24 @@ models:
       - name: store_name
         data_type: text
         description: Display name (store rows).
-      - name: address
+      - name: street
         data_type: text
-        description: Street address (store rows).
+        description: Street name, without a house number (store rows).
+      - name: subdivision
+        data_type: text
+        description: Subdivision or neighbourhood (store rows).
       - name: city
         data_type: text
-        description: City (store rows).
+        description: City (store rows); empty for a chain without places.
       - name: zip
         data_type: text
-        description: Five-digit ZIP code (store rows).
+        description: Five-digit ZIP code (store rows); empty for a chain without places.
       - name: county_fips
         data_type: text
-        description: Five-digit county FIPS code (store rows).
+        description: Five-digit county FIPS code (store rows); empty for a chain without places.
+      - name: region
+        data_type: text
+        description: The chain's region for the store (store rows), or empty.
       - name: trade_area_profile
         data_type: text
         description: Trade area profile (store rows).
@@ -146,7 +168,16 @@ models:
         description: Sales floor area (store rows).
       - name: open_date
         data_type: date
-        description: Opening date (store rows).
+        description: First day the store trades (store rows).
+      - name: close_date
+        data_type: date
+        description: First day the store no longer trades (store rows); empty while it trades.
+      - name: is_open
+        data_type: boolean
+        description: >
+          The store trades on the last date of the store data (store rows):
+          it has no close date or closes after that date. Stores that open
+          after that date have no rows in this mart at all.
       - name: base_daily_revenue
         data_type: double precision
         description: The sim's baseline daily sales (store rows).
@@ -339,7 +370,9 @@ models:
         description: Last date of any department row (window rows).
       - name: total_stores
         data_type: integer
-        description: Stores in the store dimension (window rows).
+        description: >
+          Stores with department rows in the data window (window rows):
+          stores that traded, so a store not yet open is not counted.
       - name: source_load_id
         data_type: bigint
         description: >

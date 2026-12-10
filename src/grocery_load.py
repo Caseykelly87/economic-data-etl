@@ -6,7 +6,7 @@ For a range of business dates it:
 
 1. reads those date folders from a sim output tree
    (:func:`src.sim_cli.build_outputs` with ``dates``),
-2. reads every store row already loaded before the range as detection
+2. reads the store rows of the 364 days before the range as detection
    history and runs :func:`src.detect_rules.detect_range`,
 3. in one transaction, deletes the range's rows from the three daily
    tables and bulk-loads the new ones with ``COPY``, upserts
@@ -53,7 +53,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.exc import DBAPIError
 
-from src.detect_rules import detect_range
+from src.detect_rules import HISTORY_DAYS, detect_range
 from src.exceptions import DatabaseLoadError
 from src.schemas import (
     ANOMALY_FLAG_COLUMNS,
@@ -85,6 +85,8 @@ COPY_NULL = r"\N"
 # What started a run: a short token, the same rule as the trigger
 # column's check constraint.
 TRIGGER_PATTERN = re.compile(r"[a-z0-9_-]{1,32}")
+# The chain the committed canonical files were generated for.
+CANONICAL_CHAIN_ID = "reference-8"
 
 
 class RunInProgressError(DatabaseLoadError):
@@ -117,9 +119,10 @@ anomaly_flags = Table(
 dim_stores = Table(
     "dim_stores", _metadata,
     Column("store_id", Integer, primary_key=True), Column("store_name", Text),
-    Column("address", Text), Column("city", Text), Column("zip", Text),
-    Column("county_fips", Text), Column("trade_area_profile", Text), Column("sqft", Integer),
-    Column("open_date", Date), Column("base_daily_revenue", Float),
+    Column("street", Text), Column("subdivision", Text), Column("city", Text),
+    Column("zip", Text), Column("county_fips", Text), Column("trade_area_profile", Text),
+    Column("sqft", Integer), Column("open_date", Date), Column("base_daily_revenue", Float),
+    Column("close_date", Date), Column("region", Text),
     schema="grocery",
 )
 promotions = Table(
@@ -232,9 +235,10 @@ def finish_run(
     counts: LoadCounts,
     macro_status: str | None,
     detail: str | None,
+    chain_id: str | None = None,
 ) -> None:
-    """Close a run row with its outcome. ``detail`` is cut to
-    :data:`DETAIL_MAX_CHARS`."""
+    """Close a run row with its outcome and the chain its input was
+    generated for. ``detail`` is cut to :data:`DETAIL_MAX_CHARS`."""
     if detail is not None and len(detail) > DETAIL_MAX_CHARS:
         detail = detail[: DETAIL_MAX_CHARS - 3] + "..."
     with engine.begin() as conn:
@@ -243,15 +247,15 @@ def finish_run(
                 "UPDATE ops.pipeline_runs SET finished_at = :now, status = :status, "
                 "business_date_from = :date_from, business_date_to = :date_to, "
                 "rows_store = :rows_store, rows_department = :rows_department, "
-                "rows_flags = :rows_flags, macro_status = :macro_status, detail = :detail "
-                "WHERE run_id = :run_id"
+                "rows_flags = :rows_flags, macro_status = :macro_status, detail = :detail, "
+                "chain_id = :chain_id WHERE run_id = :run_id"
             ),
             {
                 "now": datetime.now(timezone.utc), "status": status,
                 "date_from": date_from, "date_to": date_to,
                 "rows_store": counts.store, "rows_department": counts.department,
                 "rows_flags": counts.flags, "macro_status": macro_status,
-                "detail": detail, "run_id": run_id,
+                "detail": detail, "chain_id": chain_id, "run_id": run_id,
             },
         )
 
@@ -269,16 +273,61 @@ def loaded_date_bounds(conn: Connection) -> tuple[date | None, date | None]:
     return row[0], row[1]
 
 
-def read_store_rows(conn: Connection, before: date) -> pd.DataFrame:
-    """Every loaded store row dated before ``before``, in load order,
-    typed like the batch transform's frame."""
+def loaded_chain_id(conn: Connection) -> str | None:
+    """The chain the database holds.
+
+    The chain of the latest run that recorded one and either succeeded or
+    committed dates (``run-daily`` keeps the dates it loaded before a
+    failure; a refused run commits none). With no such run but store rows
+    present, the history predates runs recording their chain, and every
+    load then was of the reference chain the canonical files come from,
+    so it is :data:`CANONICAL_CHAIN_ID`. None only for a database with no
+    grocery history.
+    """
+    recorded = conn.execute(text(
+        "SELECT chain_id FROM ops.pipeline_runs WHERE chain_id IS NOT NULL "
+        "AND (status = 'succeeded' OR business_date_from IS NOT NULL) "
+        "ORDER BY run_id DESC LIMIT 1"
+    )).scalar_one_or_none()
+    if recorded is not None:
+        return str(recorded)
+    has_history = conn.execute(
+        text("SELECT EXISTS (SELECT 1 FROM grocery.store_daily_metrics)")
+    ).scalar_one()
+    return CANONICAL_CHAIN_ID if has_history else None
+
+
+def check_chain_allowed(conn: Connection, chain_id: str | None) -> None:
+    """Refuse input generated for another chain than the database holds
+    (:func:`loaded_chain_id`).
+
+    Two chains' store ids overlap (both start at 1), so their rows would
+    mix in one history. Input that names no chain (an older sim tree) is
+    let through, as is any chain onto a database with no grocery history.
+    """
+    loaded = loaded_chain_id(conn)
+    if chain_id is not None and loaded is not None and chain_id != loaded:
+        raise DatabaseLoadError(
+            f"input is for another chain than the database holds: the input is "
+            f"{chain_id}, the database holds {loaded}",
+            database_chain=loaded, input_chain=chain_id,
+        )
+
+
+def read_store_rows(
+    conn: Connection, before: date, since: date | None = None,
+) -> pd.DataFrame:
+    """The loaded store rows dated before ``before`` (and on or after
+    ``since``, when given), in load order, typed like the batch
+    transform's frame."""
     result = conn.execute(
         text(
             "SELECT date, store_id, total_sales, transaction_count, avg_basket_size, "
             "labor_cost_pct FROM grocery.store_daily_metrics "
-            "WHERE date < :before ORDER BY date, line_no"
+            "WHERE date < :before AND (CAST(:since AS date) IS NULL OR date >= :since) "
+            "ORDER BY date, line_no"
         ),
-        {"before": before},
+        {"before": before, "since": since},
     )
     df = pd.DataFrame(result.fetchall(), columns=list(STORE_DAILY_METRICS_COLUMNS))
     return _type_store_frame(df)
@@ -367,7 +416,7 @@ def check_range_allowed(conn: Connection, start: date, end: date) -> None:
     """Refuse a load that would start before the loaded dates or leave a
     hole after them.
 
-    Detection reads every earlier store row as history, so loading a date
+    Detection reads the earlier store rows as history, so loading a date
     before the first loaded one would change the history of dates already
     detected, and a hole would shift both look-back windows. Replacing
     dates inside the loaded window, or appending right after it, is
@@ -414,17 +463,36 @@ def replace_dates(
     return LoadCounts(store=written[0], department=written[1], flags=written[2])
 
 
+def _code_text(value: Any) -> str | None:
+    """A ZIP or county FIPS code as 5-character zero-padded text.
+
+    pandas reads a code column with a gap (a store without a place) as
+    floats, so 63122 arrives as 63122.0 and must not become "63122.0".
+    """
+    if value is None:
+        return None
+    if isinstance(value, float):
+        value = int(value)
+    return str(value).zfill(5)
+
+
+def _as_date(value: Any) -> date | None:
+    if value is None or isinstance(value, date):
+        return value
+    return date.fromisoformat(str(value))
+
+
 def dim_stores_records(df: pd.DataFrame) -> list[dict]:
     """dim_stores rows typed for the table: ZIP and county FIPS become
-    5-character zero-padded text, the open date a date."""
+    5-character zero-padded text, the open and close dates dates, and an
+    empty cell NULL."""
     rows = []
     for values in df[list(DIM_STORES_FULL_COLUMNS)].itertuples(index=False, name=None):
         row = {c: _clean(v) for c, v in zip(DIM_STORES_FULL_COLUMNS, values)}
         for code in ("zip", "county_fips"):
-            if row[code] is not None:
-                row[code] = str(row[code]).zfill(5)
-        if row["open_date"] is not None and not isinstance(row["open_date"], date):
-            row["open_date"] = date.fromisoformat(str(row["open_date"]))
+            row[code] = _code_text(row[code])
+        for column in ("open_date", "close_date"):
+            row[column] = _as_date(row[column])
         rows.append(row)
     return rows
 
@@ -481,15 +549,19 @@ def load_sim_range(
     start: date,
     end: date,
     rules_config: dict,
+    chain_id: str | None = None,
 ) -> LoadCounts:
     """Ingest, validate, detect and write ``start..end`` in one transaction.
 
     Only the requested date folders are read from ``sim_output_root``;
-    detection history comes from the database.
+    detection history comes from the database. ``chain_id`` is the chain
+    the tree was generated for (its manifest), checked against the one
+    the database holds.
     """
     dates = date_range(start, end)
     with engine.begin() as conn:
         _lock(conn)
+        check_chain_allowed(conn, chain_id)
         check_range_allowed(conn, start, end)
         outputs = build_outputs(sim_output_root, dates=dates)
         store_df = outputs[OUTPUT_FILENAME]
@@ -498,7 +570,11 @@ def load_sim_range(
         promotions_df = load_promotions(
             Path(sim_output_root) / "promotions" / "promotions.csv"
         )
-        history = read_store_rows(conn, before=start)
+        # Detection reads back at most HISTORY_DAYS; older rows cannot
+        # change a flag, so the read stays the same size as history grows.
+        history = read_store_rows(
+            conn, before=start, since=start - timedelta(days=HISTORY_DAYS),
+        )
         flags = detect_range(
             history, store_df, department_df, dim_df, rules_config,
             start=start, end=end, promotions_df=promotions_df,
@@ -543,6 +619,7 @@ def load_canonical(
     start, end = min(store_df["date"]), max(store_df["date"])
     with engine.begin() as conn:
         _lock(conn)
+        check_chain_allowed(conn, CANONICAL_CHAIN_ID)
         check_range_allowed(conn, start, end)
         upsert_dim_stores(conn, frames["dim_stores"])
         counts = replace_dates(

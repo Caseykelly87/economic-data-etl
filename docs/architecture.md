@@ -8,18 +8,18 @@ macro warehouse tables and the error and logging conventions.
 
 | Path | Responsibility |
 |---|---|
-| `src/sim_ingest.py` | Source adapter for the sim tree: directory walk, CSV parsing into typed records, required-column checks. The only module that knows the CSV format. |
-| `src/sim_validate.py` | Data quality rules on the parsed records (row counts against the raw files, dates against folders, unique store-days, no date gaps, non-negative sales and counts). |
+| `src/sim_ingest.py` | Source adapter for the sim tree: directory walk, CSV parsing into typed records, required-column checks, store open and close dates, the chain named in `manifest.json`. The only module that knows the CSV format. |
+| `src/sim_validate.py` | Data quality rules on the parsed records (row counts against the raw files, dates against folders, unique store-days, store rows exactly on each store's open dates, non-negative sales and counts). |
 | `src/sim_transform.py` | Records to output frames: orphan `store_id` check, `avg_basket_size`, labor blanked on closed days, deterministic sort. No file access. |
 | `src/sim_cli.py` | Grocery ingest CLI: load, validate, transform, then write the three parquets. |
-| `src/detect_rules.py` | Config loader and validator, the nine rule functions, severity helpers. Pure pandas and numpy; the band rules share one array helper, `_band_flags`. |
+| `src/detect_rules.py` | Config loader and validator, the rules config for a chain (`rules_path_for_chain`), the nine rule functions, severity helpers. Pure pandas and numpy; the band rules share one array helper, `_band_flags`, and the z-score takes each window's statistics from the window alone (`trailing_window_stats`). |
 | `src/detect_cli.py` | Detection CLI: reads the parquets and the rules YAML, writes `anomaly_flags.parquet`. |
 | `src/atomic_io.py` | Temp-file-then-`os.replace` parquet writer used by both CLIs. |
-| `src/schemas.py` | Column contracts, typed records, `RULE_IDS`, `SEVERITY_LEVELS`, `KNOWN_PROFILES`. |
+| `src/schemas.py` | Column contracts, typed records, `RULE_IDS`, `SEVERITY_LEVELS`, and `KNOWN_PROFILES` read from `config/profiles/trade_area_profiles.csv`. |
 | `src/exceptions.py` | `SimIngestError` and `DetectionError` families, and `DatabaseLoadError`. |
 | `src/db.py` | Reads `DATABASE_URL` and moves every accepted Postgres spelling onto the psycopg2 driver. |
-| `src/grocery_load.py` | Database sink: reads a date range from the sim tree, detects it with the loaded rows as history, and replaces those dates in the `grocery` landing tables in one transaction (delete, then `COPY`). |
-| `src/grocery_cli.py` | Database CLI: `load-canonical`, `backfill`, `run-daily`, `pending-dates`; records each run, and what triggered it, in `ops.pipeline_runs`. |
+| `src/grocery_load.py` | Database sink: reads a date range from the sim tree, refuses a chain other than the database's, detects it with the loaded rows of the 364 days before as history, and replaces those dates in the `grocery` landing tables in one transaction (delete, then `COPY`). |
+| `src/grocery_cli.py` | Database CLI: `load-canonical`, `backfill`, `run-daily`, `pending-dates`; picks the chain's rules, records each run, what triggered it and its chain in `ops.pipeline_runs`. |
 | `src/migrate.py`, `migrations/` | Alembic migrations for every Postgres table, and a helper to run them from Python. |
 | `scripts/build_canonical_fixtures.py` | Runs `sim_cli`, `detect_cli` and the evaluation into a staging folder, then publishes all files. |
 | `scripts/evaluate_detection.py` | Scores the department rules against the sim's `anomaly_log.csv` and counts the value rules' flags as unlabelled outliers, for the training seed and, when given, a holdout seed scored with the same thresholds. |
@@ -73,18 +73,24 @@ history from the database, and writes to Postgres instead of parquet.
 {root}/daily/{YYYY}/{MM}/{DD}/anomaly_log.csv      read only by the evaluation and threshold scripts
 {root}/dimensions/dim_stores.csv
 {root}/promotions/promotions.csv                   read by detect_cli for gross_margin_band
+{root}/manifest.json                               chain_id, chain_definition_sha256 (database load)
 ```
 
 | File | Columns the ETL requires | Extra columns |
 |---|---|---|
 | `store_summary.csv` | `date_key, store_id, net_sales_total, transactions_total, labor_cost_pct` | ignored |
 | `department_sales.csv` | `date_key, store_id, department_id, net_sales, transactions, units_sold, gross_margin_pct` | ignored |
-| `dim_stores.csv` | `store_id, store_name, address, city, zip, county_fips, trade_area_profile, sqft, open_date, base_daily_revenue` | ignored |
+| `dim_stores.csv` | `store_id, store_name, street, subdivision, city, zip, county_fips, trade_area_profile, sqft, open_date, base_daily_revenue, close_date, region` | ignored |
+| `manifest.json` | optional; `chain_id` (the sim's chain id rule) and `chain_definition_sha256` (64 hex), each optional | ignored |
 | `anomaly_log.csv` | `date_key, store_id, anomaly_type` | `department_id, description` unused |
 | `promotions.csv` | `department_id, start_date, end_date` (chain-wide, end inclusive) | ignored |
 
-`trade_area_profile` must be one of `suburban-family`, `urban-dense`,
-`value-market`. Only `labor_cost_pct` may be blank.
+`trade_area_profile` must be one of the profiles in
+`config/profiles/trade_area_profiles.csv`. Every store needs a valid
+`open_date`; `close_date`, `city`, `zip`, `county_fips`, `street`,
+`subdivision` and `region` may be blank, `close_date` after `open_date`
+when set. A store has rows on `open_date <= date < close_date` and on no
+other date. In the daily files only `labor_cost_pct` may be blank.
 
 ## Output contract (ETL to API)
 
@@ -95,7 +101,7 @@ the API repository's `app/fixtures/`.
 |---|---|
 | `store_daily_metrics.parquet` | `date` (date32), `store_id` (int64), `total_sales` (float64), `transaction_count` (int64), `avg_basket_size` (float64), `labor_cost_pct` (float64) |
 | `department_daily_metrics.parquet` | `date`, `store_id`, `department_id` (int64), `net_sales`, `transactions` (int64), `units_sold` (int64), `gross_margin_pct` (float64, a fraction) |
-| `dim_stores.parquet` | `store_id`, `store_name`, `address`, `city`, `zip` (int64), `county_fips` (int64), `trade_area_profile`, `sqft` (int64), `open_date` (string `YYYY-MM-DD`), `base_daily_revenue` (float64) |
+| `dim_stores.parquet` | `store_id`, `store_name`, `street`, `subdivision`, `city`, `zip` (int64), `county_fips` (int64), `trade_area_profile`, `sqft` (int64), `open_date` (string `YYYY-MM-DD`), `base_daily_revenue` (float64), `close_date` (string or null), `region` |
 | `anomaly_flags.parquet` | `date`, `store_id`, `rule_id`, `actual_value`, `expected_low`, `expected_high`, `distance_from_band`, `severity_score` (float64), `severity_level` (`info`, `warning`, `critical`) |
 | `detection_quality.json` | `global`, `by_anomaly_type`, `false_positive_rate`, `false_positives`, `negative_universe`, `flag_rate`, `total_flags`, `total_metric_rows`, `scored_rules`, `unscored_rules`, `unlabelled_outlier_store_days`, `scope`. `global` and the false-positive keys cover the three scored department rules only; `scope.thresholds_derived_from_this_data` and `scope.limits` state that the bands came from the training data. `scope.window` (`start`, `end`) and `scope.training_seed` (int or null) describe it. `holdout`, when present: `seed` (int), `window` (`start`, `end`), `thresholds_refit` (false), then every other top-level key above except `scope`, with the same meaning, for the holdout dataset. |
 
@@ -131,7 +137,10 @@ a fixed severity from config. Closed days are skipped by the labor,
 ticket and transactions rules; `yoy_comp` skips days with no row 364
 days earlier; the z-score rule skips rows with fewer than 14 prior rows and
 windows with zero spread. The 28-row window counts rows, not calendar
-days, and mixes weekdays.
+days, and mixes weekdays; its mean and sample deviation are summed from
+the window's own values, so they do not depend on rows before it. A
+store that opens later is judged by every band from its first day, by
+the z-score from its 15th and by `yoy_comp` from day 364.
 
 Thresholds can change by date. The optional `revisions` list in the
 rules config gives each revision an `effective_from` date and the rule
@@ -144,6 +153,12 @@ earlier rows and the structural rules fit nothing, so they cannot be
 revised. `transactions_band` always takes its ticket centers from the
 original `avg_ticket_band` block. The one revision in force starts on
 2026-01-01; the README explains it.
+
+A chain fitted on its own data keeps its rules in
+`config/chains/<chain>/detection_rules.yaml`, the same rules and shape
+as `config/detection_rules.yaml` (fitted on the reference chain).
+`rules_path_for_chain` picks it when the sim output's manifest names
+that chain, and the reference file otherwise.
 
 ## Macro warehouse
 

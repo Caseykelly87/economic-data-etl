@@ -23,7 +23,7 @@ Alembic owns every table (`alembic.ini`, `migrations/`). Revision
 it uses `IF NOT EXISTS`, so a database the macro pipeline has already
 written to is adopted with its rows, and its downgrade does nothing, so
 rolling it back never drops data it did not create. Revision `0002` creates the
-following; `0003` and `0004` add an index and a column, noted below.
+following; `0003`, `0004` and `0005` add an index and columns, noted below.
 
 `ops.pipeline_runs`, one row per command run:
 
@@ -37,6 +37,7 @@ following; `0003` and `0004` add an index and a column, noted below.
 | `macro_status` | text | `succeeded`, `failed` or `skipped` |
 | `detail` | text | Why it failed (`interrupted by KeyboardInterrupt`, `abandoned`, an error), or a note such as "up to date through 2026-12-01" |
 | `trigger` | text, nullable (revision `0004`) | What started the run: `cloud-scheduler`, `github-schedule`, `manual` or `compose-rehearsal` from the daily job; null for `load-canonical`, for runs given none and for rows from before the column. A check holds it to 1 to 32 lower-case letters, digits, hyphens or underscores |
+| `chain_id` | text, nullable (revision `0005`) | The chain the run's sim output was generated for, from its `manifest.json` (`reference-8` for `load-canonical`); null for output without a chain and for rows from before the column. The database holds the chain of its latest run that names one and succeeded or committed dates; with no such run, history that exists predates recorded chains and is `reference-8`; an empty database holds none. A load of another chain fails, and the run's `detail` names both chains. A check holds it to the sim's chain id rule |
 
 `grocery` landing tables:
 
@@ -45,9 +46,15 @@ following; `0003` and `0004` add an index and a column, noted below.
 | `store_daily_metrics` | `date`, `store_id`, `total_sales`, `transaction_count`, `avg_basket_size`, `labor_cost_pct`, `load_id`, `line_no` |
 | `department_daily_metrics` | `date`, `store_id`, `department_id`, `net_sales`, `transactions`, `units_sold`, `gross_margin_pct`, `load_id`, `line_no` |
 | `anomaly_flags` | `date`, `store_id`, `rule_id`, `actual_value`, `expected_low`, `expected_high`, `distance_from_band`, `severity_score`, `severity_level`, `load_id`, `line_no` |
-| `dim_stores` | `store_id` (primary key), `store_name`, `address`, `city`, `zip`, `county_fips`, `trade_area_profile`, `sqft`, `open_date`, `base_daily_revenue` |
+| `dim_stores` | `store_id` (primary key), `store_name`, `street`, `city`, `zip`, `county_fips`, `trade_area_profile`, `sqft`, `open_date`, `base_daily_revenue`, `subdivision`, `close_date`, `region` |
 | `promotions` | `department_id`, `start_date`, `end_date` (inclusive), `load_id` |
 
+- `dim_stores` holds every store of the chain, also stores that have not
+  opened yet: a store trades on `open_date <= date < close_date` (a
+  check holds `close_date` after `open_date`). `street` is a street name
+  without a house number; revision `0005` renamed `address` to it and
+  cleared it, and the next load writes it. `city`, `zip` and
+  `county_fips` are null for a chain without places.
 - Money and rates are `double precision`, so a value read back is the
   same float the parquet file holds. NaN (`avg_basket_size` on a day with
   no transactions, `labor_cost_pct` on a day with no sales) is stored as
@@ -85,16 +92,17 @@ For a range of business dates, `src/grocery_load.py`:
    one is missing. Other folders in the tree are ignored: the sim's
    `run --date D` also writes the six days before `D` and the date a
    year earlier.
-2. runs the data quality rules over those dates, with the gap rule
-   covering the whole requested range.
-3. reads every store row already loaded before the range and runs the
-   nine rules over that history plus the range, keeping the range's
-   flags. Two rules look back: `yoy_comp` (the same weekday 364 days
-   earlier) and `revenue_zscore_28d` (the 28 rows before the day). The
-   history is every earlier row, not just the last 364 days, because
-   pandas' rolling mean and deviation are running sums from the start of
-   the series: a shorter history moves the z-score's last bits and the
-   flags would no longer match the batch run. `dim_stores.csv` and
+2. runs the data quality rules over those dates, with the open-date
+   rule covering the whole requested range, and reads the chain from the
+   tree's `manifest.json`; a chain other than the database's stops the
+   load, and the chain's own rules config is used if it has one.
+3. reads the store rows loaded in the 364 days before the range and
+   runs the nine rules over that history plus the range, keeping the
+   range's flags. Two rules look back: `yoy_comp` (the same weekday 364
+   days earlier) and `revenue_zscore_28d` (the 28 rows before the day).
+   The z-score takes each window's mean and deviation from that
+   window's values alone, so older rows cannot change a flag and the
+   read stays the same size as the database grows. `dim_stores.csv` and
    `promotions.csv` come from the sim tree. Each row is judged by the
    thresholds in force on its own date (the `revisions` in the rules
    config), the same as in a batch run. A revision dated inside an
@@ -199,8 +207,10 @@ The sim tree must come from the sim's bundled realism fixture: leave
 `tests/test_detect_range.py` (no database) runs detection over the
 committed metrics as a single range and day by day with the rows before
 each day as history, and compares with the committed
-`anomaly_flags.parquet` to the bit. It also shows that a history cut to
-392 days changes the z-score flags in their last bits.
+`anomaly_flags.parquet` to the bit. It also shows that a history cut at
+364 days or anywhere earlier gives the same flags to the bit, and that a
+store opening later gets its z-score from its 15th day and its yoy
+comparison from day 364.
 
 `tests/test_grocery_load_postgres.py` runs against a real Postgres
 (`TEST_DATABASE_URL`, a database named `*_test` or `test_*`). It
@@ -230,7 +240,10 @@ back to the same bits) and checks, reading the tables back with
 - `run-daily` fills every missing date, reads only its own dates from a
   tree that also holds year-ago, later and broken folders, stops at a
   date with no folder and keeps the dates before it, and refuses an
-  empty database.
+  empty database;
+- a daily load reads exactly the 364 days of history before its date;
+- each run records its chain, a load of another chain is refused, and a
+  chain is detected with its own rules.
 
 
 ## Load and detection timings
@@ -243,7 +256,6 @@ bulk load and the array band rules:
 |---|---|---|
 | `load-canonical` (5,848 + 58,421 + 476 rows) | 1.73 s | 0.58 s |
 | `backfill` of the window in one batch (ingest, detect, write) | 3.20 s | 1.74 s |
-| Detection of one day (2025-12-31) with the full history | 0.123 s | 0.089 s |
 | Detection of the whole window in one pass | 0.71 s | 0.39 s |
 | `run-daily` over the last 30 days, one transaction per date | 4.37 s | 3.46 s |
 | Writing one date (8 + 80 rows + flags) | 0.008 s | 0.008 s |
@@ -251,16 +263,24 @@ bulk load and the array band rules:
 A single date is too small for `COPY` to matter; it pays off on
 backfills and canonical loads.
 
-Detection still reads every earlier store row. Cutting the history to
-the two look-backs plus a margin was tried for every day of 2025 and
-2026-01-01 to 2026-01-20: no flag appeared, disappeared or changed
-severity, but `revenue_zscore_28d` values moved by 1 to 323 units in the
-last place on six to eight of those days, for margins of 0 to 182 days.
-pandas computes the rolling window with running sums from the start of
-the series, so the start changes the rounding and no margin fixes it.
-The database would then disagree with the canonical files, so the load
-keeps the full history; with the band rules on arrays that history
-costs well under a tenth of a second a day.
+Detection reads the 364 days before the dates it loads. Each z-score
+window's mean and deviation come from that window's values alone, so
+where the read starts cannot move a bit; a running rolling sum, as
+pandas computes one, carries rounding from the start of the series into
+every later window and would.
+
+Measured on this branch (one run each, local Postgres 16, Python 3.12, a
+2-core machine; `knot-shore` and `reference-8` seed 42 loaded into empty
+databases, then the dbt build):
+
+| Step | reference-8 | knot-shore |
+|---|---|---|
+| `backfill` of 2024-01-01 to 2025-12-31 in one batch | 2.27 s (5,848 store-days) | 5.11 s (16,081 store-days) |
+| `run-daily`, one date, history read bounded | 0.70 s | 0.64 s |
+| `run-daily`, the next 30 dates | 3.38 s | 4.54 s |
+| `dbt build`, full | 7.0 s | 11.1 s |
+| `dbt build`, incremental after 31 new dates / after one | 6.1 s / 6.0 s | 7.6 s / 8.3 s |
+| landing tables / marts / whole database | 8 MB / 9 MB / 25 MB | 21 MB / 22 MB / 51 MB |
 
 ## Marts built on these tables
 
@@ -282,11 +302,14 @@ tests and the query each API endpoint runs):
 
 The incremental marts use `load_id` as their watermark: a build rebuilds
 every date written by a run newer than the newest `load_id` already in
-the mart, so a date loaded again is rebuilt too. The serving marts and
-`exception_list` record the landing load they reflect in
-`source_load_id`; a value below `max(load_id)` of
-`grocery.store_daily_metrics` means the mart is behind the landing
-tables.
+the mart, so a date loaded again is rebuilt too (`exception_list` takes
+its watermark from `marts.mart_builds`, so a load without flags moves
+it). Each build of a serving mart (`dashboard_summary`, `store_summary`,
+`department_summary`, `exception_list`) writes one row to
+`marts.mart_builds`: the landing load it reflects and when it was built.
+A value below `max(load_id)` of `grocery.store_daily_metrics` means the
+mart is behind the landing tables; the one-statement check is in
+[warehouse/README.md](../warehouse/README.md#how-a-reader-knows-a-mart-is-current).
 
 ## Checking a real sim tree by hand
 

@@ -1,8 +1,10 @@
 -- Everything /summary/stores and /summary/stores/{store_id} show, for
--- every store in the store dimension, in rows told apart by section:
+-- every store of the store dimension that has opened by the last date of
+-- the store data, in rows told apart by section:
 --
---   store       one row per store: the dimension, whole-window totals and
---               flag counts (all dates), and the current-year figures
+--   store       one row per store: the dimension, whether it is open on
+--               the last date, whole-window totals and flag counts (all
+--               dates), and the current-year figures
 --   day         one row per date of the store's current year, with the
 --               same day a year earlier (none for 29 February)
 --   department  the current year's department mix, after de-duplication
@@ -11,16 +13,22 @@
 -- The current year is the calendar year of the store's last date. Sums
 -- are exact; averages and ratios are rounded once (macros/rounding.sql).
 -- Rebuilt in full on every run from the daily marts.
+-- Each build records the landing load it reflects in marts.mart_builds.
+{{ config(post_hook="{{ record_mart_build_from_rows() }}") }}
 {#- Null placeholders for the columns a section does not use. -#}
 {%- set no_store_columns -%}
         cast(null as text) as store_name,
-        cast(null as text) as address,
+        cast(null as text) as street,
+        cast(null as text) as subdivision,
         cast(null as text) as city,
         cast(null as text) as zip,
         cast(null as text) as county_fips,
+        cast(null as text) as region,
         cast(null as text) as trade_area_profile,
         cast(null as integer) as sqft,
         cast(null as date) as open_date,
+        cast(null as date) as close_date,
+        cast(null as boolean) as is_open,
         cast(null as double precision) as base_daily_revenue,
         cast(null as date) as window_start,
         cast(null as date) as window_end,
@@ -55,13 +63,16 @@ with stores as (
     select
         store_id,
         store_name,
-        address,
+        street,
+        subdivision,
         city,
         zip_code,
         county_fips,
+        region,
         trade_area_profile,
         square_feet,
         open_date,
+        close_date,
         base_daily_revenue
     from {{ ref('dim_store') }}
 
@@ -195,13 +206,17 @@ store_section as (
         'store' as section,
         stores.store_id,
         stores.store_name,
-        stores.address,
+        stores.street,
+        stores.subdivision,
         stores.city,
         stores.zip_code as zip,
         stores.county_fips,
+        stores.region,
         stores.trade_area_profile,
         stores.square_feet as sqft,
         stores.open_date,
+        stores.close_date,
+        stores.close_date is null or stores.close_date > data_window.window_end as is_open,
         cast(stores.base_daily_revenue as double precision) as base_daily_revenue,
         data_window.window_start,
         data_window.window_end,
@@ -233,7 +248,8 @@ store_section as (
         cast(null as double precision) as severity_score,
         cast(null as text) as severity_level
     from stores
-    cross join data_window
+    -- a store not open yet on the last date has no figures to show
+    inner join data_window on stores.open_date <= data_window.window_end
     left join window_totals on stores.store_id = window_totals.store_id
     left join flag_totals on stores.store_id = flag_totals.store_id
     left join current_years on stores.store_id = current_years.store_id
@@ -315,13 +331,14 @@ flag_section as (
 
 -- The landing load this mart reflects: the oldest of what its inputs were
 -- built from (least ignores an empty input), so an input that was not
--- rebuilt shows as a lower value. See macros/incremental_dates.sql.
+-- rebuilt shows as a lower value. exception_list records its load in
+-- marts.mart_builds. See macros/incremental_dates.sql.
 build_source as (
 
     select least(
         (select max(load_id) from {{ ref('store_day') }}),
         (select max(load_id) from {{ ref('department_day') }}),
-        (select max(source_load_id) from {{ ref('exception_list') }})
+        {{ recorded_load_id('exception_list') }}
     ) as source_load_id
 
 ),
@@ -342,13 +359,17 @@ select
     cast(section as text) as section,
     store_id,
     store_name,
-    address,
+    street,
+    subdivision,
     city,
     zip,
     county_fips,
+    region,
     trade_area_profile,
     sqft,
     open_date,
+    close_date,
+    is_open,
     base_daily_revenue,
     window_start,
     window_end,

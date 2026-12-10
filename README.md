@@ -6,8 +6,8 @@ Two Python pipelines that share config, logging and CI:
 
 - **Grocery pipeline.** Reads the daily CSV output of the
   [Knot Shore simulation engine](https://github.com/Caseykelly87/Knot-shore-grocery-simulation-engine)
-  (8 stores, 10 departments), checks it against a set of data quality
-  rules, builds store-day and department-day parquet files, runs nine
+  for a chain of stores (10 departments each; see [Chains](#chains)),
+  checks it against a set of data quality rules, builds store-day and department-day parquet files, runs nine
   anomaly rules and scores them against the sim's injection log, both on
   the seed the thresholds were fitted on and on a holdout seed. The
   output in `data/processed/canonical/` is the frozen two-year reference
@@ -113,7 +113,13 @@ python -m src.grocery_cli run-daily --sim-output-root /path/to/sim/output   # ev
 
 `backfill --start D --end D` loads a range from a sim tree in one
 transaction, and `pending-dates` prints the dates `run-daily` would
-load. `backfill` and `run-daily` take `--trigger NAME` (or
+load. Each run records in `ops.pipeline_runs.chain_id` the chain its sim
+output names (`load-canonical` records `reference-8`), detects with that
+chain's rules, and is refused if the database already holds another
+chain. History loaded before runs recorded their chain counts as
+`reference-8`, the only chain loaded then; only a database with no
+grocery history takes any chain. Detection reads only the 364 days of store rows before the dates
+it loads, which is all the look-back rules use. `backfill` and `run-daily` take `--trigger NAME` (or
 `KS_RUN_TRIGGER`) and record what started the run in
 `ops.pipeline_runs.trigger`: `cloud-scheduler`, `github-schedule`,
 `manual` or `compose-rehearsal` from the daily job. Rows go in with `COPY`; on the frozen
@@ -144,11 +150,33 @@ python -m src.main
 {root}/daily/{YYYY}/{MM}/{DD}/anomaly_log.csv      read only by the evaluation and threshold scripts
 {root}/dimensions/dim_stores.csv
 {root}/promotions/promotions.csv                   read by detection (gross_margin_band)
+{root}/manifest.json                               chain_id and chain_definition_sha256, read by the database load
 ```
 
 `src/sim_ingest.py` is the only module that knows this layout and the
 CSV format; it yields typed records. `src/sim_transform.py` turns
 records into frames and never touches a file.
+
+### Chains
+
+The simulator generates a chain from a chain file: which stores, their
+profile, size, base revenue and open date, and an optional close date. A
+store has rows on `open_date <= date < close_date` and none outside it.
+`dim_stores.csv` lists every store of the chain, including stores that
+have not opened yet, with `street` (a street name, never a house
+number), `subdivision`, `city`, `zip`, `county_fips` and `region`; a
+chain without a places file leaves city, ZIP and county empty. Two
+chains matter here:
+
+- `reference-8`: the 8 stores the canonical files come from, every one
+  open before 2024.
+- `knot-shore`: the live chain, 20 stores trading on 2024-01-01 and two
+  openings a year from 2024-04-22 (34 stores in its file).
+
+Nothing in the pipeline counts stores or lists their ids. Trade area
+profiles come from `config/profiles/trade_area_profiles.csv`, which the
+warehouse reads too; a new profile is a row there plus its bands in the
+rules config.
 
 ### Data quality rules
 
@@ -161,13 +189,15 @@ names the rule and the file. Earlier outputs are left as they were.
 | `row_count_matches_source` | Each daily CSV, found by an independent recursive search, has as many data lines as rows were loaded from it. Catches files in folders the walker skips and rows the parser drops. |
 | `date_matches_folder` | Every row's `date_key` equals the date of its `daily/YYYY/MM/DD` folder, and the folder is a real date. |
 | `unique_store_day` | A `(date, store_id)` appears once in the store summaries. |
-| `no_date_gaps` | Every store in `dim_stores` has a row on every date from the earliest to the latest date in the tree. |
+| `store_days_follow_open_dates` | Over the input's dates, every store in `dim_stores` has a row on each date it is open and none before its `open_date` or from its `close_date` on. |
 | `department_store_days_match_summary` | The store-days in the department files equal those in the store summaries: no store-day without department rows, no department rows without a store row. |
 | `non_negative_sales_and_counts` | Store sales and transactions, and department transactions and units, are present and not negative. |
 
 Parsing also enforces the required columns, typed cells, a field count
-equal to the header's on every data row, and that every `store_id`
-exists in `dim_stores`.
+equal to the header's on every data row, that every `store_id` exists in
+`dim_stores`, that every store has a valid open date and closes, if at
+all, after it, and that the manifest's chain fields have the sim's
+shape.
 
 Two things are deliberately not rejected, because the sim injects them
 and detection is measured on finding them: repeated department rows and
@@ -180,8 +210,8 @@ small department below zero).
 ### Outputs
 
 The committed files in `data/processed/canonical/` are built from the
-sim engine's default backfill (seed 42, 2024-01-01 to 2025-12-31,
-bundled realism fixture).
+sim engine's default backfill of the `reference-8` chain (seed 42,
+2024-01-01 to 2025-12-31, bundled realism fixture).
 
 | File | Grain | Rows |
 |---|---|---:|
@@ -200,8 +230,14 @@ exact duplicate rows are dropped.
 
 ### Detection rules
 
-Thresholds live in `config/detection_rules.yaml`; the loader rejects a
-missing rule, a missing threshold key or an unknown store profile.
+Thresholds live in `config/detection_rules.yaml`, fitted on the
+reference chain; the loader rejects a missing rule, a missing threshold
+key or an unknown store profile. A chain with a fit of its own keeps it
+in `config/chains/<chain>/detection_rules.yaml` (the same rules and
+shape, other values), and a load whose sim output names that chain uses
+it. `knot-shore` has one; its fit, clean-day flag rates and holdout are
+in [config/chains/knot-shore/fit_report.md](config/chains/knot-shore/fit_report.md).
+The table below is the reference chain's.
 
 | Rule | Fires when | Band |
 |---|---|---|
@@ -209,8 +245,8 @@ missing rule, a missing threshold key or an unknown store profile.
 | `labor_pct_band` | labor cost % is outside the profile band | 0.1106 ± 0.0085, 0.1211 ± 0.0091, 0.1260 ± 0.0108 |
 | `avg_ticket_band` | average basket is outside the profile band | $38.97 ± 7.0%, $28.71 ± 7.3%, $32.74 ± 7.5% |
 | `transactions_band` | transactions / (base revenue / profile ticket center) is outside the band | [0.761, 1.602] |
-| `yoy_comp` | sales / sales on the same weekday 364 days earlier is outside the band | [0.876, 1.245] |
-| `revenue_zscore_28d` | sales are this many standard deviations from the store's previous 28 days | 2.43 |
+| `yoy_comp` | a store's sales / the same store's sales on the same weekday 364 days earlier is outside the band (per store, so an opening is never growth here; the dashboard's chain yoy includes new stores, see warehouse/README.md) | [0.876, 1.245] |
+| `revenue_zscore_28d` | sales are this many standard deviations from the mean of the store's previous 28 rows (each window's mean and deviation from that window alone) | 2.43 |
 | `department_coverage` | a store-day does not have exactly 10 department rows, or repeats a department | |
 | `gross_margin_band` | any department's gross margin is outside its band: promoted rows (department on promotion that day) vs regular rows | promoted [-0.111, 0.591], regular [0.262, 0.548] |
 | `department_reconciliation` | department sales do not sum to the store total | within $1 |
@@ -219,6 +255,11 @@ Profile bands are listed suburban-family, urban-dense, value-market.
 The first six read store-day metrics; the last three read the
 department grain and emit one flag per store-day. The band rules carry
 no day-of-week or seasonal adjustment.
+
+A store that opens part-way through is judged by every band from its
+first day: the bands are per profile or scaled by the store's own base
+revenue. `revenue_zscore_28d` starts on its 15th day (14 prior rows) and
+`yoy_comp` on day 364, when a row 364 days back exists.
 
 ### How the thresholds were set
 

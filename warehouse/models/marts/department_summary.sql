@@ -4,7 +4,7 @@
 --   window  one row per department over all its rows: totals, store and
 --           day counts, sales-weighted margin, average daily sales, share
 --           of all departments, duplicates dropped, the all-department
---           data window and the dimension's store count
+--           data window and the number of stores that traded in it
 --   period  recent, pop and yoy per department, from the all-department
 --           data window (macros/comparison_periods.sql)
 --   store   one row per department and store with a row, ranked by sales
@@ -17,6 +17,8 @@
 -- earlier reader of this mart selects (period_grain, period_end,
 -- department_id, net_sales, transactions, units_sold,
 -- gross_margin_dollars, store_count, exact_duplicate_rows_dropped).
+-- Each build records the landing load it reflects in marts.mart_builds.
+{{ config(post_hook="{{ record_mart_build_from_rows() }}") }}
 {%- set no_window_columns -%}
         cast(null as bigint) as units_sold,
         cast(null as integer) as store_count,
@@ -115,7 +117,9 @@ window_section as (
             as exact_duplicate_rows_dropped,
         data_window.window_start as data_start,
         data_window.window_end as data_end,
-        cast((select count(*) from stores) as integer) as total_stores
+        -- stores that traded in the window, not stores yet to open
+        cast((select count(distinct store_id) from department_days) as integer)
+            as total_stores
     from by_department
     cross join data_window
 

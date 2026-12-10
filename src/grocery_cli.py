@@ -67,9 +67,10 @@ from src.db import (
     error_text,
     sqlstate,
 )
-from src.detect_rules import load_rules_config
+from src.detect_rules import load_rules_config, rules_path_for_chain
 from src.exceptions import DatabaseLoadError, DetectionError, SimIngestError
 from src.grocery_load import (
+    CANONICAL_CHAIN_ID,
     LoadCounts,
     RunInProgressError,
     check_trigger,
@@ -81,11 +82,10 @@ from src.grocery_load import (
     start_run,
 )
 from src.observability import configure_logging
-from src.sim_ingest import date_range
+from src.sim_ingest import date_range, load_chain_identity
 
 BUSINESS_TIMEZONE = ZoneInfo("America/Chicago")
 REPO_ROOT = Path(__file__).resolve().parent.parent
-DEFAULT_RULES_PATH = REPO_ROOT / "config" / "detection_rules.yaml"
 DEFAULT_CANONICAL_DIR = REPO_ROOT / "data" / "processed" / "canonical"
 MACRO_TIMEOUT_SECONDS = 900
 # What started a run, when --trigger is absent or blank.
@@ -125,6 +125,7 @@ class WorkResult:
     counts: LoadCounts = field(default_factory=LoadCounts)
     detail: str | None = None
     error: Exception | None = None
+    chain_id: str | None = None
 
 
 def pending_dates(engine: Engine, through: date) -> list[date]:
@@ -154,6 +155,16 @@ def resolve_trigger(argument: str | None) -> str | None:
     """
     value = (argument or "").strip() or os.environ.get(TRIGGER_ENV_VAR, "").strip()
     return check_trigger(value or None)
+
+
+def _chain_rules(sim_output_root: Path, rules_path: Path | None) -> tuple[str | None, dict]:
+    """The chain the sim tree was generated for, and the rules to judge
+    it by: ``rules_path`` when given, else the chain's own rules file if
+    it has one (:func:`src.detect_rules.rules_path_for_chain`)."""
+    chain_id = load_chain_identity(sim_output_root).chain_id
+    path = rules_path or rules_path_for_chain(chain_id)
+    log.info("detection_rules", chain_id=chain_id, rules_path=str(path))
+    return chain_id, load_rules_config(path)
 
 
 def run_macro_refresh() -> str:
@@ -217,12 +228,12 @@ def _run(
         finish_run(
             engine, run_id, status=status, date_from=result.date_from,
             date_to=result.date_to, counts=result.counts, macro_status=macro_status,
-            detail=detail,
+            detail=detail, chain_id=result.chain_id,
         )
     counts = result.counts
     log.info(
         "run_finished", run_id=run_id, status=status, macro_status=macro_status,
-        trigger=trigger,
+        trigger=trigger, chain_id=result.chain_id,
         business_date_from=result.date_from.isoformat() if result.date_from else None,
         business_date_to=result.date_to.isoformat() if result.date_to else None,
         rows_store=counts.store, rows_department=counts.department, rows_flags=counts.flags,
@@ -244,7 +255,7 @@ def _close_interrupted_run(
         finish_run(
             engine, run_id, status="failed", date_from=result.date_from,
             date_to=result.date_to, counts=result.counts, macro_status="skipped",
-            detail=detail,
+            detail=detail, chain_id=result.chain_id,
         )
     except Exception as close_exc:  # noqa: BLE001 - the original error is what matters
         log.error("run_close_failed", run_id=run_id, error_type=type(close_exc).__name__)
@@ -255,7 +266,7 @@ def run_daily(
     sim_output_root: Path,
     through: date,
     *,
-    rules_path: Path = DEFAULT_RULES_PATH,
+    rules_path: Path | None = None,
     with_macro: bool = False,
     macro_runner: Callable[[], str] = run_macro_refresh,
     trigger: str | None = None,
@@ -265,14 +276,16 @@ def run_daily(
     before the failure stay loaded and are recorded in the run row."""
 
     def work(run_id: int, result: WorkResult) -> None:
-        rules = load_rules_config(rules_path)
         dates = pending_dates(engine, through)
         if not dates:
             result.detail = f"up to date through {through.isoformat()}"
             return
+        result.chain_id, rules = _chain_rules(sim_output_root, rules_path)
         for d in dates:
             try:
-                result.counts += load_sim_range(engine, run_id, sim_output_root, d, d, rules)
+                result.counts += load_sim_range(
+                    engine, run_id, sim_output_root, d, d, rules, chain_id=result.chain_id,
+                )
             except LOAD_ERRORS as exc:
                 result.detail = f"stopped at {d.isoformat()}"
                 result.error = exc
@@ -291,7 +304,7 @@ def backfill(
     start: date,
     end: date,
     *,
-    rules_path: Path = DEFAULT_RULES_PATH,
+    rules_path: Path | None = None,
     with_macro: bool = False,
     macro_runner: Callable[[], str] = run_macro_refresh,
     trigger: str | None = None,
@@ -299,8 +312,10 @@ def backfill(
     """Load ``start..end`` from a sim output tree in one transaction."""
 
     def work(run_id: int, result: WorkResult) -> None:
-        rules = load_rules_config(rules_path)
-        result.counts = load_sim_range(engine, run_id, sim_output_root, start, end, rules)
+        result.chain_id, rules = _chain_rules(sim_output_root, rules_path)
+        result.counts = load_sim_range(
+            engine, run_id, sim_output_root, start, end, rules, chain_id=result.chain_id,
+        )
         result.date_from, result.date_to = start, end
 
     return _run(
@@ -318,6 +333,7 @@ def load_canonical_files(
     """Load the committed canonical files in one transaction."""
 
     def work(run_id: int, result: WorkResult) -> None:
+        result.chain_id = CANONICAL_CHAIN_ID
         result.date_from, result.date_to, result.counts = load_canonical(
             engine, run_id, canonical_dir,
         )
@@ -343,8 +359,12 @@ def build_parser() -> argparse.ArgumentParser:
 
     def add_rules(p: argparse.ArgumentParser) -> None:
         p.add_argument(
-            "--rules-path", type=Path, default=DEFAULT_RULES_PATH,
-            help="Detection rules YAML (default: config/detection_rules.yaml).",
+            "--rules-path", type=Path, default=None,
+            help=(
+                "Detection rules YAML (default: the chain's own, "
+                "config/chains/<chain>/detection_rules.yaml, when the sim "
+                "output names a chain that has one; else config/detection_rules.yaml)."
+            ),
         )
 
     def add_trigger(p: argparse.ArgumentParser) -> None:

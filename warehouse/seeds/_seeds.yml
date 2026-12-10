@@ -23,3 +23,21 @@ seeds:
                 values: [scored, unscored]
       - name: target_anomaly_types
         description: Space-separated injected anomaly types a scored rule is judged on.
+
+  - name: trade_area_profiles
+    description: >
+      The trade area profiles a store may have, and the order the dashboard
+      lists them in. The file is config/profiles/trade_area_profiles.csv
+      (a seed path in dbt_project.yml), the same file the pipeline's
+      Python reads, so both check stores against one list.
+    config:
+      column_types:
+        trade_area_profile: text
+        display_order: integer
+    columns:
+      - name: trade_area_profile
+        description: Profile name, as in dim_stores.trade_area_profile.
+        data_tests: [unique, not_null]
+      - name: display_order
+        description: Position of the profile's trade area on the dashboard.
+        data_tests: [unique, not_null]

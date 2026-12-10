@@ -19,7 +19,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 
 import pandas as pd
@@ -143,12 +143,141 @@ def test_dim_stores_and_promotions_are_landed(engine, window_tree):
     backfill(engine, window_tree, date(2024, 1, 1), date(2024, 1, 3), macro_runner=_no_macro)
     with engine.connect() as conn:
         stores = conn.execute(text(
-            "SELECT store_id, zip, county_fips, open_date FROM grocery.dim_stores ORDER BY 1"
+            "SELECT store_id, street, subdivision, zip, county_fips, open_date, close_date, "
+            "region FROM grocery.dim_stores ORDER BY 1"
         )).fetchall()
-    assert len(stores) == 8
-    assert stores[0] == (1, "63122", "29189", date(2009, 4, 15))
+    assert len(stores) == len(pd.read_csv(canonical_tree.DIM_STORES_CSV))
+    assert stores[0] == (
+        1, "Manchester Rd", "Kirkwood", "63122", "29189", date(2009, 4, 15), None,
+        "St. Louis County West",
+    )
     promos = pd.read_csv(canonical_tree.PROMOTIONS)
     assert _scalar(engine, "SELECT count(*) FROM grocery.promotions") == len(promos)
+
+
+def _chain_ids(engine) -> list[str | None]:
+    with engine.connect() as conn:
+        return list(conn.execute(text(
+            "SELECT chain_id FROM ops.pipeline_runs ORDER BY run_id"
+        )).scalars())
+
+
+def test_each_run_records_the_chain_its_input_was_generated_for(engine, tmp_path):
+    named = write_tree(tmp_path / "named", [date(2024, 1, 1)], chain_id="reference-8")
+    unnamed = write_tree(tmp_path / "unnamed", [date(2024, 1, 2)])
+    backfill(engine, named, date(2024, 1, 1), date(2024, 1, 1), macro_runner=_no_macro)
+    run_daily(engine, unnamed, date(2024, 1, 2), macro_runner=_no_macro)
+    assert _chain_ids(engine) == ["reference-8", None]
+
+
+def test_the_canonical_files_are_recorded_as_the_reference_chain(engine):
+    load_canonical_files(engine, macro_runner=_no_macro)
+    assert _chain_ids(engine) == ["reference-8"]
+
+
+@pytest.mark.parametrize("chain_id, rules_file", [
+    ("knot-shore", "config/chains/knot-shore/detection_rules.yaml"),
+    ("reference-8", "config/detection_rules.yaml"),
+    (None, "config/detection_rules.yaml"),
+])
+def test_a_load_judges_a_chain_by_its_own_rules(
+    engine, tmp_path, monkeypatch, chain_id, rules_file,
+):
+    from src import grocery_cli
+
+    read: list[Path] = []
+    real = grocery_cli.load_rules_config
+    monkeypatch.setattr(
+        grocery_cli, "load_rules_config", lambda path: read.append(Path(path)) or real(path),
+    )
+    tree = write_tree(tmp_path / "t", [date(2024, 1, 1)], chain_id=chain_id)
+    assert backfill(
+        engine, tree, date(2024, 1, 1), date(2024, 1, 1), macro_runner=_no_macro,
+    ).status == "succeeded"
+    assert read == [canonical_tree.REPO_ROOT / rules_file]
+
+
+def test_a_load_of_another_chain_is_refused_and_writes_nothing(engine, tmp_path):
+    """Two chains' stores in one database would mix their histories."""
+    backfill(
+        engine, write_tree(tmp_path / "a", [date(2024, 1, 1)], chain_id="reference-8"),
+        date(2024, 1, 1), date(2024, 1, 1), macro_runner=_no_macro,
+    )
+    other = write_tree(tmp_path / "b", [date(2024, 1, 2)], chain_id="knot-shore")
+    outcome = run_daily(engine, other, date(2024, 1, 2), macro_runner=_no_macro)
+    assert outcome.status == "failed"
+    assert "another chain" in outcome.detail
+    assert "knot-shore" in outcome.detail and "reference-8" in outcome.detail
+    assert _chain_ids(engine) == ["reference-8", "knot-shore"]
+    assert _scalar(engine, "SELECT max(date) FROM grocery.store_daily_metrics") == date(2024, 1, 1)
+
+
+def _store_rows(engine) -> int:
+    return _scalar(engine, "SELECT count(*) FROM grocery.store_daily_metrics")
+
+
+def test_history_with_no_recorded_chain_is_the_reference_chain(engine, tmp_path):
+    """The reviewer's case: a database loaded before runs recorded their
+    chain (canonical files, then daily reference runs) is migrated, and
+    the knot-shore output is loaded onto it by hand. Its history is the
+    reference chain, so the load is refused, naming both chains, and
+    writes nothing."""
+    load_canonical_files(engine, macro_runner=_no_macro)
+    with engine.begin() as conn:
+        conn.execute(text("UPDATE ops.pipeline_runs SET chain_id = NULL"))
+    before = _store_rows(engine)
+
+    knot_shore = write_tree(tmp_path / "ks", [date(2026, 1, 1)], chain_id="knot-shore")
+    outcome = run_daily(engine, knot_shore, date(2026, 1, 1), macro_runner=_no_macro)
+
+    assert outcome.status == "failed"
+    assert "knot-shore" in outcome.detail and "reference-8" in outcome.detail
+    assert _store_rows(engine) == before
+    assert _scalar(engine, "SELECT max(date) FROM grocery.store_daily_metrics") \
+        == date(2025, 12, 31)
+
+
+def test_the_reference_chain_still_loads_onto_history_with_no_recorded_chain(
+    engine, tmp_path,
+):
+    unnamed = write_tree(tmp_path / "old", [date(2024, 1, 1)])
+    backfill(engine, unnamed, date(2024, 1, 1), date(2024, 1, 1), macro_runner=_no_macro)
+    named = write_tree(tmp_path / "new", [date(2024, 1, 2)], chain_id="reference-8")
+    outcome = run_daily(engine, named, date(2024, 1, 2), macro_runner=_no_macro)
+    assert outcome.status == "succeeded"
+    assert _chain_ids(engine) == [None, "reference-8"]
+
+
+def test_a_database_with_no_grocery_history_takes_any_chain(engine, tmp_path):
+    tree = write_tree(tmp_path / "ks", [date(2024, 1, 1)], chain_id="knot-shore")
+    outcome = backfill(engine, tree, date(2024, 1, 1), date(2024, 1, 1), macro_runner=_no_macro)
+    assert outcome.status == "succeeded"
+    assert _chain_ids(engine) == ["knot-shore"]
+
+
+def test_a_first_load_that_failed_part_way_still_names_the_chain(engine, tmp_path):
+    """run-daily keeps the dates it committed before a failure, so its
+    chain is the database's even though the run failed; a later run of
+    the same chain carries on, another chain is refused."""
+    backfill(
+        engine, write_tree(tmp_path / "seed", [date(2024, 1, 1)], chain_id="knot-shore"),
+        date(2024, 1, 1), date(2024, 1, 1), macro_runner=_no_macro,
+    )
+    # 2024-01-02 loads, 2024-01-03 has no folder: the run fails part-way.
+    partial = write_tree(tmp_path / "partial", [date(2024, 1, 2)], chain_id="knot-shore")
+    first = run_daily(engine, partial, date(2024, 1, 3), macro_runner=_no_macro)
+    assert first.status == "failed" and first.date_to == date(2024, 1, 2)
+    # Leave the failed run as the only one that names a chain.
+    with engine.begin() as conn:
+        conn.execute(text("UPDATE ops.pipeline_runs SET chain_id = NULL WHERE run_id = 1"))
+
+    same = write_tree(tmp_path / "same", [date(2024, 1, 3)], chain_id="knot-shore")
+    assert run_daily(engine, same, date(2024, 1, 3), macro_runner=_no_macro).status \
+        == "succeeded"
+    other = write_tree(tmp_path / "other", [date(2024, 1, 4)], chain_id="reference-8")
+    refused = run_daily(engine, other, date(2024, 1, 4), macro_runner=_no_macro)
+    assert refused.status == "failed"
+    assert "knot-shore" in refused.detail and "reference-8" in refused.detail
 
 
 def _promotion_writes(engine) -> list[str]:
@@ -319,6 +448,27 @@ def test_daily_runs_after_a_year_match_the_batch_through_both_lookbacks(engine, 
     assert _scalar(
         engine, "SELECT count(DISTINCT load_id) FROM grocery.store_daily_metrics"
     ) == 2
+
+
+def test_a_daily_load_reads_only_the_364_days_before_it(engine, window_tree, monkeypatch):
+    """The history read stays the same size however long the database's
+    history grows: older rows cannot change a flag."""
+    backfill(engine, window_tree, WINDOW_START, date(2025, 3, 1), macro_runner=_no_macro)
+    seen: list[pd.DataFrame] = []
+    real = grocery_load.read_store_rows
+
+    def spy(conn, before, since=None):
+        rows = real(conn, before, since)
+        seen.append(rows)
+        return rows
+
+    monkeypatch.setattr(grocery_load, "read_store_rows", spy)
+    outcome = run_daily(engine, window_tree, date(2025, 3, 2), macro_runner=_no_macro)
+    assert outcome.status == "succeeded"
+    (history,) = seen
+    assert min(history["date"]) == date(2025, 3, 2) - timedelta(days=364)
+    assert max(history["date"]) == date(2025, 3, 1)
+    assert_database_equals_canonical(engine, WINDOW_START, date(2025, 3, 2))
 
 
 @pytest.mark.skipif(

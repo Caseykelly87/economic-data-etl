@@ -165,3 +165,27 @@ def test_the_window_needs_rows():
         derive_thresholds.derive(
             metrics, dept, dim, set(), RULES, NO_PROMOS, start=date(2030, 1, 1),
         )
+
+
+def test_ratio_bands_are_also_reported_per_profile_for_comparison():
+    """The rules use one chain-wide band for the revenue, transactions and
+    yoy ratios; the fit also reports each profile's own band, so a fit
+    report can show what per-profile ratio bands would be."""
+    metrics_a, dept_a, dim_a = _inputs(_alternating(950.0, 1200.0))
+    metrics_b, dept_b, dim_b = _inputs(_alternating(800.0, 1000.0))
+    for frame in (metrics_b, dept_b, dim_b):
+        frame["store_id"] = 2
+    dim_b["trade_area_profile"] = "urban-dense"
+    metrics = pd.concat([metrics_a, metrics_b], ignore_index=True)
+    dept = pd.concat([dept_a, dept_b], ignore_index=True)
+    dim = pd.concat([dim_a, dim_b], ignore_index=True)
+    out = derive_thresholds.derive(metrics, dept, dim, set(), RULES, NO_PROMOS, tail=0.0)
+
+    assert out["revenue_band"]["ratio_lower"] == pytest.approx(0.80)
+    assert out["revenue_band"]["ratio_upper"] == pytest.approx(1.20)
+    by_profile = out["ratio_bands_by_profile"]
+    assert by_profile["revenue_band"]["suburban-family"]["ratio_lower"] == pytest.approx(0.95)
+    assert by_profile["revenue_band"]["urban-dense"]["ratio_upper"] == pytest.approx(1.00)
+    assert by_profile["revenue_band"]["urban-dense"]["store_days"] == DAYS
+    assert set(by_profile["transactions_band"]) == {"suburban-family", "urban-dense"}
+    assert set(by_profile["yoy_comp"]) == {"suburban-family", "urban-dense"}

@@ -70,8 +70,14 @@ schema name as it is:
 
 | Schema | Holds |
 |---|---|
-| `grocery_staging` | staging views and the `detection_rule_groups` seed |
-| `marts` | mart tables |
+| `grocery_staging` | staging views and the `detection_rule_groups` and `trade_area_profiles` seeds |
+| `marts` | mart tables, and `mart_builds` (one row per serving mart's last build) |
+
+The `trade_area_profiles` seed is `config/profiles/trade_area_profiles.csv`
+(a second seed path in `dbt_project.yml`), the file the pipeline reads
+for its known profiles, so staging checks each store's profile against
+the same list and the dashboard orders trade areas by its
+`display_order`.
 
 ## Lineage
 
@@ -122,9 +128,19 @@ Rebuilt in full on every run from the daily marts.
 | Mart | Sections | Read by |
 |---|---|---|
 | `dashboard_summary` | `window`, `period` (recent, pop, yoy), `day`, `store`, `trade_area` | `GET /summary/dashboard` |
-| `store_summary` | `store`, `day` (current year with the year before), `department`, `flag` | `GET /summary/stores`, `GET /summary/stores/{store_id}` |
+| `store_summary` | `store`, `day` (current year with the year before), `department`, `flag`; stores that have opened by the last date only | `GET /summary/stores`, `GET /summary/stores/{store_id}` |
 | `department_summary` (`period_grain`) | `window`, `period`, `store`, `day` | `GET /summary/departments`, `GET /summary/departments/{department_id}` |
 | `exception_list` with `dim_store` | | `GET /summary/exceptions` |
+
+Stores that open and close: a store trades on `open_date <= date <
+close_date`. Trade area rows count the profile's stores open on the
+window's last day (`store_count`) and give sales per store as each day's
+sales shared among the stores open that day, summed
+(`avg_sales_per_store`); `department_summary.total_stores` counts the
+stores that traded in the window; the window and period rows of
+`dashboard_summary` count store-days (`store_days`), the denominator of a
+flag rate. With the same stores open every day these equal plain counts
+and averages.
 
 Arithmetic: sums are exact decimals; every average and ratio is rounded
 once, money to 2 decimals and ratios to 6, half away from zero
@@ -132,6 +148,13 @@ once, money to 2 decimals and ratios to 6, half away from zero
 tables. Margins are weighted by sales (margin dollars over net sales).
 Department figures are after de-duplication. The recent, prior and
 year-earlier periods follow the rule in `macros/comparison_periods.sql`.
+The period rows are chain totals over every store that traded in each
+period, so a store opened since the earlier period counts as growth in
+the period-over-period and year-over-year comparison; they are not
+same-store figures. `store_days` on each period row shows how much of the
+change is store count. The detection rule `yoy_comp` is different: it
+compares each store with itself 364 days earlier, so an opening never
+looks like growth there.
 
 The query each endpoint runs:
 
@@ -164,8 +187,9 @@ lateral page).
 
 ### Analysis marts (tables)
 
-- `dim_store`, and `dim_fiscal_date` with the sim's 4-4-5 fiscal calendar
-  over the loaded window
+- `dim_store` (every store of the chain, also stores not open yet, with
+  `open_date` and `close_date`), and `dim_fiscal_date` with the sim's
+  4-4-5 fiscal calendar over the loaded window
 - `fct_department_margin_by_fiscal_period`: chain-wide net sales and
   sales-weighted gross margin per fiscal period and department
 - `fct_anomaly_summary`: flags per rule, store and month, split by
@@ -205,24 +229,34 @@ rebuild cannot drift from the daily marts; an incremental one could.
 
 ## How a reader knows a mart is current
 
-Every serving mart, and `exception_list`, carries `source_load_id` on
-every row: the landing load it reflects. A daily mart's landing load is
+Each serving mart's build writes one row to `marts.mart_builds`
+(`mart_name`, `source_load_id`, `built_at`): the landing load the mart
+reflects and when it was built. A daily mart's landing load is
 `max(load_id)` of the store landing rows when it read them; a serving
 mart takes the lowest of its inputs'. Every load, a new business date or
 an old date loaded again, writes store rows under a new, higher run id,
 so a mart is current exactly when
 
 ```sql
-select (select max(source_load_id) from marts.dashboard_summary)
-     = (select max(load_id) from grocery.store_daily_metrics);
+select builds.source_load_id is not distinct from landing.load_id as current,
+       builds.built_at
+from (select max(load_id) as load_id from grocery.store_daily_metrics) as landing
+left join marts.mart_builds as builds on builds.mart_name = 'dashboard_summary';
 ```
 
-holds (the same for each mart). This catches the case a date check
-misses: a build that rebuilds `store_day` and then stops, for example on
-a failing test, leaves the serving marts downstream of it with old
-figures and an old `source_load_id`. `tests/test_warehouse_build_postgres.py`
-reproduces that build. `exception_list` stamps the value on every row
-after each build, so a load that brought no flags still moves it.
+returns true (the same for `store_summary`, `department_summary` and
+`exception_list`). A mart with no row has never been built by this
+version and is not current. This catches the case a date check misses: a
+build that rebuilds `store_day` and then stops, for example on a failing
+test, leaves the serving marts downstream of it with old figures and an
+old row. `tests/test_warehouse_build_postgres.py` reproduces that build.
+
+The record is one row per mart, so writing it costs the same however
+large the mart is. `exception_list` is incremental: a build deletes and
+inserts only the dates it rebuilds, and its row in `mart_builds` is also
+its watermark, so a load that brought no flags still moves it. The three
+table marts also keep `source_load_id` on their rows (they are rebuilt
+in full anyway); it always equals their `mart_builds` row.
 
 ## Why the serving marts hold finished figures
 
@@ -242,10 +276,12 @@ Generic tests (`unique`, `not_null`, `relationships`,
 `accepted_values`, and in `tests/generic/` `unique_combination` for
 multi-column keys and `at_least` for open-ended keys such as department
 ids) are declared next to each model in the `_*.yml` files, along with
-contract constraints. Two pytest tests in the repository's `tests/`
-(`test_warehouse_build_postgres.py`, run when `KS_DBT_PYTHON` names this
-environment's python and `TEST_DATABASE_URL` a throwaway database) run
-real builds and check `source_load_id`. Twelve singular tests in
+contract constraints. The pytest tests in the repository's
+`tests/test_warehouse_build_postgres.py` (run when `KS_DBT_PYTHON` names
+this environment's python and `TEST_DATABASE_URL` a throwaway database)
+run real builds and check `marts.mart_builds`, that an incremental build
+leaves unchanged dates' rows untouched, and the figures when stores open
+part-way through. Twelve singular tests in
 `tests/` here state business rules; each returns the rows that break the
 rule:
 
@@ -258,8 +294,8 @@ rule:
 | `assert_comparison_periods_follow_the_rule` | The period macro gives the expected periods on nine worked windows |
 | `assert_department_summary_rows_add_up_to_the_window` | Each department's day and store rows add up to its window row; window revenue shares add up to 1 |
 | `assert_department_sales_reconcile_to_store_sales` | Department net sales add up to the store's net sales on every store-day, within $1, except store-days flagged `department_reconciliation` |
-| `assert_no_missing_store_days` | Every store has a row on every day of the loaded window |
-| `assert_store_sales_match_canonical_totals` | Net sales are $225,516,853.87 in 2024 and $231,189,103.51 in 2025 (`vars` in `dbt_project.yml`); later years are not checked |
+| `assert_store_days_follow_open_dates` | Every store has a row on each day of the loaded window it is open (`open_date <= date < close_date`) and none on any other day |
+| `assert_store_sales_match_canonical_totals` | Net sales per year equal the published totals of the chain the database holds (the chain its latest successful load recorded in `ops.pipeline_runs`; `vars` in `dbt_project.yml`): reference-8 $225,516,853.87 in 2024 and $231,189,103.51 in 2025, knot-shore $618,967,711.72 and $698,278,530.44; later years and unlisted chains are not checked |
 | `assert_margin_mart_keeps_all_department_sales` | The fiscal period roll-up neither drops nor double counts department sales |
 | `assert_department_margin_gap_is_confined_to_reconciliation_breaks` | The gap between `store_day`'s and the margin mart's net sales equals the department-versus-store differences on the flagged store-days, and nothing else |
 | `assert_trailing_28d_average_matches_its_window` | The trailing 28-day average equals a direct mean over the day and the 27 days before it, for every store on four probe days taken from the data; fails if the probes do not resolve |

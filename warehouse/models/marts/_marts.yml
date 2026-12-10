@@ -14,27 +14,36 @@ models:
       - name: store_name
         data_type: text
         description: Display name.
-      - name: address
+      - name: street
         data_type: text
-        description: Street address.
+        description: Street name, without a house number.
+      - name: subdivision
+        data_type: text
+        description: Subdivision or neighbourhood.
       - name: city
         data_type: text
-        description: City.
+        description: City; empty for a chain without places.
       - name: zip_code
         data_type: text
-        description: Five-digit ZIP code, as text.
+        description: Five-digit ZIP code, as text; empty for a chain without places.
       - name: county_fips
         data_type: text
-        description: Five-digit county FIPS code, as text.
+        description: Five-digit county FIPS code, as text; empty for a chain without places.
+      - name: region
+        data_type: text
+        description: The chain's region for the store, or empty.
       - name: trade_area_profile
         data_type: text
-        description: suburban-family, urban-dense or value-market.
+        description: One of the profiles in the trade_area_profiles seed.
       - name: square_feet
         data_type: integer
         description: Sales floor area.
       - name: open_date
         data_type: date
-        description: Date the store opened.
+        description: First day the store trades.
+      - name: close_date
+        data_type: date
+        description: First day the store no longer trades; empty while it trades.
       - name: base_daily_revenue
         data_type: numeric(14, 2)
         description: The sim's baseline daily net sales for the store, dollars.
@@ -395,13 +404,4 @@ models:
       - name: load_id
         data_type: bigint
         description: The pipeline run that wrote the landed flag.
-        constraints: [{type: not_null}]
-      - name: source_load_id
-        data_type: bigint
-        description: >
-          The landing load the table reflects, the same on every row:
-          max(load_id) of grocery.store_daily_metrics when the last build
-          read the landing tables. Also the incremental watermark, so a
-          load with no flags still moves it. Below the landing tables'
-          current max(load_id) means the table is behind.
         constraints: [{type: not_null}]

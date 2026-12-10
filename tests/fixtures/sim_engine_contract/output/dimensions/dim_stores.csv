@@ -1,9 +1,9 @@
-store_id,store_name,address,city,zip,county_fips,trade_area_profile,sqft,open_date,base_daily_revenue
-1,Knot Shore - Kirkwood,10250 Manchester Rd,Kirkwood,63122,29189,suburban-family,45000,2009-04-15,95000.0
-2,Knot Shore - Chesterfield,18180 Chesterfield Airport Rd,Chesterfield,63017,29189,suburban-family,52000,2011-08-22,110000.0
-3,Knot Shore - Oakville,5740 Telegraph Rd,Oakville,63129,29189,suburban-family,42000,2013-03-10,85000.0
-4,Knot Shore - Central West End,4340 Lindell Blvd,St. Louis,63108,29510,urban-dense,28000,2007-11-05,68000.0
-5,Knot Shore - Soulard,1701 S 7th St,St. Louis,63104,29510,urban-dense,25000,2010-06-18,58000.0
-6,Knot Shore - Tower Grove,3200 S Grand Blvd,St. Louis,63110,29510,urban-dense,26000,2012-09-28,62000.0
-7,Knot Shore - North County,8200 W Florissant Ave,Jennings,63136,29189,value-market,35000,2015-02-14,55000.0
-8,Knot Shore - South City,4140 Gravois Ave,St. Louis,63116,29510,value-market,32000,2016-07-01,52000.0
+store_id,store_name,street,subdivision,city,zip,county_fips,trade_area_profile,sqft,open_date,base_daily_revenue,close_date,region
+1,Knot Shore - Kirkwood,Manchester Rd,Kirkwood,Kirkwood,63122,29189,suburban-family,45000,2009-04-15,95000.0,,St. Louis County West
+2,Knot Shore - Chesterfield,Chesterfield Airport Rd,Chesterfield Valley,Chesterfield,63017,29189,suburban-family,52000,2011-08-22,110000.0,,St. Louis County West
+3,Knot Shore - Oakville,Telegraph Rd,Oakville,Oakville,63129,29189,suburban-family,42000,2013-03-10,85000.0,,St. Louis County South
+4,Knot Shore - Central West End,Lindell Blvd,Central West End,St. Louis,63108,29510,urban-dense,28000,2007-11-05,68000.0,,St. Louis City
+5,Knot Shore - Soulard,S 7th St,Soulard,St. Louis,63104,29510,urban-dense,25000,2010-06-18,58000.0,,St. Louis City
+6,Knot Shore - Tower Grove,S Grand Blvd,Tower Grove,St. Louis,63110,29510,urban-dense,26000,2012-09-28,62000.0,,St. Louis City
+7,Knot Shore - North County,W Florissant Ave,Jennings,Jennings,63136,29189,value-market,35000,2015-02-14,55000.0,,St. Louis County North
+8,Knot Shore - South City,Gravois Ave,Dutchtown,St. Louis,63116,29510,value-market,32000,2016-07-01,52000.0,,St. Louis City

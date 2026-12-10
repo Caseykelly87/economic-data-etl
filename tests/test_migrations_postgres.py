@@ -37,10 +37,11 @@ CONTRACT: dict[str, list[tuple[str, str, bool]]] = {
         ("load_id", B, False), ("line_no", INT, False),
     ],
     "grocery.dim_stores": [
-        ("store_id", INT, False), ("store_name", T, True), ("address", T, True),
+        ("store_id", INT, False), ("store_name", T, True), ("street", T, True),
         ("city", T, True), ("zip", T, True), ("county_fips", T, True),
         ("trade_area_profile", T, True), ("sqft", INT, True), ("open_date", D, True),
-        ("base_daily_revenue", F, True),
+        ("base_daily_revenue", F, True), ("subdivision", T, True), ("close_date", D, True),
+        ("region", T, True),
     ],
     "grocery.promotions": [
         ("department_id", INT, False), ("start_date", D, False), ("end_date", D, False),
@@ -52,6 +53,7 @@ CONTRACT: dict[str, list[tuple[str, str, bool]]] = {
         ("business_date_from", D, True), ("business_date_to", D, True),
         ("rows_store", INT, True), ("rows_department", INT, True), ("rows_flags", INT, True),
         ("macro_status", T, True), ("detail", T, True), ("trigger", T, True),
+        ("chain_id", T, True),
     ],
     "raw.fact_economic_observations": [
         ("series_id", T, False), ("series_name", T, False), ("date", T, False),
@@ -155,6 +157,59 @@ def test_trigger_column_comes_and_goes_with_its_revision(engine):
     upgrade_database(url)
     with engine.connect() as conn:
         assert conn.execute(text("SELECT trigger FROM ops.pipeline_runs")).scalar_one() is None
+
+
+def test_chain_columns_come_and_go_with_their_revision(engine):
+    """Revision 0005 gives stores a street without a house number, a
+    subdivision, a close date and a region, and runs the chain they
+    loaded. A store's street is cleared on the way up (the old column held
+    house numbers; the next load fills it). Rolling back keeps every row."""
+    url = engine.url.render_as_string(hide_password=False)
+    upgrade_database(url)
+    downgrade_database(url, "0004")
+    with engine.begin() as conn:
+        conn.execute(text(
+            "INSERT INTO grocery.dim_stores (store_id, store_name, address, open_date) "
+            "VALUES (1, 'Kirkwood', '100 Example St', '2009-04-15')"
+        ))
+        conn.execute(text(
+            "INSERT INTO ops.pipeline_runs (started_at, status) VALUES (now(), 'succeeded')"
+        ))
+    upgrade_database(url)
+    with engine.connect() as conn:
+        row = conn.execute(text(
+            "SELECT store_name, street, subdivision, close_date, region FROM grocery.dim_stores"
+        )).one()
+        assert tuple(row) == ("Kirkwood", None, None, None, None)
+        assert conn.execute(text("SELECT chain_id FROM ops.pipeline_runs")).scalar_one() is None
+    downgrade_database(url, "0004")
+    with engine.connect() as conn:
+        assert [c[0] for c in _columns(conn, "grocery.dim_stores")][2] == "address"
+        assert "region" not in [c[0] for c in _columns(conn, "grocery.dim_stores")]
+        assert [c[0] for c in _columns(conn, "ops.pipeline_runs")][-1] == "trigger"
+        assert conn.execute(text("SELECT count(*) FROM grocery.dim_stores")).scalar_one() == 1
+    upgrade_database(url)
+
+
+def test_a_store_cannot_close_before_it_opens(engine):
+    upgrade_database(engine.url.render_as_string(hide_password=False))
+    with pytest.raises(Exception, match="dim_stores_close_after_open"):
+        with engine.begin() as conn:
+            conn.execute(text(
+                "INSERT INTO grocery.dim_stores (store_id, open_date, close_date) "
+                "VALUES (1, '2024-04-22', '2024-04-22')"
+            ))
+
+
+@pytest.mark.parametrize("value", ["", "Knot Shore", "-knot", "x" * 65])
+def test_chain_ids_are_the_simulators_tokens(engine, value):
+    upgrade_database(engine.url.render_as_string(hide_password=False))
+    with pytest.raises(Exception, match="pipeline_runs_chain_id_check"):
+        with engine.begin() as conn:
+            conn.execute(text(
+                "INSERT INTO ops.pipeline_runs (started_at, status, chain_id) "
+                "VALUES (now(), 'running', :c)"
+            ), {"c": value})
 
 
 @pytest.mark.parametrize("value", ["", "Schedule", "cloud scheduler", "x" * 33, "a;drop"])
