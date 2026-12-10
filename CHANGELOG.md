@@ -62,6 +62,11 @@ regenerated for the reference chain (re-baseline below).
   change drops the column, and its watermark is its `mart_builds` row.
 - `grocery_cli --rules-path` defaults to the chain's own rules.
 
+### Fixed
+- `run-daily` with no dates to load refreshes `dim_stores` from the sim
+  output's store file and records the chain, so columns revision `0005`
+  cleared are filled by the next run rather than the next new date.
+
 ### Re-baseline
 - The canonical files come from the simulator's `reference-8` chain.
   `dim_stores.parquet` has the new columns (`07bde615`);

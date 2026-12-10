@@ -78,6 +78,7 @@ from src.grocery_load import (
     load_canonical,
     load_sim_range,
     loaded_date_bounds,
+    refresh_dim_stores,
     run_lock,
     start_run,
 )
@@ -273,12 +274,27 @@ def run_daily(
 ) -> RunOutcome:
     """Gap-fill: load each missing date through ``through``, one
     transaction per date, stopping at the first failure. Dates committed
-    before the failure stay loaded and are recorded in the run row."""
+    before the failure stay loaded and are recorded in the run row.
+
+    With no date to load, the store dimension is still refreshed from the
+    sim output's ``dimensions/dim_stores.csv`` (the sim's ``init``
+    writes it), and the run records the output's chain."""
 
     def work(run_id: int, result: WorkResult) -> None:
         dates = pending_dates(engine, through)
         if not dates:
             result.detail = f"up to date through {through.isoformat()}"
+            chain_id = load_chain_identity(sim_output_root).chain_id
+            stores = refresh_dim_stores(engine, sim_output_root, chain_id)
+            if stores is None:
+                log.warning(
+                    "dim_stores_not_refreshed", sim_output_root=str(sim_output_root),
+                    reason="no dimensions/dim_stores.csv in the sim output",
+                )
+                result.detail += "; dim_stores not refreshed: no dimensions/dim_stores.csv"
+            else:
+                result.chain_id = chain_id
+                result.detail += f"; dim_stores refreshed ({stores} stores)"
             return
         result.chain_id, rules = _chain_rules(sim_output_root, rules_path)
         for d in dates:

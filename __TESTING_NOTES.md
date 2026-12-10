@@ -104,7 +104,9 @@ SHA-256 comparison of repeat runs for determinism.
   the `COPY` path writes what a row-by-row insert writes, column by
   column; re-loading a date changes only `load_id`; a failure mid-date
   rolls back; `run-daily` gap-fills and reads only its own dates from
-  the sim tree, and only the 364 days of history before them; each run
+  the sim tree, and only the 364 days of history before them; with no
+  dates to load it refreshes `dim_stores` from the sim's store file
+  (refusing another chain's) or says it could not; each run
   records its trigger, a failed one included, and the chain its sim
   output names; a load of another chain is refused, and each chain is
   detected with its own rules.

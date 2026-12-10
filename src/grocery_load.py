@@ -65,9 +65,10 @@ from src.sim_cli import (
     DEPARTMENT_OUTPUT_FILENAME,
     DIM_STORES_OUTPUT_FILENAME,
     OUTPUT_FILENAME,
+    build_dim_stores_frame,
     build_outputs,
 )
-from src.sim_ingest import date_range, load_promotions
+from src.sim_ingest import date_range, load_dim_stores, load_promotions
 
 log = structlog.get_logger(__name__)
 
@@ -587,6 +588,30 @@ def load_sim_range(
         rows_store=counts.store, rows_department=counts.department, rows_flags=counts.flags,
     )
     return counts
+
+
+def refresh_dim_stores(
+    engine: Engine, sim_output_root: Path, chain_id: str | None = None,
+) -> int | None:
+    """Upsert ``grocery.dim_stores`` from the sim output's store file.
+
+    For a run with no dates to load: the store dimension still follows
+    the sim's current files, so a column a migration cleared, or a store
+    renamed in the chain's places, is filled by the next run rather than
+    the next new business date. ``chain_id`` is checked against the
+    chain the database holds, as for a load. Returns the number of
+    stores written, or None when the sim output has no
+    ``dimensions/dim_stores.csv``.
+    """
+    if not (Path(sim_output_root) / "dimensions" / "dim_stores.csv").is_file():
+        return None
+    dim_df = build_dim_stores_frame(load_dim_stores(sim_output_root))
+    with engine.begin() as conn:
+        _lock(conn)
+        check_chain_allowed(conn, chain_id)
+        upsert_dim_stores(conn, dim_df)
+    log.info("dim_stores_refreshed", stores=len(dim_df), chain_id=chain_id)
+    return len(dim_df)
 
 
 CANONICAL_FILES = {
