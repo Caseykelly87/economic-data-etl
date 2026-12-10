@@ -42,60 +42,19 @@ def _record(
 # ==========================================================
 
 
-def test_build_returns_dataframe():
-    result = sim_transform.build_store_daily_metrics(
-        [_record(date(2024, 1, 1), 1, 1000.0, 100)],
-        _dim_stores(),
-    )
-    assert isinstance(result, pd.DataFrame)
-
-
-def test_build_columns_match_target_schema_exactly():
+def test_build_columns_and_types_match_the_target_schema():
+    """Counts stay integers and money and rates floats, so the parquet
+    files and the database COPY write 100, not 100.0."""
     result = sim_transform.build_store_daily_metrics(
         [_record(date(2024, 1, 1), 1, 1000.0, 100)],
         _dim_stores(),
     )
     assert tuple(result.columns) == STORE_DAILY_METRICS_COLUMNS
-
-
-def test_build_store_id_is_integer():
-    result = sim_transform.build_store_daily_metrics(
-        [_record(date(2024, 1, 1), 1, 1000.0, 100)],
-        _dim_stores(),
-    )
-    assert pd.api.types.is_integer_dtype(result["store_id"])
-
-
-def test_build_transaction_count_is_integer():
-    result = sim_transform.build_store_daily_metrics(
-        [_record(date(2024, 1, 1), 1, 1000.0, 100)],
-        _dim_stores(),
-    )
-    assert pd.api.types.is_integer_dtype(result["transaction_count"])
-
-
-def test_build_total_sales_is_float():
-    result = sim_transform.build_store_daily_metrics(
-        [_record(date(2024, 1, 1), 1, 1000.0, 100)],
-        _dim_stores(),
-    )
-    assert pd.api.types.is_float_dtype(result["total_sales"])
-
-
-def test_build_avg_basket_size_is_float():
-    result = sim_transform.build_store_daily_metrics(
-        [_record(date(2024, 1, 1), 1, 1000.0, 100)],
-        _dim_stores(),
-    )
-    assert pd.api.types.is_float_dtype(result["avg_basket_size"])
-
-
-def test_build_labor_cost_pct_is_float():
-    result = sim_transform.build_store_daily_metrics(
-        [_record(date(2024, 1, 1), 1, 1000.0, 100, labor_pct=0.105)],
-        _dim_stores(),
-    )
-    assert pd.api.types.is_float_dtype(result["labor_cost_pct"])
+    kinds = {c: result[c].dtype.kind for c in STORE_DAILY_METRICS_COLUMNS if c != "date"}
+    assert kinds == {
+        "store_id": "i", "total_sales": "f", "transaction_count": "i",
+        "avg_basket_size": "f", "labor_cost_pct": "f",
+    }
 
 
 def test_build_labor_cost_pct_passes_through_record_value():
@@ -230,13 +189,19 @@ def test_build_accepts_all_known_store_ids():
 # ==========================================================
 
 
-def test_build_never_touches_filesystem(tmp_path, monkeypatch):
-    """The transform accepts in-memory records constructed without any file
-    IO; combined with the module's import list (pandas + schemas +
-    exceptions only) this proves it has no source-format dependency. The
-    in-memory record must still transform to the correct target row."""
+def test_build_never_touches_filesystem(monkeypatch):
+    """The transform works on in-memory records alone: opening any file
+    while it runs is an error, and the record still becomes the right
+    target row."""
     records = [_record(date(2024, 1, 1), 1, 1000.0, 100, labor_pct=0.105)]
+
+    def no_files(*args, **kwargs):
+        raise AssertionError("the transform opened a file")
+
+    monkeypatch.setattr("builtins.open", no_files)
+    monkeypatch.setattr("io.open", no_files)
     result = sim_transform.build_store_daily_metrics(records, _dim_stores())
+    monkeypatch.undo()
     assert len(result) == 1
     row = result.iloc[0]
     assert row["total_sales"] == pytest.approx(1000.0)

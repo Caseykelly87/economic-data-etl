@@ -189,7 +189,5 @@ The SQL models in `warehouse/` have their own tests, run by
 
 - The upsert commits inserts and updates separately; no test covers a
   crash between them.
-- `test_observability.py::test_default_invocation_runs_without_error`
-  is a ceremony test of logging setup.
-- The `*_returns_dataframe` and column-order tests are structural; each
-  sits next to a value test of the same function.
+- The column-order tests are structural; each sits next to a value
+  test of the same function.
