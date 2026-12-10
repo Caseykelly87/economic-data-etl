@@ -23,9 +23,8 @@ regenerated for the reference chain (re-baseline below).
   on its seed-42 clean store-days with the same method, with its fit,
   clean-day rates and seed-43 holdout in `fit_report.md` (scored rules
   recall 0.998, no false positives).
-- `config/profiles/trade_area_profiles.csv`: the one list of trade area
-  profiles and their display order, read by the pipeline and by the
-  warehouse as a seed.
+- `config/profiles/trade_area_profiles.csv`: the display order of trade
+  area profiles, read by the warehouse as a seed.
 - `marts.mart_builds`: one row per serving mart with the landing load
   its last build reflects and when it was built; the one-statement
   currency check is in `warehouse/README.md`.
@@ -34,6 +33,11 @@ regenerated for the reference chain (re-baseline below).
 - `derive_thresholds.py` also reports each profile's own ratio bands.
 
 ### Changed
+- Trade area profiles are data: the rules file declares the profiles it
+  has bands for, there is no fixed list of profiles, and staging requires only that every store has a profile. A store
+  whose profile has no band stops detection with an error naming the
+  store and the profile. `config/profiles/trade_area_profiles.csv` only
+  sets display order; an unlisted profile sorts last.
 - dim_stores follows the simulator's columns: `street` (no house number)
   and `subdivision` replace `address`; `close_date` and `region` are
   added; city, ZIP and county may be empty. Revision `0005` renames the
@@ -57,6 +61,17 @@ regenerated for the reference chain (re-baseline below).
   build rewrote the whole table to stamp it); its first build after this
   change drops the column, and its watermark is its `mart_builds` row.
 - `grocery_cli --rules-path` defaults to the chain's own rules.
+
+### Removed
+- `scripts/download_food_atlas.py`, a one-off download nothing read, and
+  `openpyxl` and `et_xmlfile`, which only it needed.
+
+### Fixed
+- `run-daily` with no dates to load refreshes `dim_stores` from the sim
+  output's store file when its manifest names a chain, after the same
+  chain check as a load, and records that chain, so columns revision
+  `0005` cleared are filled by the next run rather than the next new
+  date. Output that names no chain is not used.
 
 ### Re-baseline
 - The canonical files come from the simulator's `reference-8` chain.

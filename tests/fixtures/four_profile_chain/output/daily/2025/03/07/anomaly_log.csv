@@ -1,0 +1,2 @@
+date_key,store_id,department_id,anomaly_type,description
+2025-03-07,4,9,integrity_breach,net_sales adjusted by +53.83; breaks net_sales = gross_sales - discount_amount for dept 9

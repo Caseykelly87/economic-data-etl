@@ -15,7 +15,7 @@ macro warehouse tables and the error and logging conventions.
 | `src/detect_rules.py` | Config loader and validator, the rules config for a chain (`rules_path_for_chain`), the nine rule functions, severity helpers. Pure pandas and numpy; the band rules share one array helper, `_band_flags`, and the z-score takes each window's statistics from the window alone (`trailing_window_stats`). |
 | `src/detect_cli.py` | Detection CLI: reads the parquets and the rules YAML, writes `anomaly_flags.parquet`. |
 | `src/atomic_io.py` | Temp-file-then-`os.replace` parquet writer used by both CLIs. |
-| `src/schemas.py` | Column contracts, typed records, `RULE_IDS`, `SEVERITY_LEVELS`, and `KNOWN_PROFILES` read from `config/profiles/trade_area_profiles.csv`. |
+| `src/schemas.py` | Column contracts, typed records, `RULE_IDS` and `SEVERITY_LEVELS`. |
 | `src/exceptions.py` | `SimIngestError` and `DetectionError` families, and `DatabaseLoadError`. |
 | `src/db.py` | Reads `DATABASE_URL` and moves every accepted Postgres spelling onto the psycopg2 driver. |
 | `src/grocery_load.py` | Database sink: reads a date range from the sim tree, refuses a chain other than the database's, detects it with the loaded rows of the 364 days before as history, and replaces those dates in the `grocery` landing tables in one transaction (delete, then `COPY`). |
@@ -32,7 +32,6 @@ macro warehouse tables and the error and logging conventions.
 | `src/main.py` | Macro pipeline entry point. |
 | `src/config.py` | Paths, env vars, series catalogs, mart routing. |
 | `src/observability.py` | structlog setup shared with stdlib logging. |
-| `scripts/download_food_atlas.py` | One-off download of the USDA Food Environment Atlas for St. Louis County and City. Not used by either pipeline. |
 | `warehouse/` | dbt project on Postgres: staging views and marts over the `grocery` landing tables, with tests. See [warehouse/README.md](../warehouse/README.md). |
 
 ## Grocery data flow
@@ -51,7 +50,7 @@ macro warehouse tables and the error and logging conventions.
    `department_sales.csv`; duplicate department keys are logged.
 6. Only now are the three parquets written, each through a temp file.
 7. `detect_cli` validates the rules YAML (every rule present, every
-   threshold key present, profiles known), checks the parquet columns,
+   threshold key present), checks the parquet columns,
    checks every store's profile has a band, reads `promotions.csv` and
    marks each department row promoted or regular, joins
    `base_daily_revenue` and `trade_area_profile`, runs the rules and
@@ -85,8 +84,9 @@ history from the database, and writes to Postgres instead of parquet.
 | `anomaly_log.csv` | `date_key, store_id, anomaly_type` | `department_id, description` unused |
 | `promotions.csv` | `department_id, start_date, end_date` (chain-wide, end inclusive) | ignored |
 
-`trade_area_profile` must be one of the profiles in
-`config/profiles/trade_area_profiles.csv`. Every store needs a valid
+`trade_area_profile` may be any name, and every store needs one; the
+rules file must have bands for it (detection names the store and
+profile when it does not). Every store needs a valid
 `open_date`; `close_date`, `city`, `zip`, `county_fips`, `street`,
 `subdivision` and `region` may be blank, `close_date` after `open_date`
 when set. A store has rows on `open_date <= date < close_date` and on no
@@ -191,7 +191,7 @@ landing page. The catalogs are in `src/config.py`.
   with no folder, or the row-count rule), `DataQualityError` (the other validation rules). Every
   validation error carries `rule` and `path`.
 - `DetectionError`: `DetectionConfigError` (YAML structure, missing
-  rule or key, unknown profile), `DetectionInputError` (missing or
+  rule or key, `bands_by_profile` not a mapping), `DetectionInputError` (missing or
   broken parquet, orphan store, store profile without a band, missing
   department metrics without the opt-out, department rules without
   promotions, a missing or malformed promotions.csv, history for a

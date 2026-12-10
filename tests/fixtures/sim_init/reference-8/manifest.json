@@ -1,0 +1,27 @@
+{
+  "last_run": "2026-12-10T22:07:42.511971+00:00",
+  "last_invocation_dates": [],
+  "last_command": "init",
+  "realism_engine": false,
+  "realism_source": null,
+  "realism_fixture_sha256": null,
+  "chain_id": "reference-8",
+  "chain_definition_sha256": "61989aae3383bcb0ac34944de30e7ef3ea2b8ebb9c803d42f7b13a4770bb77c0",
+  "generator_version": "1.0.0",
+  "global_seed": 42,
+  "dates_generated": [],
+  "total_dates_generated": 0,
+  "cumulative_row_counts": {
+    "department_sales": 0,
+    "store_summary": 0
+  },
+  "anomaly_summary": {
+    "total_injected": 0,
+    "by_type": {
+      "integrity_breach": 0,
+      "missing_department": 0,
+      "margin_outlier": 0,
+      "duplicate_row": 0
+    }
+  }
+}

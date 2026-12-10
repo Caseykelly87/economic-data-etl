@@ -609,6 +609,110 @@ def test_run_daily_fills_every_missing_date_then_has_nothing_to_do(engine, windo
     assert_database_equals_canonical(engine, WINDOW_START, date(2024, 7, 5))
 
 
+def _streets(engine) -> list[tuple]:
+    with engine.connect() as conn:
+        return [tuple(r) for r in conn.execute(text(
+            "SELECT store_id, street, subdivision, region FROM grocery.dim_stores ORDER BY 1"
+        ))]
+
+
+def _blank_places(engine) -> None:
+    """What revision 0005 left behind: street cleared, the new columns empty."""
+    with engine.begin() as conn:
+        conn.execute(text(
+            "UPDATE grocery.dim_stores SET street = NULL, subdivision = NULL, region = NULL"
+        ))
+
+
+# The sim's init output for reference-8: what a run with no dates gets.
+INIT_REFERENCE_8 = Path(__file__).resolve().parent / "fixtures" / "sim_init" / "reference-8"
+DAY = date(2024, 1, 1)
+
+
+def _database_holding(engine, tmp_path, chain_id: str) -> None:
+    """One loaded date whose runs record ``chain_id``."""
+    loaded = write_tree(tmp_path / "loaded", [DAY], chain_id=chain_id)
+    assert backfill(engine, loaded, DAY, DAY, macro_runner=_no_macro).status == "succeeded"
+
+
+def _init_copy(tmp_path, manifest: dict | None) -> Path:
+    """The reference-8 init output with its manifest replaced (None: removed)."""
+    root = tmp_path / "init"
+    shutil.copytree(INIT_REFERENCE_8, root)
+    if manifest is None:
+        (root / "manifest.json").unlink()
+    else:
+        (root / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    return root
+
+
+def test_a_run_with_no_dates_to_load_still_refreshes_the_store_dimension(engine, tmp_path):
+    """The store dimension follows the sim's current files on every run,
+    not only on days a date is loaded: a migration that cleared a column,
+    or a renamed store, is fixed by the next run. A run with no dates gets
+    the sim's init output, whose manifest names the chain."""
+    _database_holding(engine, tmp_path, "reference-8")
+    expected = _streets(engine)
+    _blank_places(engine)
+    stores_before = _scalar(engine, "SELECT count(*) FROM grocery.store_daily_metrics")
+
+    outcome = run_daily(engine, INIT_REFERENCE_8, DAY, macro_runner=_no_macro)
+
+    assert outcome.status == "succeeded" and outcome.counts.store == 0
+    assert _streets(engine) == expected
+    assert expected[0] == (1, "Manchester Rd", "Kirkwood", "St. Louis County West")
+    assert "dim_stores refreshed" in (outcome.detail or "")
+    assert _last_run(engine)["chain_id"] == "reference-8"
+    assert _scalar(engine, "SELECT count(*) FROM grocery.store_daily_metrics") == stores_before
+
+
+def test_a_run_with_no_dates_refuses_another_chains_store_dimension(engine, tmp_path):
+    """reference-8's init output on a database holding knot-shore would
+    overwrite knot-shore's stores 1 to 8. It fails like a load of another
+    chain, writes nothing, and the run records the chain it was given."""
+    _database_holding(engine, tmp_path, "knot-shore")
+    before = _streets(engine)
+
+    outcome = run_daily(engine, INIT_REFERENCE_8, DAY, macro_runner=_no_macro)
+
+    assert outcome.status == "failed"
+    assert "another chain" in (outcome.detail or "")
+    assert _streets(engine) == before
+    assert _last_run(engine)["chain_id"] == "reference-8"
+
+
+@pytest.mark.parametrize("manifest", [None, {"global_seed": 42}], ids=["none", "no-chain"])
+def test_a_run_with_no_dates_does_not_refresh_from_output_that_names_no_chain(
+    engine, tmp_path, manifest,
+):
+    """Without a chain the check that keeps two chains apart cannot run,
+    so the store file is left alone. The run still succeeds and says why."""
+    _database_holding(engine, tmp_path, "reference-8")
+    _blank_places(engine)
+
+    outcome = run_daily(engine, _init_copy(tmp_path, manifest), DAY, macro_runner=_no_macro)
+
+    assert outcome.status == "succeeded"
+    assert "dim_stores not refreshed: the sim output names no chain" in (outcome.detail or "")
+    assert _streets(engine)[0] == (1, None, None, None)
+    assert _last_run(engine)["chain_id"] is None
+
+
+def test_a_run_with_no_dates_and_no_store_file_says_the_dimension_was_not_refreshed(
+    engine, tmp_path,
+):
+    _database_holding(engine, tmp_path, "reference-8")
+    _blank_places(engine)
+    empty = tmp_path / "empty"
+    empty.mkdir()
+
+    outcome = run_daily(engine, empty, DAY, macro_runner=_no_macro)
+
+    assert outcome.status == "succeeded"
+    assert "dim_stores not refreshed" in (outcome.detail or "")
+    assert _streets(engine)[0] == (1, None, None, None)
+
+
 def test_run_daily_reads_only_its_own_dates_from_a_folder_holding_others(
     engine, tmp_path,
 ):

@@ -57,9 +57,9 @@ SHA-256 comparison of repeat runs for determinism.
   `dim_stores.parquet`, a dim file missing an output column.
 - `test_detect_rules.py`: each rule's firing and skip conditions with
   hand-derived values, severity scoring, the same-weekday `yoy_comp`
-  lookup, config validation (missing rule, missing threshold key,
-  unknown profile, a missing margin band), stores whose profile has no
-  band, and promoted department rows judged against the promotion band
+  lookup, config validation (missing rule, missing threshold key, a
+  missing margin band), a profile only the rules file names, stores
+  whose profile has no band, and promoted department rows judged against the promotion band
   by department and date range.
 - `test_detect_cli.py`, `test_detect_integration.py`: the anomalous
   fixture fires its expected `(date, store_id, rule_id)` set, the happy
@@ -104,7 +104,11 @@ SHA-256 comparison of repeat runs for determinism.
   the `COPY` path writes what a row-by-row insert writes, column by
   column; re-loading a date changes only `load_id`; a failure mid-date
   rolls back; `run-daily` gap-fills and reads only its own dates from
-  the sim tree, and only the 364 days of history before them; each run
+  the sim tree, and only the 364 days of history before them; with no
+  dates to load it refreshes `dim_stores` from the sim's real `init`
+  output (`tests/fixtures/sim_init/`), refuses reference-8's on a
+  knot-shore database and records the chain, and leaves `dim_stores`
+  alone for output that names no chain; each run
   records its trigger, a failed one included, and the chain its sim
   output names; a load of another chain is refused, and each chain is
   detected with its own rules.
@@ -115,6 +119,14 @@ SHA-256 comparison of repeat runs for determinism.
   not at the head revision. A rollback-per-test fixture would not test
   the same thing: the load opens its own connections, commits per date
   and holds a session-level advisory lock.
+- `test_four_profile_chain_postgres.py`: a chain with a fourth trade
+  area profile (`tests/fixtures/four_profile_chain/`: a chain file, the
+  sim's output for it and a rules file) loads, passes the data quality
+  rules and is detected with its own bands; rules without a band for the
+  profile stop the load naming the store and profile; and every dbt
+  model builds and passes its tests on it, the new profile sorting after
+  the three the profiles seed lists. The dbt test needs `KS_DBT_PYTHON`
+  as below.
 - `test_grocery_load_copy.py`: the `COPY` payload without a database:
   floats parse back to the same bits, NaN is NULL, an empty string is
   not, and `line_no` restarts on each date.
@@ -136,9 +148,9 @@ SHA-256 comparison of repeat runs for determinism.
 - `test_chain_rules.py`: a chain with its own fit gets its own rules,
   with the reference rules' shape; every other chain gets the reference
   rules.
-- `test_profiles.py`: the known profiles are the rows of
-  `config/profiles/trade_area_profiles.csv`, which the warehouse reads as
-  a seed; a profile added there is accepted by the rules loader.
+- `test_profiles.py`: `config/profiles/trade_area_profiles.csv` lists
+  each profile once with its own display order, and the warehouse reads
+  it as a seed.
 - `test_canonical_guarantee.py`: the canonical files keep the values
   pinned in `tests/fixtures/canonical_pre_chain/` before the chain
   change: metrics bit for bit, flags with the same keys and severities
@@ -179,7 +191,5 @@ The SQL models in `warehouse/` have their own tests, run by
 
 - The upsert commits inserts and updates separately; no test covers a
   crash between them.
-- `test_observability.py::test_default_invocation_runs_without_error`
-  is a ceremony test of logging setup.
-- The `*_returns_dataframe` and column-order tests are structural; each
-  sits next to a value test of the same function.
+- The column-order tests are structural; each sits next to a value
+  test of the same function.

@@ -1,0 +1,775 @@
+promo_id,department_id,promo_name,promo_type,discount_pct,start_date,end_date,lift_factor
+1,9,Winter Wellness Event,bundle,0.1467,2023-01-17,2023-01-23,1.1067
+2,7,January Fresh Start Savings,pct_off,0.2377,2023-01-12,2023-01-16,1.1901
+3,4,Winter Wellness Event,pct_off,0.1489,2023-01-11,2023-01-17,1.1358
+4,1,New Year New You Sale - Fresh Produce,pct_off,0.2402,2023-01-17,2023-01-26,1.1505
+5,4,New Year New You Sale - Bakery,bundle,0.1252,2023-01-19,2023-01-24,1.1444
+6,8,January Pantry Stock-Up,pct_off,0.1079,2023-01-23,2023-01-28,1.1185
+7,1,January Fresh Start Savings - Fresh Produce,bundle,0.1,2023-01-01,2023-01-08,1.1364
+8,3,Winter Wellness Event,loss_leader,0.3169,2023-01-12,2023-01-21,1.3322
+9,8,Cold Weather Comfort Savings,bundle,0.1237,2023-01-11,2023-01-17,1.1012
+10,8,Valentine's Sweets Sale,pct_off,0.1302,2023-02-17,2023-02-22,1.1356
+11,1,Valentine's Sweets Sale,pct_off,0.1202,2023-02-09,2023-02-18,1.1469
+12,4,Valentine's Sweets Sale,bundle,0.1446,2023-02-20,2023-02-27,1.0991
+13,4,February Fresh Picks,bundle,0.1454,2023-02-09,2023-02-13,1.1287
+14,10,February Love & Savings,pct_off,0.2004,2023-02-12,2023-02-21,1.1941
+15,9,February Fresh Picks,pct_off,0.2107,2023-02-20,2023-02-25,1.1332
+16,6,Valentine's Sweets Sale,pct_off,0.2356,2023-02-19,2023-02-25,1.1636
+17,6,February Love & Savings,bundle,0.0834,2023-02-06,2023-02-08,1.1457
+18,7,February Fresh Picks,pct_off,0.1821,2023-02-14,2023-02-20,1.1382
+19,5,February Fresh Picks - Deli,pct_off,0.1039,2023-02-11,2023-02-13,1.196
+20,2,Early Spring BBQ Preview - Meat & Seafood,bundle,0.1393,2023-03-03,2023-03-11,1.0981
+21,5,St. Patrick's Day Feast - Deli,bundle,0.1107,2023-03-02,2023-03-10,1.1375
+22,6,Spring Forward Savings,loss_leader,0.3403,2023-03-10,2023-03-15,1.4104
+23,9,March Madness Snack Sale,pct_off,0.1194,2023-03-23,2023-03-30,1.1906
+24,3,Early Spring BBQ Preview,bundle,0.0806,2023-03-25,2023-03-29,1.1047
+25,2,Spring Forward Savings,pct_off,0.2002,2023-03-19,2023-03-28,1.1967
+26,4,March Madness Snack Sale,bundle,0.0868,2023-03-06,2023-03-11,1.129
+27,3,St. Patrick's Day Feast,bundle,0.1368,2023-03-01,2023-03-07,1.1029
+28,3,Easter Table Sale,pct_off,0.2222,2023-04-21,2023-04-30,1.1444
+29,4,Easter Feast Sale,pct_off,0.1036,2023-04-04,2023-04-06,1.199
+30,3,Easter Table Sale - Dairy,pct_off,0.2429,2023-04-04,2023-04-09,1.1753
+31,2,April Fresh Picks Event,loss_leader,0.3013,2023-04-14,2023-04-22,1.3617
+32,6,April Fresh Picks Event,bundle,0.0988,2023-04-14,2023-04-19,1.1378
+33,1,Spring Celebration Savings - Fresh Produce,pct_off,0.2132,2023-04-11,2023-04-14,1.1158
+34,4,Easter Table Sale,bogo,0.4649,2023-04-12,2023-04-21,1.3804
+35,5,Spring Into Savings,bundle,0.1019,2023-04-01,2023-04-04,1.091
+36,4,Easter Table Sale - Bakery,bundle,0.1268,2023-04-23,2023-04-29,1.1411
+37,8,April Fresh Picks Event,bogo,0.4237,2023-04-24,2023-04-30,1.2709
+38,10,Memorial Day Grilling Event,bogo,0.4693,2023-05-28,2023-05-30,1.2542
+39,9,May Outdoor Feast Sale,loss_leader,0.2511,2023-05-14,2023-05-21,1.3697
+40,1,May Outdoor Feast Sale,loss_leader,0.2871,2023-05-21,2023-05-29,1.4821
+41,3,May Outdoor Feast Sale,bundle,0.0961,2023-05-03,2023-05-05,1.1079
+42,8,Mother's Day Brunch Sale,bundle,0.1394,2023-05-12,2023-05-21,1.1428
+43,3,May Outdoor Feast Sale,loss_leader,0.2961,2023-05-06,2023-05-14,1.4249
+44,5,May Fresh Flavors Event - Deli,loss_leader,0.2626,2023-05-22,2023-05-29,1.4544
+45,8,Spring BBQ Kickoff - Beverages,bogo,0.4868,2023-05-25,2023-05-30,1.352
+46,4,May Fresh Flavors Event,loss_leader,0.2519,2023-05-22,2023-05-30,1.4078
+47,3,Spring BBQ Kickoff - Dairy,loss_leader,0.3456,2023-05-23,2023-05-28,1.4672
+48,1,Summer Kickoff Sale,pct_off,0.143,2023-06-05,2023-06-08,1.1101
+49,1,Summer Kickoff Sale,loss_leader,0.3113,2023-06-12,2023-06-15,1.3127
+50,9,Summer Fresh Picks - Snacks,pct_off,0.1375,2023-06-14,2023-06-22,1.1953
+51,4,Summer Kickoff Sale,pct_off,0.2078,2023-06-11,2023-06-13,1.1331
+52,10,June Grilling Event - Wellness,pct_off,0.1488,2023-06-10,2023-06-18,1.151
+53,8,Father's Day Feast,bundle,0.1327,2023-06-19,2023-06-26,1.0818
+54,4,Summer Kickoff Sale,loss_leader,0.253,2023-06-19,2023-06-26,1.4424
+55,9,Father's Day Feast,pct_off,0.1108,2023-06-05,2023-06-11,1.1515
+56,1,July Fresh & Cool Savings,pct_off,0.1508,2023-07-22,2023-07-31,1.1609
+57,2,July 4th Celebration Sale,loss_leader,0.2595,2023-07-04,2023-07-08,1.4024
+58,8,July 4th Celebration Sale,bundle,0.0892,2023-07-04,2023-07-11,1.0875
+59,3,Summer Grilling Event,pct_off,0.2301,2023-07-01,2023-07-07,1.1754
+60,7,July Fresh & Cool Savings,loss_leader,0.2578,2023-07-11,2023-07-15,1.3747
+61,4,July 4th Celebration Sale - Bakery,bundle,0.0812,2023-07-18,2023-07-21,1.0992
+62,3,July 4th Celebration Sale,pct_off,0.1923,2023-07-26,2023-07-30,1.189
+63,5,Mid-Summer Refresh - Deli,loss_leader,0.2693,2023-07-07,2023-07-16,1.3365
+64,9,August Harvest Picks,bundle,0.122,2023-08-07,2023-08-12,1.127
+65,1,School Lunch Pack-Up Sale - Fresh Produce,pct_off,0.1929,2023-08-15,2023-08-22,1.1845
+66,8,School Lunch Pack-Up Sale,bogo,0.4936,2023-08-06,2023-08-08,1.3772
+67,1,Late Summer BBQ Blowout,bogo,0.4963,2023-08-03,2023-08-07,1.3312
+68,6,Back-to-School Savings,bogo,0.4384,2023-08-06,2023-08-15,1.3758
+69,8,Late Summer BBQ Blowout,pct_off,0.1169,2023-08-13,2023-08-16,1.1306
+70,3,Back-to-School Savings - Dairy,bundle,0.0804,2023-08-11,2023-08-20,1.1427
+71,4,August Fresh Start Sale,pct_off,0.1487,2023-08-07,2023-08-16,1.1157
+72,9,September Pantry Reset,bogo,0.4474,2023-09-05,2023-09-11,1.2723
+73,2,Back-to-Routine Savings,loss_leader,0.3396,2023-09-09,2023-09-14,1.3378
+74,3,Labor Day Feast Sale,pct_off,0.1458,2023-09-10,2023-09-14,1.1754
+75,7,Labor Day Feast Sale - Grocery,loss_leader,0.3044,2023-09-09,2023-09-16,1.4724
+76,10,September Pantry Reset,bogo,0.4595,2023-09-08,2023-09-10,1.2512
+77,6,September Pantry Reset,pct_off,0.1838,2023-09-15,2023-09-20,1.15
+78,3,Back-to-Routine Savings - Dairy,pct_off,0.1192,2023-09-20,2023-09-29,1.1594
+79,9,September Pantry Reset - Snacks,bogo,0.4504,2023-09-18,2023-09-27,1.2812
+80,6,Trick or Treat Savings,bundle,0.0861,2023-10-06,2023-10-13,1.1327
+81,7,October Harvest Festival,bundle,0.1396,2023-10-21,2023-10-27,1.0868
+82,8,Trick or Treat Savings,pct_off,0.1775,2023-10-16,2023-10-20,1.1948
+83,7,October Harvest Festival - Grocery,bundle,0.0828,2023-10-07,2023-10-16,1.1191
+84,3,Trick or Treat Savings,bundle,0.0819,2023-10-15,2023-10-17,1.116
+85,2,Trick or Treat Savings,bogo,0.429,2023-10-25,2023-10-29,1.3532
+86,4,October Harvest Festival,bundle,0.1415,2023-10-07,2023-10-16,1.1034
+87,3,Fall Flavors Event,bundle,0.1328,2023-10-21,2023-10-24,1.0863
+88,10,October Cozy Comfort Sale,bundle,0.1364,2023-10-23,2023-10-27,1.1244
+89,5,Halloween Treat Sale,bundle,0.1197,2023-10-17,2023-10-24,1.1321
+90,2,November Harvest Table Event,pct_off,0.2239,2023-11-11,2023-11-20,1.1684
+91,4,Holiday Prep Savings - Bakery,bundle,0.1253,2023-11-23,2023-11-25,1.1127
+92,6,Thanksgiving Feast Sale,bogo,0.4178,2023-11-02,2023-11-07,1.2988
+93,1,Pre-Holiday Stock-Up - Fresh Produce,bogo,0.4665,2023-11-19,2023-11-22,1.2526
+94,3,November Holiday Kickoff,bogo,0.4238,2023-11-22,2023-11-24,1.335
+95,5,November Harvest Table Event,bogo,0.4645,2023-11-24,2023-11-26,1.366
+96,6,November Holiday Kickoff,bundle,0.1327,2023-11-08,2023-11-16,1.1008
+97,1,Thanksgiving Feast Sale,bundle,0.1115,2023-11-02,2023-11-08,1.1426
+98,7,December Pantry Fill-Up,pct_off,0.2147,2023-12-13,2023-12-18,1.1494
+99,4,Holiday Celebration Sale,pct_off,0.1828,2023-12-19,2023-12-27,1.1831
+100,6,Christmas Table Event,loss_leader,0.2838,2023-12-08,2023-12-16,1.4141
+101,2,Year-End Savings Blowout - Meat & Seafood,bogo,0.424,2023-12-16,2023-12-20,1.2691
+102,5,Christmas Table Event - Deli,pct_off,0.1069,2023-12-08,2023-12-11,1.1103
+103,3,December Pantry Fill-Up - Dairy,pct_off,0.2127,2023-12-19,2023-12-21,1.1714
+104,10,Year-End Savings Blowout,bogo,0.404,2023-12-03,2023-12-10,1.3707
+105,8,Holiday Entertaining Sale,loss_leader,0.3281,2023-12-22,2023-12-25,1.4693
+106,1,Winter Wellness Event - Fresh Produce,pct_off,0.1912,2024-01-03,2024-01-05,1.19
+107,7,January Fresh Start Savings,bundle,0.119,2024-01-10,2024-01-16,1.1205
+108,1,January Fresh Start Savings,loss_leader,0.3311,2024-01-12,2024-01-20,1.3951
+109,4,New Year New You Sale - Bakery,loss_leader,0.3214,2024-01-08,2024-01-12,1.4668
+110,9,Cold Weather Comfort Savings - Snacks,pct_off,0.1243,2024-01-18,2024-01-22,1.194
+111,3,January Pantry Stock-Up - Dairy,loss_leader,0.2798,2024-01-16,2024-01-18,1.3797
+112,10,January Fresh Start Savings,pct_off,0.1648,2024-01-18,2024-01-24,1.1797
+113,10,New Year New You Sale,loss_leader,0.2697,2024-01-06,2024-01-12,1.4819
+114,10,Valentine's Sweets Sale,bundle,0.1019,2024-02-12,2024-02-18,1.1043
+115,8,Sweet Treats Event,pct_off,0.2228,2024-02-11,2024-02-14,1.1628
+116,4,February Love & Savings,bogo,0.4362,2024-02-10,2024-02-12,1.2558
+117,7,February Fresh Picks,bogo,0.4796,2024-02-08,2024-02-14,1.3326
+118,4,Game Day Grub Sale - Bakery,pct_off,0.1528,2024-02-17,2024-02-26,1.1017
+119,5,February Fresh Picks,loss_leader,0.3097,2024-02-15,2024-02-19,1.3778
+120,4,March Fresh Start Event,pct_off,0.1538,2024-03-12,2024-03-18,1.1148
+121,6,St. Patrick's Day Feast,pct_off,0.1953,2024-03-10,2024-03-12,1.1217
+122,2,March Fresh Start Event,loss_leader,0.2629,2024-03-01,2024-03-03,1.4596
+123,7,St. Patrick's Day Feast,pct_off,0.1618,2024-03-15,2024-03-24,1.1727
+124,7,Spring Forward Savings,pct_off,0.1479,2024-03-07,2024-03-14,1.1167
+125,10,March Fresh Start Event,bundle,0.1454,2024-03-09,2024-03-16,1.1424
+126,3,Early Spring BBQ Preview,bundle,0.1308,2024-03-06,2024-03-14,1.1173
+127,3,Spring Forward Savings - Dairy,pct_off,0.1679,2024-03-20,2024-03-23,1.1721
+128,5,St. Patrick's Day Feast,pct_off,0.2474,2024-03-16,2024-03-21,1.1259
+129,4,Spring Forward Savings - Bakery,pct_off,0.1738,2024-03-24,2024-03-30,1.147
+130,4,April Fresh Picks Event - Bakery,pct_off,0.1689,2024-04-18,2024-04-25,1.1535
+131,4,Easter Table Sale - Bakery,pct_off,0.1089,2024-04-02,2024-04-05,1.1221
+132,5,Easter Feast Sale - Deli,pct_off,0.2031,2024-04-03,2024-04-07,1.1067
+133,5,April Fresh Picks Event - Deli,bogo,0.4735,2024-04-15,2024-04-18,1.2816
+134,6,Spring Into Savings - Frozen Foods,pct_off,0.1294,2024-04-20,2024-04-24,1.1264
+135,3,Easter Table Sale,bundle,0.0883,2024-04-09,2024-04-11,1.1446
+136,1,Easter Table Sale - Fresh Produce,bundle,0.0906,2024-04-15,2024-04-17,1.1116
+137,1,Spring Celebration Savings,bundle,0.1207,2024-04-03,2024-04-07,1.1014
+138,8,April Fresh Picks Event,pct_off,0.1145,2024-04-09,2024-04-12,1.1592
+139,2,May Fresh Flavors Event - Meat & Seafood,bundle,0.1472,2024-05-10,2024-05-17,1.1387
+140,9,May Outdoor Feast Sale - Snacks,bogo,0.4149,2024-05-20,2024-05-25,1.2653
+141,5,Spring BBQ Kickoff - Deli,pct_off,0.151,2024-05-13,2024-05-20,1.1534
+142,1,Mother's Day Brunch Sale,loss_leader,0.3334,2024-05-16,2024-05-25,1.397
+143,8,Memorial Day Grilling Event,bogo,0.4202,2024-05-02,2024-05-09,1.2691
+144,8,Mother's Day Brunch Sale,pct_off,0.1378,2024-05-24,2024-05-30,1.1967
+145,2,Spring BBQ Kickoff,loss_leader,0.3257,2024-05-25,2024-05-29,1.497
+146,2,Spring BBQ Kickoff,pct_off,0.1121,2024-05-07,2024-05-09,1.1675
+147,7,June Backyard BBQ Sale - Grocery,pct_off,0.1198,2024-06-13,2024-06-15,1.1637
+148,5,Summer Fresh Picks - Deli,bogo,0.4087,2024-06-13,2024-06-16,1.2728
+149,9,June Backyard BBQ Sale,loss_leader,0.2576,2024-06-24,2024-06-29,1.4136
+150,6,Father's Day Feast,bundle,0.1177,2024-06-05,2024-06-11,1.1215
+151,8,Summer Kickoff Sale - Beverages,bundle,0.1304,2024-06-02,2024-06-11,1.111
+152,2,Summer Kickoff Sale - Meat & Seafood,bogo,0.4261,2024-06-08,2024-06-14,1.2763
+153,2,July Fresh & Cool Savings,loss_leader,0.3219,2024-07-01,2024-07-03,1.4117
+154,3,July 4th Celebration Sale,loss_leader,0.2729,2024-07-23,2024-07-25,1.3187
+155,7,July Fresh & Cool Savings,bundle,0.1168,2024-07-13,2024-07-20,1.1482
+156,1,July Fresh & Cool Savings,loss_leader,0.271,2024-07-05,2024-07-09,1.3624
+157,4,July Fresh & Cool Savings,bogo,0.4741,2024-07-07,2024-07-09,1.3841
+158,6,Summer Grilling Event,loss_leader,0.2603,2024-07-17,2024-07-24,1.3181
+159,10,July 4th Celebration Sale,loss_leader,0.3308,2024-07-20,2024-07-25,1.3872
+160,9,July 4th Celebration Sale,bogo,0.4305,2024-07-05,2024-07-14,1.3714
+161,10,August Fresh Start Sale,pct_off,0.2262,2024-08-27,2024-08-30,1.1718
+162,10,Back-to-School Savings,bogo,0.4278,2024-08-11,2024-08-14,1.371
+163,3,August Fresh Start Sale,pct_off,0.1689,2024-08-18,2024-08-20,1.1685
+164,1,School Lunch Pack-Up Sale,pct_off,0.1157,2024-08-05,2024-08-10,1.1096
+165,8,August Harvest Picks,loss_leader,0.3312,2024-08-01,2024-08-07,1.4805
+166,7,Back-to-School Savings - Grocery,pct_off,0.2184,2024-08-03,2024-08-10,1.1147
+167,9,September Fresh Picks Event - Snacks,bundle,0.1059,2024-09-03,2024-09-07,1.1365
+168,1,September Pantry Reset,bundle,0.1217,2024-09-14,2024-09-23,1.1481
+169,6,Back-to-Routine Savings - Frozen Foods,bundle,0.0825,2024-09-23,2024-09-26,1.1219
+170,8,Fall Harvest Preview - Beverages,bundle,0.117,2024-09-04,2024-09-11,1.1406
+171,4,September Pantry Reset,loss_leader,0.3475,2024-09-11,2024-09-18,1.377
+172,7,Back-to-Routine Savings,pct_off,0.1063,2024-09-14,2024-09-23,1.1859
+173,3,September Fresh Picks Event,bundle,0.1323,2024-09-18,2024-09-26,1.1158
+174,5,September Pantry Reset,bogo,0.477,2024-09-01,2024-09-03,1.3309
+175,1,Fall Harvest Preview,bogo,0.4447,2024-09-04,2024-09-13,1.3322
+176,10,Fall Flavors Event,bundle,0.1356,2024-10-12,2024-10-20,1.1233
+177,3,Halloween Treat Sale - Dairy,pct_off,0.1668,2024-10-22,2024-10-26,1.1845
+178,1,Fall Flavors Event - Fresh Produce,pct_off,0.2467,2024-10-19,2024-10-25,1.1622
+179,1,October Cozy Comfort Sale - Fresh Produce,bogo,0.4725,2024-10-07,2024-10-10,1.252
+180,9,October Cozy Comfort Sale - Snacks,loss_leader,0.3114,2024-10-15,2024-10-23,1.46
+181,2,Fall Flavors Event - Meat & Seafood,bundle,0.1443,2024-10-21,2024-10-28,1.095
+182,8,Fall Flavors Event,bogo,0.4691,2024-10-08,2024-10-17,1.301
+183,2,October Cozy Comfort Sale - Meat & Seafood,pct_off,0.2495,2024-10-07,2024-10-11,1.1659
+184,5,October Harvest Festival - Deli,pct_off,0.1528,2024-10-08,2024-10-10,1.1017
+185,4,October Harvest Festival,loss_leader,0.2951,2024-10-15,2024-10-19,1.3364
+186,2,Pre-Holiday Stock-Up - Meat & Seafood,loss_leader,0.3037,2024-11-05,2024-11-12,1.3856
+187,10,November Harvest Table Event,bogo,0.4549,2024-11-20,2024-11-28,1.35
+188,7,November Harvest Table Event,bogo,0.4685,2024-11-08,2024-11-12,1.2884
+189,3,November Harvest Table Event - Dairy,pct_off,0.1873,2024-11-17,2024-11-25,1.1109
+190,2,November Harvest Table Event - Meat & Seafood,pct_off,0.2463,2024-11-17,2024-11-25,1.1355
+191,5,November Holiday Kickoff,bundle,0.1001,2024-11-25,2024-11-29,1.0882
+192,1,Pre-Holiday Stock-Up,loss_leader,0.2829,2024-11-26,2024-11-30,1.3161
+193,3,November Harvest Table Event,bogo,0.4644,2024-11-07,2024-11-16,1.2947
+194,8,Pre-Holiday Stock-Up,bundle,0.1107,2024-11-12,2024-11-16,1.1071
+195,9,November Harvest Table Event - Snacks,bundle,0.1311,2024-11-02,2024-11-09,1.119
+196,10,Holiday Celebration Sale - Wellness,bogo,0.4104,2024-12-01,2024-12-06,1.296
+197,8,Christmas Table Event - Beverages,pct_off,0.2303,2024-12-12,2024-12-20,1.1189
+198,5,Christmas Table Event,pct_off,0.2162,2024-12-20,2024-12-25,1.1424
+199,6,Holiday Celebration Sale - Frozen Foods,bundle,0.1354,2024-12-05,2024-12-13,1.0899
+200,5,Holiday Celebration Sale,loss_leader,0.3269,2024-12-03,2024-12-12,1.3847
+201,3,Holiday Entertaining Sale,bundle,0.0847,2024-12-05,2024-12-09,1.0983
+202,6,December Pantry Fill-Up - Frozen Foods,loss_leader,0.2673,2024-12-18,2024-12-26,1.3937
+203,4,January Fresh Start Savings,pct_off,0.1925,2025-01-26,2025-01-28,1.1518
+204,6,Cold Weather Comfort Savings,pct_off,0.2433,2025-01-10,2025-01-18,1.1372
+205,10,January Pantry Stock-Up,pct_off,0.159,2025-01-10,2025-01-14,1.175
+206,1,Winter Wellness Event,pct_off,0.2176,2025-01-18,2025-01-20,1.1271
+207,8,January Pantry Stock-Up - Beverages,bogo,0.4866,2025-01-20,2025-01-23,1.3721
+208,5,Cold Weather Comfort Savings,bundle,0.1129,2025-01-17,2025-01-23,1.1192
+209,9,January Pantry Stock-Up,loss_leader,0.3122,2025-01-20,2025-01-24,1.3908
+210,1,Winter Wellness Event,bogo,0.4383,2025-01-22,2025-01-27,1.2533
+211,5,Game Day Grub Sale - Deli,pct_off,0.2088,2025-02-02,2025-02-04,1.1851
+212,8,February Fresh Picks,bundle,0.1051,2025-02-21,2025-02-23,1.1395
+213,4,Sweet Treats Event - Bakery,pct_off,0.204,2025-02-15,2025-02-23,1.1378
+214,10,Game Day Grub Sale - Wellness,pct_off,0.1027,2025-02-04,2025-02-13,1.1069
+215,2,February Love & Savings,bogo,0.494,2025-02-14,2025-02-18,1.3103
+216,4,February Love & Savings,pct_off,0.192,2025-02-07,2025-02-13,1.1605
+217,4,Early Spring BBQ Preview,pct_off,0.2108,2025-03-01,2025-03-04,1.1091
+218,3,St. Patrick's Day Feast,pct_off,0.2099,2025-03-06,2025-03-11,1.1078
+219,6,March Madness Snack Sale,pct_off,0.1463,2025-03-21,2025-03-28,1.1678
+220,10,March Fresh Start Event - Wellness,pct_off,0.1164,2025-03-17,2025-03-25,1.1925
+221,2,March Fresh Start Event,bundle,0.096,2025-03-15,2025-03-19,1.1092
+222,2,Spring Forward Savings - Meat & Seafood,pct_off,0.1226,2025-03-05,2025-03-08,1.1494
+223,7,Early Spring BBQ Preview,bogo,0.4693,2025-03-13,2025-03-19,1.3995
+224,6,Spring Forward Savings,loss_leader,0.3005,2025-03-07,2025-03-11,1.4714
+225,4,Spring Celebration Savings,bogo,0.4916,2025-04-17,2025-04-22,1.3504
+226,2,Easter Table Sale,pct_off,0.1807,2025-04-03,2025-04-06,1.1904
+227,4,Spring Celebration Savings - Bakery,bundle,0.0867,2025-04-02,2025-04-05,1.1452
+228,1,Easter Table Sale,pct_off,0.2072,2025-04-13,2025-04-18,1.1144
+229,2,Spring Into Savings,bundle,0.1279,2025-04-08,2025-04-17,1.1086
+230,10,Spring Into Savings,loss_leader,0.2793,2025-04-25,2025-04-30,1.3286
+231,9,Easter Table Sale,bogo,0.4475,2025-04-20,2025-04-27,1.2586
+232,6,Spring Celebration Savings,bogo,0.4909,2025-04-21,2025-04-25,1.2632
+233,7,April Fresh Picks Event - Grocery,bundle,0.1287,2025-04-13,2025-04-15,1.1019
+234,5,Memorial Day Grilling Event - Deli,bundle,0.1181,2025-05-22,2025-05-31,1.1363
+235,8,Mother's Day Brunch Sale,loss_leader,0.2677,2025-05-07,2025-05-14,1.3719
+236,9,May Fresh Flavors Event,bundle,0.1379,2025-05-03,2025-05-10,1.1261
+237,4,May Outdoor Feast Sale - Bakery,bundle,0.129,2025-05-10,2025-05-18,1.1034
+238,3,May Outdoor Feast Sale - Dairy,pct_off,0.1571,2025-05-01,2025-05-06,1.1738
+239,2,May Fresh Flavors Event,pct_off,0.1394,2025-05-08,2025-05-10,1.154
+240,3,Mother's Day Brunch Sale,pct_off,0.2309,2025-05-26,2025-05-31,1.1223
+241,7,Mother's Day Brunch Sale - Grocery,loss_leader,0.3368,2025-05-10,2025-05-19,1.4037
+242,2,May Outdoor Feast Sale,bundle,0.1228,2025-05-01,2025-05-05,1.1408
+243,6,Mother's Day Brunch Sale,pct_off,0.1814,2025-05-01,2025-05-06,1.1598
+244,4,Father's Day Feast - Bakery,pct_off,0.221,2025-06-15,2025-06-23,1.1729
+245,6,Summer Fresh Picks,bogo,0.4763,2025-06-10,2025-06-18,1.3538
+246,8,Summer Kickoff Sale,bogo,0.4386,2025-06-11,2025-06-14,1.3837
+247,1,Summer Kickoff Sale,bundle,0.1065,2025-06-16,2025-06-20,1.0832
+248,1,June Backyard BBQ Sale,loss_leader,0.2524,2025-06-23,2025-06-29,1.3946
+249,2,Summer Kickoff Sale,pct_off,0.245,2025-06-18,2025-06-27,1.1213
+250,10,Father's Day Feast,pct_off,0.2116,2025-06-05,2025-06-14,1.1485
+251,8,Father's Day Feast,pct_off,0.1655,2025-06-04,2025-06-10,1.1443
+252,7,Summer Fresh Picks,bundle,0.0817,2025-06-08,2025-06-16,1.0819
+253,3,Summer Fresh Picks,loss_leader,0.2902,2025-06-07,2025-06-11,1.4422
+254,1,Mid-Summer Refresh - Fresh Produce,bogo,0.4014,2025-07-18,2025-07-27,1.3523
+255,8,Peak Summer Sale,pct_off,0.1544,2025-07-20,2025-07-27,1.1025
+256,1,Mid-Summer Refresh,loss_leader,0.3281,2025-07-14,2025-07-17,1.4996
+257,10,Mid-Summer Refresh,pct_off,0.1013,2025-07-19,2025-07-25,1.156
+258,9,Summer Grilling Event,bogo,0.4936,2025-07-23,2025-07-26,1.3149
+259,4,July 4th Celebration Sale,bundle,0.1203,2025-07-23,2025-07-30,1.115
+260,8,Peak Summer Sale,loss_leader,0.2814,2025-07-03,2025-07-11,1.4128
+261,5,July Fresh & Cool Savings,loss_leader,0.3468,2025-07-22,2025-07-24,1.3055
+262,6,Back-to-School Savings - Frozen Foods,bundle,0.0805,2025-08-09,2025-08-15,1.1202
+263,1,August Fresh Start Sale - Fresh Produce,pct_off,0.2195,2025-08-20,2025-08-26,1.1227
+264,9,Late Summer BBQ Blowout,pct_off,0.1271,2025-08-10,2025-08-18,1.1843
+265,6,School Lunch Pack-Up Sale,pct_off,0.1814,2025-08-19,2025-08-24,1.1244
+266,8,August Harvest Picks - Beverages,pct_off,0.2263,2025-08-25,2025-08-29,1.1094
+267,9,Back-to-School Savings,loss_leader,0.309,2025-08-23,2025-08-30,1.3436
+268,8,School Lunch Pack-Up Sale,pct_off,0.1419,2025-08-01,2025-08-03,1.1189
+269,1,School Lunch Pack-Up Sale,bogo,0.4217,2025-08-06,2025-08-10,1.3169
+270,10,Back-to-School Savings,loss_leader,0.3057,2025-08-17,2025-08-25,1.4994
+271,3,Back-to-Routine Savings,pct_off,0.1294,2025-09-04,2025-09-10,1.1335
+272,4,Labor Day Feast Sale,loss_leader,0.2957,2025-09-15,2025-09-21,1.3662
+273,4,Fall Harvest Preview,pct_off,0.1788,2025-09-05,2025-09-10,1.1411
+274,1,Labor Day Feast Sale - Fresh Produce,bogo,0.4585,2025-09-01,2025-09-08,1.3647
+275,7,September Pantry Reset,bogo,0.4845,2025-09-08,2025-09-10,1.3999
+276,9,Back-to-Routine Savings,pct_off,0.1238,2025-09-11,2025-09-13,1.1344
+277,4,October Harvest Festival - Bakery,pct_off,0.2432,2025-10-22,2025-10-31,1.1378
+278,7,October Cozy Comfort Sale,pct_off,0.1308,2025-10-23,2025-10-25,1.1292
+279,6,October Cozy Comfort Sale - Frozen Foods,bundle,0.1077,2025-10-24,2025-10-31,1.0877
+280,1,Halloween Treat Sale,pct_off,0.2099,2025-10-09,2025-10-15,1.1521
+281,9,October Cozy Comfort Sale,pct_off,0.1928,2025-10-01,2025-10-03,1.1518
+282,9,October Cozy Comfort Sale - Snacks,bundle,0.1288,2025-10-29,2025-10-31,1.1451
+283,1,Halloween Treat Sale - Fresh Produce,bundle,0.0938,2025-10-19,2025-10-24,1.084
+284,7,Holiday Prep Savings,pct_off,0.1204,2025-11-15,2025-11-24,1.1415
+285,3,November Holiday Kickoff,pct_off,0.244,2025-11-18,2025-11-22,1.1195
+286,2,Holiday Prep Savings - Meat & Seafood,pct_off,0.156,2025-11-17,2025-11-26,1.1628
+287,2,Thanksgiving Feast Sale,loss_leader,0.3226,2025-11-09,2025-11-15,1.4173
+288,3,November Harvest Table Event - Dairy,loss_leader,0.2783,2025-11-10,2025-11-13,1.3315
+289,1,November Holiday Kickoff - Fresh Produce,pct_off,0.2242,2025-11-22,2025-11-27,1.199
+290,1,November Harvest Table Event,bundle,0.1252,2025-11-12,2025-11-17,1.1043
+291,4,Thanksgiving Feast Sale - Bakery,pct_off,0.1933,2025-11-15,2025-11-21,1.1254
+292,5,Pre-Holiday Stock-Up,loss_leader,0.2907,2025-11-16,2025-11-20,1.3529
+293,9,Christmas Table Event,loss_leader,0.2948,2025-12-22,2025-12-27,1.4982
+294,4,Holiday Entertaining Sale - Bakery,bogo,0.4427,2025-12-24,2025-12-27,1.2833
+295,6,Holiday Entertaining Sale - Frozen Foods,pct_off,0.2245,2025-12-13,2025-12-19,1.1171
+296,10,December Feast & Savings - Wellness,bundle,0.1354,2025-12-05,2025-12-11,1.0815
+297,1,Holiday Celebration Sale - Fresh Produce,bundle,0.1486,2025-12-13,2025-12-18,1.0809
+298,5,December Pantry Fill-Up - Deli,bogo,0.4946,2025-12-28,2025-12-31,1.3627
+299,2,Holiday Baking Event,bundle,0.1066,2025-12-22,2025-12-31,1.118
+300,9,Year-End Savings Blowout - Snacks,bogo,0.4482,2025-12-04,2025-12-13,1.3976
+301,2,December Pantry Fill-Up,bundle,0.1173,2025-12-04,2025-12-09,1.1181
+302,7,January Fresh Start Savings - Grocery,bundle,0.138,2026-01-18,2026-01-23,1.1281
+303,7,Winter Wellness Event - Grocery,bogo,0.4889,2026-01-07,2026-01-14,1.3338
+304,1,January Fresh Start Savings,loss_leader,0.3027,2026-01-27,2026-01-30,1.4242
+305,1,New Year New You Sale,pct_off,0.1951,2026-01-07,2026-01-15,1.1408
+306,3,January Pantry Stock-Up,pct_off,0.1972,2026-01-20,2026-01-29,1.1897
+307,4,Winter Wellness Event,pct_off,0.1624,2026-01-15,2026-01-23,1.1239
+308,8,Winter Wellness Event - Beverages,pct_off,0.1008,2026-01-01,2026-01-06,1.1413
+309,8,February Fresh Picks - Beverages,loss_leader,0.2992,2026-02-01,2026-02-09,1.3809
+310,9,February Fresh Picks,bundle,0.1478,2026-02-16,2026-02-25,1.1463
+311,4,February Love & Savings - Bakery,bundle,0.1063,2026-02-09,2026-02-16,1.0957
+312,8,Game Day Grub Sale,bogo,0.4016,2026-02-18,2026-02-20,1.2809
+313,5,February Fresh Picks - Deli,pct_off,0.242,2026-02-15,2026-02-19,1.1928
+314,2,February Love & Savings,bundle,0.0922,2026-02-18,2026-02-22,1.1379
+315,6,Valentine's Sweets Sale - Frozen Foods,bogo,0.4845,2026-02-01,2026-02-10,1.2512
+316,9,February Fresh Picks,pct_off,0.2427,2026-02-04,2026-02-11,1.1011
+317,10,Valentine's Sweets Sale,pct_off,0.1411,2026-02-05,2026-02-12,1.1357
+318,4,March Madness Snack Sale - Bakery,pct_off,0.1214,2026-03-20,2026-03-28,1.1571
+319,5,March Fresh Start Event,pct_off,0.1406,2026-03-09,2026-03-17,1.1177
+320,2,March Fresh Start Event - Meat & Seafood,bundle,0.1144,2026-03-21,2026-03-30,1.082
+321,10,St. Patrick's Day Feast - Wellness,loss_leader,0.2526,2026-03-11,2026-03-18,1.3016
+322,3,Spring Forward Savings,pct_off,0.1982,2026-03-17,2026-03-19,1.1971
+323,3,March Madness Snack Sale,bogo,0.4109,2026-03-06,2026-03-12,1.2699
+324,7,Early Spring BBQ Preview,pct_off,0.1641,2026-03-18,2026-03-24,1.195
+325,2,March Madness Snack Sale,bogo,0.4327,2026-03-04,2026-03-10,1.3664
+326,3,Spring Forward Savings - Dairy,bundle,0.0849,2026-03-24,2026-03-29,1.1393
+327,9,Spring Into Savings,bundle,0.0819,2026-04-20,2026-04-26,1.122
+328,3,April Fresh Picks Event,bundle,0.1138,2026-04-22,2026-04-27,1.0942
+329,7,Easter Feast Sale - Grocery,bundle,0.1012,2026-04-18,2026-04-25,1.1381
+330,10,Easter Feast Sale - Wellness,bundle,0.0947,2026-04-26,2026-04-29,1.0926
+331,10,Easter Table Sale - Wellness,bogo,0.437,2026-04-11,2026-04-20,1.2759
+332,3,Spring Celebration Savings - Dairy,pct_off,0.1457,2026-04-15,2026-04-17,1.1213
+333,2,Spring Celebration Savings,loss_leader,0.2837,2026-04-08,2026-04-17,1.4616
+334,8,Spring Celebration Savings - Beverages,pct_off,0.1596,2026-04-20,2026-04-28,1.1314
+335,9,Easter Feast Sale - Snacks,pct_off,0.2012,2026-04-09,2026-04-14,1.1222
+336,1,Spring Celebration Savings,bogo,0.4901,2026-04-20,2026-04-22,1.38
+337,2,May Outdoor Feast Sale,bogo,0.4873,2026-05-16,2026-05-24,1.3765
+338,9,Mother's Day Brunch Sale,loss_leader,0.2763,2026-05-15,2026-05-23,1.4111
+339,10,Mother's Day Brunch Sale - Wellness,bogo,0.4834,2026-05-17,2026-05-25,1.3164
+340,4,May Outdoor Feast Sale,pct_off,0.1984,2026-05-17,2026-05-22,1.1799
+341,1,Memorial Day Grilling Event,loss_leader,0.3294,2026-05-09,2026-05-17,1.4429
+342,8,Spring BBQ Kickoff,pct_off,0.146,2026-05-20,2026-05-23,1.1054
+343,9,Summer Fresh Picks - Snacks,pct_off,0.1208,2026-06-06,2026-06-13,1.1739
+344,6,Summer Fresh Picks - Frozen Foods,loss_leader,0.3,2026-06-13,2026-06-17,1.3111
+345,1,Father's Day Feast - Fresh Produce,bundle,0.1384,2026-06-12,2026-06-18,1.1402
+346,6,June Backyard BBQ Sale,bogo,0.4179,2026-06-20,2026-06-27,1.3737
+347,8,June Grilling Event,bogo,0.4239,2026-06-14,2026-06-23,1.3352
+348,2,Summer Kickoff Sale,loss_leader,0.3233,2026-06-16,2026-06-23,1.4647
+349,6,Summer Kickoff Sale - Frozen Foods,bundle,0.1079,2026-06-03,2026-06-07,1.1212
+350,9,Summer Fresh Picks,pct_off,0.1814,2026-06-25,2026-06-28,1.1115
+351,8,Mid-Summer Refresh,bundle,0.1057,2026-07-22,2026-07-31,1.1013
+352,9,Peak Summer Sale,bogo,0.4542,2026-07-01,2026-07-09,1.2782
+353,3,Summer Grilling Event - Dairy,bogo,0.4757,2026-07-08,2026-07-11,1.3203
+354,1,July Fresh & Cool Savings - Fresh Produce,bundle,0.0827,2026-07-07,2026-07-13,1.081
+355,8,Peak Summer Sale - Beverages,pct_off,0.2087,2026-07-06,2026-07-10,1.1029
+356,7,Summer Grilling Event,pct_off,0.1956,2026-07-09,2026-07-17,1.1518
+357,3,August Fresh Start Sale,loss_leader,0.2886,2026-08-17,2026-08-22,1.4629
+358,7,August Fresh Start Sale - Grocery,bundle,0.1298,2026-08-11,2026-08-15,1.1376
+359,9,Late Summer BBQ Blowout,bundle,0.1285,2026-08-10,2026-08-16,1.1374
+360,6,Late Summer BBQ Blowout - Frozen Foods,pct_off,0.1629,2026-08-13,2026-08-16,1.1719
+361,10,Late Summer BBQ Blowout,bogo,0.4458,2026-08-16,2026-08-22,1.2921
+362,2,Late Summer BBQ Blowout,bundle,0.144,2026-08-21,2026-08-29,1.1191
+363,4,Late Summer BBQ Blowout,bundle,0.1204,2026-08-17,2026-08-25,1.0948
+364,7,Back-to-School Savings - Grocery,pct_off,0.1851,2026-08-01,2026-08-09,1.1931
+365,5,August Harvest Picks,loss_leader,0.308,2026-08-24,2026-08-29,1.3012
+366,6,Back-to-Routine Savings,pct_off,0.216,2026-09-03,2026-09-12,1.1308
+367,3,Labor Day Feast Sale - Dairy,bundle,0.1345,2026-09-06,2026-09-13,1.083
+368,5,Labor Day Feast Sale,bundle,0.0806,2026-09-13,2026-09-17,1.1234
+369,4,September Pantry Reset,bundle,0.0932,2026-09-08,2026-09-13,1.1405
+370,9,Back-to-Routine Savings - Snacks,bogo,0.4502,2026-09-15,2026-09-21,1.2627
+371,7,Labor Day Feast Sale - Grocery,pct_off,0.162,2026-09-04,2026-09-07,1.1282
+372,4,September Fresh Picks Event,pct_off,0.1142,2026-09-14,2026-09-21,1.1859
+373,3,September Fresh Picks Event,pct_off,0.1851,2026-09-20,2026-09-24,1.1543
+374,7,Labor Day Feast Sale,bogo,0.4331,2026-09-13,2026-09-19,1.3892
+375,4,Fall Flavors Event,bundle,0.1176,2026-10-04,2026-10-08,1.0994
+376,5,Fall Flavors Event - Deli,loss_leader,0.299,2026-10-02,2026-10-06,1.3742
+377,2,October Harvest Festival - Meat & Seafood,bundle,0.0999,2026-10-24,2026-10-28,1.1357
+378,5,October Cozy Comfort Sale - Deli,loss_leader,0.3336,2026-10-20,2026-10-26,1.4517
+379,6,October Cozy Comfort Sale,loss_leader,0.3166,2026-10-10,2026-10-17,1.3978
+380,4,October Cozy Comfort Sale,pct_off,0.147,2026-10-20,2026-10-22,1.1955
+381,9,Fall Flavors Event - Snacks,pct_off,0.2191,2026-10-05,2026-10-11,1.1572
+382,7,October Harvest Festival - Grocery,pct_off,0.1648,2026-10-08,2026-10-17,1.1143
+383,3,Fall Flavors Event,loss_leader,0.3075,2026-10-25,2026-10-28,1.4836
+384,3,October Cozy Comfort Sale,bogo,0.4992,2026-10-14,2026-10-21,1.2665
+385,3,November Holiday Kickoff,bogo,0.4586,2026-11-19,2026-11-22,1.3569
+386,7,November Holiday Kickoff,bogo,0.4241,2026-11-19,2026-11-25,1.3196
+387,2,Thanksgiving Feast Sale - Meat & Seafood,bundle,0.0997,2026-11-25,2026-11-28,1.0906
+388,2,Pre-Holiday Stock-Up,bundle,0.1276,2026-11-08,2026-11-16,1.1352
+389,2,Thanksgiving Feast Sale - Meat & Seafood,pct_off,0.1072,2026-11-22,2026-11-24,1.1801
+390,4,Pre-Holiday Stock-Up,loss_leader,0.3496,2026-11-03,2026-11-05,1.3961
+391,8,December Pantry Fill-Up,loss_leader,0.3403,2026-12-01,2026-12-09,1.3102
+392,2,Holiday Baking Event - Meat & Seafood,bogo,0.4804,2026-12-18,2026-12-20,1.2926
+393,2,Holiday Baking Event,pct_off,0.206,2026-12-04,2026-12-08,1.1528
+394,3,Holiday Baking Event - Dairy,bogo,0.4771,2026-12-08,2026-12-17,1.31
+395,1,Christmas Table Event - Fresh Produce,bogo,0.4833,2026-12-09,2026-12-18,1.353
+396,4,Christmas Table Event - Bakery,bundle,0.1168,2026-12-04,2026-12-06,1.0858
+397,10,Christmas Table Event,pct_off,0.1894,2026-12-03,2026-12-12,1.1375
+398,3,January Pantry Stock-Up,bogo,0.4205,2027-01-01,2027-01-06,1.3981
+399,1,New Year New You Sale - Fresh Produce,pct_off,0.1565,2027-01-10,2027-01-18,1.1936
+400,9,January Fresh Start Savings,pct_off,0.1766,2027-01-16,2027-01-24,1.1397
+401,6,Winter Wellness Event - Frozen Foods,bogo,0.4346,2027-01-07,2027-01-13,1.2898
+402,10,January Fresh Start Savings - Wellness,bundle,0.0939,2027-01-12,2027-01-17,1.0934
+403,7,Cold Weather Comfort Savings,pct_off,0.1932,2027-01-04,2027-01-07,1.129
+404,7,Winter Wellness Event,loss_leader,0.3024,2027-01-11,2027-01-17,1.3147
+405,10,January Fresh Start Savings,pct_off,0.2481,2027-01-02,2027-01-08,1.1488
+406,1,Cold Weather Comfort Savings,pct_off,0.1868,2027-01-03,2027-01-09,1.1715
+407,2,Cold Weather Comfort Savings,pct_off,0.1224,2027-01-03,2027-01-06,1.1972
+408,5,February Fresh Picks,pct_off,0.2486,2027-02-26,2027-02-28,1.1851
+409,4,Valentine's Sweets Sale,pct_off,0.2424,2027-02-04,2027-02-12,1.1455
+410,8,February Fresh Picks,pct_off,0.2276,2027-02-08,2027-02-13,1.165
+411,9,Valentine's Sweets Sale,bundle,0.1263,2027-02-20,2027-02-23,1.1236
+412,7,February Love & Savings,bundle,0.0922,2027-02-06,2027-02-12,1.1301
+413,1,February Love & Savings,bundle,0.1043,2027-02-18,2027-02-25,1.142
+414,6,Sweet Treats Event,bundle,0.1364,2027-02-10,2027-02-15,1.0969
+415,2,Spring Forward Savings,bundle,0.1083,2027-03-13,2027-03-22,1.1021
+416,3,Early Spring BBQ Preview - Dairy,bundle,0.1485,2027-03-03,2027-03-05,1.1137
+417,3,Spring Forward Savings,pct_off,0.1779,2027-03-14,2027-03-19,1.144
+418,4,March Fresh Start Event - Bakery,pct_off,0.1015,2027-03-09,2027-03-16,1.1634
+419,3,Spring Forward Savings - Dairy,pct_off,0.1304,2027-03-26,2027-03-28,1.1499
+420,10,March Madness Snack Sale - Wellness,bundle,0.1455,2027-03-06,2027-03-09,1.0906
+421,6,Easter Table Sale - Frozen Foods,bogo,0.4923,2027-04-19,2027-04-25,1.2991
+422,6,April Fresh Picks Event - Frozen Foods,pct_off,0.1752,2027-04-12,2027-04-16,1.1613
+423,10,Easter Feast Sale - Wellness,bundle,0.0893,2027-04-04,2027-04-06,1.081
+424,5,Easter Feast Sale,pct_off,0.2442,2027-04-06,2027-04-13,1.1991
+425,10,Spring Celebration Savings - Wellness,loss_leader,0.3285,2027-04-10,2027-04-18,1.3368
+426,5,Easter Table Sale,bogo,0.4612,2027-04-26,2027-04-29,1.3107
+427,9,Spring BBQ Kickoff,bogo,0.4242,2027-05-08,2027-05-14,1.3882
+428,9,Memorial Day Grilling Event,loss_leader,0.3147,2027-05-15,2027-05-20,1.4811
+429,9,Spring BBQ Kickoff,bundle,0.096,2027-05-22,2027-05-25,1.1361
+430,8,Mother's Day Brunch Sale,pct_off,0.1954,2027-05-19,2027-05-25,1.1737
+431,6,May Fresh Flavors Event,loss_leader,0.3018,2027-05-11,2027-05-13,1.4298
+432,7,May Outdoor Feast Sale,pct_off,0.1786,2027-05-05,2027-05-14,1.1569
+433,5,May Outdoor Feast Sale,loss_leader,0.3158,2027-05-11,2027-05-13,1.4535
+434,2,Memorial Day Grilling Event,pct_off,0.1203,2027-05-19,2027-05-22,1.1862
+435,5,May Fresh Flavors Event - Deli,bundle,0.104,2027-05-20,2027-05-26,1.1387
+436,8,Summer Kickoff Sale - Beverages,pct_off,0.1367,2027-06-05,2027-06-13,1.1652
+437,1,June Backyard BBQ Sale - Fresh Produce,loss_leader,0.3193,2027-06-22,2027-06-30,1.4796
+438,3,Summer Fresh Picks,loss_leader,0.2834,2027-06-13,2027-06-19,1.3058
+439,9,Summer Fresh Picks,pct_off,0.15,2027-06-03,2027-06-07,1.1552
+440,6,Summer Fresh Picks,bogo,0.4454,2027-06-07,2027-06-09,1.3866
+441,6,June Grilling Event,bogo,0.4288,2027-06-17,2027-06-20,1.3461
+442,8,Summer Kickoff Sale - Beverages,loss_leader,0.3016,2027-06-27,2027-06-29,1.4253
+443,9,June Backyard BBQ Sale,loss_leader,0.2675,2027-06-08,2027-06-16,1.4632
+444,8,Summer Kickoff Sale,bundle,0.0826,2027-06-17,2027-06-19,1.1411
+445,10,Mid-Summer Refresh,bundle,0.1257,2027-07-14,2027-07-18,1.1445
+446,8,July Fresh & Cool Savings,pct_off,0.2047,2027-07-24,2027-07-26,1.1482
+447,2,Peak Summer Sale,pct_off,0.1633,2027-07-10,2027-07-13,1.1865
+448,6,July 4th Celebration Sale,pct_off,0.2414,2027-07-23,2027-07-26,1.1108
+449,8,Peak Summer Sale,loss_leader,0.3492,2027-07-14,2027-07-18,1.3416
+450,7,July 4th Celebration Sale,loss_leader,0.3135,2027-07-13,2027-07-22,1.3889
+451,9,Summer Grilling Event,bundle,0.1475,2027-07-06,2027-07-11,1.1363
+452,7,August Harvest Picks,pct_off,0.1406,2027-08-10,2027-08-16,1.1567
+453,2,School Lunch Pack-Up Sale,bundle,0.1164,2027-08-21,2027-08-23,1.1474
+454,8,School Lunch Pack-Up Sale,pct_off,0.2226,2027-08-05,2027-08-11,1.1519
+455,1,August Harvest Picks,bundle,0.0859,2027-08-16,2027-08-18,1.0979
+456,9,Back-to-School Savings - Snacks,bogo,0.4514,2027-08-11,2027-08-20,1.3336
+457,10,Back-to-School Savings - Wellness,bogo,0.4765,2027-08-04,2027-08-09,1.3802
+458,1,Back-to-Routine Savings,loss_leader,0.2857,2027-09-08,2027-09-12,1.4199
+459,7,September Pantry Reset,bundle,0.1019,2027-09-08,2027-09-15,1.1078
+460,9,September Pantry Reset,pct_off,0.1574,2027-09-07,2027-09-10,1.133
+461,2,Back-to-Routine Savings,bundle,0.135,2027-09-20,2027-09-25,1.1002
+462,1,Labor Day Feast Sale,pct_off,0.1593,2027-09-20,2027-09-28,1.1314
+463,7,Fall Harvest Preview - Grocery,bundle,0.1005,2027-09-17,2027-09-22,1.0952
+464,3,Labor Day Feast Sale - Dairy,loss_leader,0.3482,2027-09-26,2027-09-30,1.3873
+465,3,Fall Harvest Preview,bundle,0.1236,2027-09-05,2027-09-07,1.1308
+466,5,October Harvest Festival - Deli,bundle,0.0978,2027-10-23,2027-10-31,1.0804
+467,1,Fall Flavors Event,pct_off,0.1109,2027-10-14,2027-10-21,1.1805
+468,4,Halloween Treat Sale,bogo,0.4028,2027-10-11,2027-10-20,1.3376
+469,1,Halloween Treat Sale - Fresh Produce,pct_off,0.2494,2027-10-25,2027-10-30,1.1533
+470,9,Halloween Treat Sale,pct_off,0.1358,2027-10-29,2027-10-31,1.1109
+471,6,October Harvest Festival - Frozen Foods,bundle,0.1307,2027-10-16,2027-10-23,1.1165
+472,2,Thanksgiving Feast Sale,loss_leader,0.2829,2027-11-11,2027-11-20,1.3237
+473,6,November Harvest Table Event - Frozen Foods,loss_leader,0.349,2027-11-17,2027-11-24,1.3416
+474,1,November Holiday Kickoff - Fresh Produce,pct_off,0.1312,2027-11-14,2027-11-18,1.1418
+475,3,November Holiday Kickoff,pct_off,0.1745,2027-11-04,2027-11-10,1.1173
+476,7,November Holiday Kickoff - Grocery,bundle,0.1369,2027-11-23,2027-11-30,1.1041
+477,5,Thanksgiving Feast Sale,loss_leader,0.307,2027-11-23,2027-11-30,1.4316
+478,3,Pre-Holiday Stock-Up - Dairy,loss_leader,0.2929,2027-11-18,2027-11-20,1.3274
+479,1,Holiday Prep Savings,bogo,0.4528,2027-11-02,2027-11-08,1.33
+480,2,Holiday Entertaining Sale,bogo,0.4306,2027-12-19,2027-12-27,1.372
+481,7,Year-End Savings Blowout - Grocery,loss_leader,0.2904,2027-12-06,2027-12-14,1.3655
+482,3,Holiday Celebration Sale,bogo,0.4386,2027-12-22,2027-12-27,1.3287
+483,5,December Feast & Savings,loss_leader,0.316,2027-12-11,2027-12-14,1.4675
+484,1,Holiday Entertaining Sale - Fresh Produce,loss_leader,0.3113,2027-12-12,2027-12-21,1.4841
+485,9,Year-End Savings Blowout,loss_leader,0.3211,2027-12-01,2027-12-06,1.4237
+486,7,New Year New You Sale,pct_off,0.1927,2028-01-05,2028-01-12,1.1533
+487,10,Winter Wellness Event,bundle,0.1035,2028-01-11,2028-01-14,1.0839
+488,9,January Fresh Start Savings,bundle,0.0892,2028-01-19,2028-01-28,1.1298
+489,4,Winter Wellness Event - Bakery,pct_off,0.1934,2028-01-09,2028-01-11,1.1983
+490,1,January Fresh Start Savings,pct_off,0.1665,2028-01-08,2028-01-12,1.1842
+491,4,January Fresh Start Savings,pct_off,0.1637,2028-01-16,2028-01-22,1.1339
+492,9,February Love & Savings,pct_off,0.1895,2028-02-10,2028-02-13,1.1486
+493,2,February Love & Savings - Meat & Seafood,bogo,0.4956,2028-02-05,2028-02-13,1.2569
+494,3,February Fresh Picks,bundle,0.0823,2028-02-11,2028-02-15,1.0923
+495,9,February Fresh Picks,bogo,0.4934,2028-02-04,2028-02-08,1.25
+496,9,February Love & Savings,bundle,0.1202,2028-02-19,2028-02-28,1.11
+497,4,Valentine's Sweets Sale,bogo,0.4563,2028-02-22,2028-02-24,1.3737
+498,8,Valentine's Sweets Sale,pct_off,0.2196,2028-02-15,2028-02-17,1.1384
+499,4,Sweet Treats Event,bundle,0.1161,2028-02-12,2028-02-18,1.0926
+500,5,Valentine's Sweets Sale,bogo,0.4496,2028-02-07,2028-02-12,1.364
+501,4,Game Day Grub Sale,bundle,0.0918,2028-02-02,2028-02-07,1.1362
+502,9,Spring Forward Savings - Snacks,bogo,0.4815,2028-03-07,2028-03-09,1.3511
+503,7,St. Patrick's Day Feast,pct_off,0.1934,2028-03-02,2028-03-11,1.1673
+504,4,Early Spring BBQ Preview - Bakery,pct_off,0.2459,2028-03-14,2028-03-17,1.1491
+505,2,Early Spring BBQ Preview,bundle,0.1461,2028-03-12,2028-03-14,1.1157
+506,4,Spring Forward Savings,bundle,0.0965,2028-03-28,2028-03-31,1.1283
+507,4,St. Patrick's Day Feast,pct_off,0.1081,2028-03-19,2028-03-23,1.1946
+508,3,Early Spring BBQ Preview,pct_off,0.1562,2028-03-12,2028-03-14,1.1496
+509,10,Spring Forward Savings - Wellness,bundle,0.0825,2028-03-12,2028-03-14,1.1177
+510,5,March Madness Snack Sale - Deli,pct_off,0.1043,2028-03-15,2028-03-19,1.1593
+511,5,Spring Celebration Savings,pct_off,0.1412,2028-04-12,2028-04-21,1.1931
+512,4,Spring Into Savings,bogo,0.4164,2028-04-05,2028-04-13,1.2842
+513,10,Easter Table Sale,bundle,0.1041,2028-04-02,2028-04-08,1.1305
+514,3,April Fresh Picks Event,bundle,0.0913,2028-04-20,2028-04-27,1.1408
+515,6,Spring Celebration Savings,bundle,0.1107,2028-04-27,2028-04-30,1.1483
+516,4,April Fresh Picks Event - Bakery,bundle,0.1057,2028-04-19,2028-04-26,1.1472
+517,10,May Fresh Flavors Event - Wellness,pct_off,0.1756,2028-05-11,2028-05-18,1.1866
+518,3,Memorial Day Grilling Event - Dairy,pct_off,0.2376,2028-05-19,2028-05-24,1.1395
+519,4,Spring BBQ Kickoff - Bakery,bundle,0.0853,2028-05-04,2028-05-12,1.1001
+520,5,May Fresh Flavors Event,loss_leader,0.3236,2028-05-19,2028-05-25,1.4076
+521,2,May Fresh Flavors Event,bogo,0.4475,2028-05-22,2028-05-26,1.3467
+522,3,Mother's Day Brunch Sale - Dairy,bundle,0.1292,2028-05-27,2028-05-30,1.1421
+523,9,Summer Kickoff Sale,bogo,0.4669,2028-06-07,2028-06-12,1.2564
+524,5,June Grilling Event,loss_leader,0.2611,2028-06-05,2028-06-14,1.4803
+525,8,June Backyard BBQ Sale,loss_leader,0.323,2028-06-14,2028-06-19,1.3672
+526,9,Summer Fresh Picks - Snacks,pct_off,0.2234,2028-06-17,2028-06-24,1.1104
+527,1,June Grilling Event - Fresh Produce,loss_leader,0.2791,2028-06-16,2028-06-25,1.3765
+528,6,June Backyard BBQ Sale,loss_leader,0.3051,2028-06-21,2028-06-29,1.3725
+529,6,June Backyard BBQ Sale,loss_leader,0.312,2028-06-04,2028-06-07,1.4861
+530,8,June Backyard BBQ Sale,loss_leader,0.3327,2028-06-21,2028-06-27,1.4926
+531,8,July 4th Celebration Sale,loss_leader,0.2975,2028-07-22,2028-07-30,1.4378
+532,8,Summer Grilling Event,bogo,0.4402,2028-07-05,2028-07-08,1.2744
+533,3,Peak Summer Sale - Dairy,loss_leader,0.275,2028-07-23,2028-07-28,1.4098
+534,6,Summer Grilling Event,bogo,0.4575,2028-07-15,2028-07-18,1.3722
+535,2,July 4th Celebration Sale - Meat & Seafood,loss_leader,0.2553,2028-07-06,2028-07-10,1.4023
+536,2,Mid-Summer Refresh,bundle,0.1377,2028-07-15,2028-07-18,1.1414
+537,9,Peak Summer Sale,loss_leader,0.3455,2028-07-01,2028-07-08,1.3973
+538,1,August Harvest Picks - Fresh Produce,bundle,0.134,2028-08-09,2028-08-17,1.1325
+539,7,Late Summer BBQ Blowout - Grocery,bogo,0.4054,2028-08-19,2028-08-28,1.2679
+540,8,August Harvest Picks - Beverages,pct_off,0.2126,2028-08-10,2028-08-18,1.1794
+541,10,Late Summer BBQ Blowout,pct_off,0.2025,2028-08-16,2028-08-25,1.1849
+542,5,Late Summer BBQ Blowout,loss_leader,0.2561,2028-08-17,2028-08-21,1.329
+543,6,August Harvest Picks,loss_leader,0.2986,2028-08-08,2028-08-15,1.3254
+544,5,August Harvest Picks,pct_off,0.1283,2028-08-05,2028-08-07,1.181
+545,2,Back-to-School Savings - Meat & Seafood,pct_off,0.2426,2028-08-12,2028-08-20,1.144
+546,9,September Fresh Picks Event,loss_leader,0.3195,2028-09-11,2028-09-18,1.3106
+547,6,Back-to-Routine Savings - Frozen Foods,loss_leader,0.3128,2028-09-05,2028-09-07,1.3335
+548,10,September Fresh Picks Event,loss_leader,0.2725,2028-09-14,2028-09-19,1.4894
+549,5,Fall Harvest Preview,bogo,0.4031,2028-09-15,2028-09-17,1.3091
+550,7,September Pantry Reset,pct_off,0.1213,2028-09-07,2028-09-16,1.1022
+551,10,September Pantry Reset,bundle,0.1499,2028-09-07,2028-09-09,1.084
+552,7,September Pantry Reset,bogo,0.4836,2028-09-24,2028-09-26,1.3426
+553,8,Fall Harvest Preview,bundle,0.0873,2028-09-15,2028-09-19,1.1196
+554,6,Fall Harvest Preview - Frozen Foods,bundle,0.1024,2028-09-16,2028-09-21,1.1499
+555,4,October Harvest Festival,bogo,0.4503,2028-10-15,2028-10-24,1.2778
+556,5,Trick or Treat Savings - Deli,bogo,0.4359,2028-10-23,2028-10-26,1.342
+557,9,October Harvest Festival,pct_off,0.1026,2028-10-21,2028-10-25,1.1923
+558,3,Halloween Treat Sale,pct_off,0.2237,2028-10-22,2028-10-27,1.1574
+559,7,Fall Flavors Event - Grocery,pct_off,0.1268,2028-10-24,2028-10-27,1.1929
+560,6,October Harvest Festival - Frozen Foods,pct_off,0.1681,2028-10-14,2028-10-20,1.1775
+561,8,Fall Flavors Event,pct_off,0.1496,2028-10-14,2028-10-22,1.1525
+562,7,Halloween Treat Sale,pct_off,0.1059,2028-10-04,2028-10-09,1.1101
+563,2,Pre-Holiday Stock-Up,loss_leader,0.2527,2028-11-23,2028-11-29,1.3967
+564,2,Thanksgiving Feast Sale,pct_off,0.246,2028-11-13,2028-11-19,1.1011
+565,3,November Holiday Kickoff,pct_off,0.1065,2028-11-14,2028-11-23,1.1348
+566,8,Thanksgiving Feast Sale,bundle,0.1258,2028-11-21,2028-11-28,1.1007
+567,1,Thanksgiving Feast Sale,pct_off,0.1685,2028-11-20,2028-11-27,1.1841
+568,7,November Harvest Table Event,bogo,0.4556,2028-11-21,2028-11-29,1.2793
+569,8,Holiday Baking Event,bundle,0.103,2028-12-14,2028-12-18,1.1265
+570,3,Holiday Celebration Sale,pct_off,0.2358,2028-12-15,2028-12-20,1.131
+571,5,Holiday Baking Event,bundle,0.1163,2028-12-28,2028-12-31,1.1371
+572,3,Holiday Baking Event,loss_leader,0.3064,2028-12-21,2028-12-24,1.4816
+573,1,Holiday Celebration Sale,bundle,0.106,2028-12-05,2028-12-08,1.0831
+574,10,Christmas Table Event - Wellness,loss_leader,0.338,2028-12-05,2028-12-13,1.3486
+575,8,Holiday Entertaining Sale,bogo,0.4721,2028-12-01,2028-12-07,1.2693
+576,3,December Feast & Savings,bogo,0.4594,2028-12-02,2028-12-05,1.3642
+577,7,December Feast & Savings - Grocery,loss_leader,0.2928,2028-12-12,2028-12-17,1.4087
+578,2,December Pantry Fill-Up,loss_leader,0.2942,2028-12-23,2028-12-27,1.3922
+579,6,Winter Wellness Event - Frozen Foods,pct_off,0.2004,2029-01-19,2029-01-25,1.1715
+580,9,New Year New You Sale,bundle,0.0838,2029-01-18,2029-01-27,1.1003
+581,10,January Fresh Start Savings,pct_off,0.2099,2029-01-20,2029-01-25,1.1804
+582,2,Winter Wellness Event,loss_leader,0.3232,2029-01-02,2029-01-09,1.4837
+583,3,Cold Weather Comfort Savings,pct_off,0.168,2029-01-12,2029-01-19,1.1407
+584,5,Cold Weather Comfort Savings,loss_leader,0.2505,2029-01-17,2029-01-26,1.4588
+585,5,January Pantry Stock-Up,pct_off,0.1975,2029-01-08,2029-01-10,1.1299
+586,1,New Year New You Sale,bundle,0.1368,2029-01-10,2029-01-12,1.0855
+587,10,Valentine's Sweets Sale,bundle,0.1076,2029-02-04,2029-02-06,1.0925
+588,4,Game Day Grub Sale,bundle,0.1223,2029-02-18,2029-02-23,1.1138
+589,2,February Fresh Picks,bogo,0.4715,2029-02-12,2029-02-21,1.2807
+590,8,February Fresh Picks - Beverages,loss_leader,0.3099,2029-02-14,2029-02-20,1.3994
+591,4,Game Day Grub Sale,pct_off,0.1271,2029-02-11,2029-02-17,1.1753
+592,3,February Fresh Picks,pct_off,0.1166,2029-02-03,2029-02-09,1.1378
+593,5,February Love & Savings - Deli,bundle,0.0824,2029-02-09,2029-02-16,1.1428
+594,4,Sweet Treats Event - Bakery,pct_off,0.2163,2029-02-01,2029-02-04,1.1603
+595,2,March Fresh Start Event,pct_off,0.1343,2029-03-13,2029-03-17,1.1086
+596,3,March Fresh Start Event - Dairy,bundle,0.0972,2029-03-20,2029-03-26,1.1078
+597,6,March Fresh Start Event,pct_off,0.2062,2029-03-24,2029-03-30,1.1687
+598,3,Spring Forward Savings - Dairy,loss_leader,0.3231,2029-03-08,2029-03-11,1.3834
+599,2,Spring Forward Savings,bundle,0.1188,2029-03-18,2029-03-27,1.0873
+600,6,March Madness Snack Sale - Frozen Foods,bundle,0.0827,2029-03-03,2029-03-08,1.1058
+601,2,Easter Feast Sale,bundle,0.0826,2029-04-04,2029-04-09,1.1464
+602,4,Easter Table Sale,loss_leader,0.2917,2029-04-01,2029-04-07,1.3266
+603,3,Spring Celebration Savings,bundle,0.0884,2029-04-12,2029-04-17,1.1371
+604,3,Easter Table Sale - Dairy,pct_off,0.2002,2029-04-20,2029-04-28,1.1307
+605,10,Easter Feast Sale,bogo,0.4416,2029-04-05,2029-04-14,1.2967
+606,1,April Fresh Picks Event,bogo,0.4292,2029-04-12,2029-04-15,1.2977
+607,7,Easter Table Sale,bundle,0.1227,2029-04-13,2029-04-17,1.1459
+608,5,Spring Celebration Savings,bogo,0.4823,2029-04-08,2029-04-12,1.3521
+609,4,Memorial Day Grilling Event,loss_leader,0.3381,2029-05-19,2029-05-21,1.4961
+610,5,Spring BBQ Kickoff,bogo,0.409,2029-05-14,2029-05-17,1.2547
+611,3,Spring BBQ Kickoff - Dairy,bundle,0.1035,2029-05-07,2029-05-10,1.1374
+612,10,Spring BBQ Kickoff - Wellness,pct_off,0.2386,2029-05-19,2029-05-26,1.1048
+613,1,Memorial Day Grilling Event,loss_leader,0.3215,2029-05-13,2029-05-16,1.3967
+614,3,May Outdoor Feast Sale,bundle,0.1077,2029-05-12,2029-05-19,1.1007
+615,7,Mother's Day Brunch Sale - Grocery,loss_leader,0.3169,2029-05-05,2029-05-08,1.4829
+616,8,Spring BBQ Kickoff,loss_leader,0.2893,2029-05-09,2029-05-11,1.4499
+617,5,Mother's Day Brunch Sale,pct_off,0.2201,2029-05-18,2029-05-21,1.1398
+618,2,Mother's Day Brunch Sale,pct_off,0.1806,2029-05-06,2029-05-14,1.1797
+619,10,Summer Fresh Picks,loss_leader,0.3441,2029-06-23,2029-06-30,1.4721
+620,8,June Backyard BBQ Sale - Beverages,bundle,0.1377,2029-06-20,2029-06-25,1.1341
+621,5,June Backyard BBQ Sale,bundle,0.1234,2029-06-19,2029-06-22,1.1181
+622,4,Summer Kickoff Sale - Bakery,bundle,0.1066,2029-06-07,2029-06-14,1.1496
+623,5,Summer Kickoff Sale - Deli,loss_leader,0.2506,2029-06-09,2029-06-11,1.3801
+624,9,Summer Fresh Picks,pct_off,0.1922,2029-06-09,2029-06-12,1.1334
+625,4,Summer Kickoff Sale,pct_off,0.1283,2029-06-20,2029-06-29,1.1358
+626,9,June Grilling Event,pct_off,0.1636,2029-06-14,2029-06-20,1.1423
+627,8,Mid-Summer Refresh,bundle,0.114,2029-07-01,2029-07-10,1.1164
+628,9,Mid-Summer Refresh - Snacks,pct_off,0.109,2029-07-13,2029-07-18,1.1673
+629,8,Mid-Summer Refresh - Beverages,loss_leader,0.2566,2029-07-17,2029-07-23,1.4895
+630,6,July Fresh & Cool Savings - Frozen Foods,bundle,0.126,2029-07-04,2029-07-07,1.1295
+631,7,Peak Summer Sale - Grocery,bundle,0.0806,2029-07-04,2029-07-06,1.1112
+632,4,Peak Summer Sale,pct_off,0.1083,2029-07-20,2029-07-22,1.1415
+633,6,July Fresh & Cool Savings - Frozen Foods,loss_leader,0.3274,2029-07-13,2029-07-22,1.4839
+634,1,Mid-Summer Refresh,loss_leader,0.2651,2029-07-25,2029-07-30,1.3505
+635,9,July 4th Celebration Sale,bogo,0.463,2029-07-19,2029-07-22,1.2995
+636,6,August Harvest Picks - Frozen Foods,pct_off,0.1678,2029-08-24,2029-08-30,1.1129
+637,2,School Lunch Pack-Up Sale,bundle,0.1418,2029-08-17,2029-08-22,1.1247
+638,4,August Fresh Start Sale,bogo,0.4147,2029-08-05,2029-08-07,1.3768
+639,3,August Fresh Start Sale - Dairy,bogo,0.4386,2029-08-06,2029-08-15,1.2735
+640,1,August Harvest Picks,pct_off,0.229,2029-08-25,2029-08-31,1.1053
+641,6,August Harvest Picks,bundle,0.1246,2029-08-18,2029-08-23,1.1439
+642,9,September Pantry Reset - Snacks,bundle,0.1302,2029-09-15,2029-09-23,1.0932
+643,10,September Fresh Picks Event,pct_off,0.1718,2029-09-18,2029-09-24,1.1375
+644,5,Back-to-Routine Savings,bundle,0.1381,2029-09-15,2029-09-20,1.1098
+645,7,Back-to-Routine Savings,loss_leader,0.3248,2029-09-17,2029-09-21,1.4732
+646,3,September Pantry Reset - Dairy,bogo,0.4744,2029-09-02,2029-09-05,1.2789
+647,6,Back-to-Routine Savings - Frozen Foods,pct_off,0.1166,2029-09-03,2029-09-11,1.1227
+648,1,September Fresh Picks Event - Fresh Produce,bundle,0.1031,2029-09-07,2029-09-12,1.1051
+649,2,Back-to-Routine Savings,bundle,0.1042,2029-09-15,2029-09-24,1.1375
+650,9,Back-to-Routine Savings - Snacks,pct_off,0.1868,2029-09-28,2029-09-30,1.1797
+651,8,October Cozy Comfort Sale,pct_off,0.1595,2029-10-11,2029-10-13,1.1888
+652,9,October Cozy Comfort Sale - Snacks,loss_leader,0.3053,2029-10-23,2029-10-30,1.3768
+653,4,Halloween Treat Sale - Bakery,pct_off,0.189,2029-10-26,2029-10-30,1.1031
+654,6,October Cozy Comfort Sale,bundle,0.1245,2029-10-05,2029-10-13,1.0869
+655,4,Halloween Treat Sale - Bakery,bundle,0.1452,2029-10-16,2029-10-18,1.098
+656,7,October Harvest Festival,bundle,0.1224,2029-10-09,2029-10-17,1.1116
+657,9,October Cozy Comfort Sale,pct_off,0.2286,2029-10-16,2029-10-21,1.1405
+658,4,November Holiday Kickoff - Bakery,bogo,0.4255,2029-11-02,2029-11-05,1.352
+659,3,November Holiday Kickoff,bogo,0.4359,2029-11-06,2029-11-14,1.3081
+660,1,Thanksgiving Feast Sale,pct_off,0.1557,2029-11-18,2029-11-20,1.1779
+661,7,Holiday Prep Savings,bogo,0.4731,2029-11-04,2029-11-10,1.3638
+662,4,Thanksgiving Feast Sale - Bakery,bogo,0.4676,2029-11-15,2029-11-20,1.3749
+663,10,November Harvest Table Event,loss_leader,0.3425,2029-11-11,2029-11-15,1.4155
+664,2,Thanksgiving Feast Sale,bogo,0.4983,2029-11-23,2029-11-30,1.2672
+665,5,Holiday Prep Savings,bundle,0.1134,2029-11-05,2029-11-10,1.115
+666,1,Thanksgiving Feast Sale - Fresh Produce,bogo,0.4339,2029-11-01,2029-11-06,1.3353
+667,6,December Pantry Fill-Up - Frozen Foods,bogo,0.4644,2029-12-20,2029-12-23,1.3479
+668,8,December Feast & Savings,pct_off,0.1556,2029-12-23,2029-12-27,1.1814
+669,2,Holiday Entertaining Sale - Meat & Seafood,bogo,0.4457,2029-12-15,2029-12-18,1.2933
+670,1,December Pantry Fill-Up - Fresh Produce,pct_off,0.2308,2029-12-11,2029-12-16,1.1559
+671,7,December Feast & Savings - Grocery,bundle,0.1243,2029-12-21,2029-12-27,1.0887
+672,9,December Pantry Fill-Up,bogo,0.4384,2029-12-03,2029-12-10,1.329
+673,10,Winter Wellness Event,bundle,0.1158,2030-01-18,2030-01-26,1.142
+674,4,New Year New You Sale,pct_off,0.1113,2030-01-14,2030-01-21,1.106
+675,1,January Pantry Stock-Up,bogo,0.4248,2030-01-12,2030-01-21,1.2507
+676,10,New Year New You Sale,bundle,0.1322,2030-01-01,2030-01-10,1.0813
+677,1,January Pantry Stock-Up - Fresh Produce,bogo,0.4465,2030-01-05,2030-01-10,1.3281
+678,5,New Year New You Sale,bundle,0.087,2030-01-23,2030-01-28,1.0897
+679,8,New Year New You Sale,bundle,0.1277,2030-01-20,2030-01-27,1.0957
+680,1,January Pantry Stock-Up - Fresh Produce,bundle,0.0891,2030-01-23,2030-01-31,1.0893
+681,6,New Year New You Sale,bogo,0.4053,2030-01-15,2030-01-22,1.3745
+682,2,Winter Wellness Event,bundle,0.1202,2030-01-21,2030-01-27,1.1492
+683,8,Valentine's Sweets Sale,loss_leader,0.3281,2030-02-22,2030-02-24,1.3748
+684,5,February Love & Savings,pct_off,0.1427,2030-02-24,2030-02-26,1.1344
+685,3,February Fresh Picks,bogo,0.4709,2030-02-05,2030-02-07,1.2695
+686,7,Game Day Grub Sale,bogo,0.4583,2030-02-05,2030-02-11,1.3314
+687,8,Sweet Treats Event - Beverages,bundle,0.1097,2030-02-05,2030-02-14,1.1478
+688,4,Game Day Grub Sale,pct_off,0.2354,2030-02-15,2030-02-20,1.186
+689,4,Valentine's Sweets Sale,pct_off,0.1638,2030-02-01,2030-02-07,1.1675
+690,10,Valentine's Sweets Sale - Wellness,bundle,0.1301,2030-02-10,2030-02-19,1.1025
+691,8,Spring Forward Savings - Beverages,loss_leader,0.2766,2030-03-15,2030-03-24,1.3867
+692,2,March Fresh Start Event,bogo,0.4994,2030-03-06,2030-03-09,1.2769
+693,3,Spring Forward Savings - Dairy,bundle,0.096,2030-03-05,2030-03-08,1.133
+694,4,Spring Forward Savings - Bakery,pct_off,0.1496,2030-03-13,2030-03-20,1.1038
+695,5,St. Patrick's Day Feast,pct_off,0.1098,2030-03-16,2030-03-24,1.1448
+696,4,Spring Forward Savings,loss_leader,0.3373,2030-03-01,2030-03-04,1.3361
+697,3,Early Spring BBQ Preview,pct_off,0.2487,2030-03-21,2030-03-28,1.1653
+698,2,March Madness Snack Sale,bundle,0.1241,2030-03-11,2030-03-19,1.1099
+699,4,Spring Celebration Savings,pct_off,0.1198,2030-04-02,2030-04-09,1.195
+700,3,Easter Table Sale,bundle,0.0916,2030-04-24,2030-04-26,1.1134
+701,8,Spring Celebration Savings,loss_leader,0.2719,2030-04-11,2030-04-19,1.3244
+702,3,Easter Table Sale,bogo,0.4277,2030-04-17,2030-04-19,1.2771
+703,4,Easter Feast Sale,pct_off,0.2387,2030-04-12,2030-04-14,1.163
+704,4,Spring Into Savings,loss_leader,0.3194,2030-04-19,2030-04-23,1.3853
+705,10,Easter Feast Sale,loss_leader,0.3011,2030-04-09,2030-04-17,1.3421
+706,2,April Fresh Picks Event,bogo,0.4306,2030-04-04,2030-04-07,1.2648
+707,6,Easter Table Sale - Frozen Foods,pct_off,0.1402,2030-04-13,2030-04-15,1.1475
+708,2,Spring Celebration Savings - Meat & Seafood,bundle,0.0914,2030-04-12,2030-04-18,1.107
+709,8,May Fresh Flavors Event,bogo,0.4756,2030-05-15,2030-05-17,1.3636
+710,2,Memorial Day Grilling Event - Meat & Seafood,pct_off,0.1414,2030-05-11,2030-05-20,1.164
+711,6,May Fresh Flavors Event,bundle,0.0828,2030-05-11,2030-05-18,1.1145
+712,9,Memorial Day Grilling Event - Snacks,bogo,0.4537,2030-05-12,2030-05-21,1.2677
+713,7,May Fresh Flavors Event,loss_leader,0.2582,2030-05-22,2030-05-25,1.3501
+714,2,Spring BBQ Kickoff - Meat & Seafood,pct_off,0.1255,2030-05-07,2030-05-09,1.1319
+715,1,May Outdoor Feast Sale - Fresh Produce,bundle,0.1228,2030-05-24,2030-05-27,1.1306
+716,1,Spring BBQ Kickoff,pct_off,0.246,2030-05-18,2030-05-21,1.1152
+717,8,Memorial Day Grilling Event - Beverages,pct_off,0.2022,2030-05-01,2030-05-06,1.1056
+718,9,May Outdoor Feast Sale,bogo,0.434,2030-05-25,2030-05-27,1.3458
+719,10,June Grilling Event,bogo,0.421,2030-06-06,2030-06-10,1.2962
+720,3,June Grilling Event - Dairy,bundle,0.0975,2030-06-13,2030-06-19,1.1261
+721,9,June Grilling Event,bogo,0.4412,2030-06-09,2030-06-11,1.317
+722,6,Father's Day Feast,bundle,0.1096,2030-06-08,2030-06-17,1.1153
+723,8,Summer Fresh Picks - Beverages,bundle,0.1336,2030-06-11,2030-06-14,1.1001
+724,2,Summer Kickoff Sale - Meat & Seafood,bogo,0.4889,2030-06-14,2030-06-21,1.3778
+725,1,Summer Fresh Picks,loss_leader,0.2893,2030-06-18,2030-06-21,1.3823
+726,6,June Backyard BBQ Sale,bogo,0.4042,2030-06-19,2030-06-24,1.2894
+727,8,Peak Summer Sale - Beverages,loss_leader,0.2573,2030-07-24,2030-07-26,1.4576
+728,1,July 4th Celebration Sale,bundle,0.1324,2030-07-15,2030-07-22,1.082
+729,8,July Fresh & Cool Savings,bogo,0.4261,2030-07-14,2030-07-23,1.3897
+730,6,July 4th Celebration Sale - Frozen Foods,pct_off,0.1547,2030-07-07,2030-07-15,1.1963
+731,9,Mid-Summer Refresh,bogo,0.449,2030-07-23,2030-07-31,1.3268
+732,5,July Fresh & Cool Savings,pct_off,0.2063,2030-07-02,2030-07-04,1.113
+733,3,Mid-Summer Refresh,loss_leader,0.283,2030-07-10,2030-07-15,1.3124
+734,6,July Fresh & Cool Savings,bogo,0.4554,2030-07-03,2030-07-06,1.3859
+735,2,July 4th Celebration Sale,bogo,0.4193,2030-07-12,2030-07-17,1.3747
+736,2,July Fresh & Cool Savings,loss_leader,0.302,2030-07-18,2030-07-27,1.3647
+737,8,August Harvest Picks - Beverages,loss_leader,0.3035,2030-08-09,2030-08-13,1.4549
+738,4,August Fresh Start Sale,bogo,0.478,2030-08-26,2030-08-31,1.3695
+739,6,Late Summer BBQ Blowout - Frozen Foods,bundle,0.0805,2030-08-22,2030-08-25,1.1382
+740,9,August Fresh Start Sale,bundle,0.1003,2030-08-17,2030-08-20,1.1002
+741,3,August Fresh Start Sale,loss_leader,0.3114,2030-08-12,2030-08-15,1.4952
+742,6,Back-to-School Savings,pct_off,0.1997,2030-08-13,2030-08-18,1.1983
+743,1,School Lunch Pack-Up Sale,loss_leader,0.2573,2030-08-06,2030-08-10,1.4336
+744,3,Back-to-Routine Savings - Dairy,bundle,0.0849,2030-09-05,2030-09-08,1.1089
+745,9,Labor Day Feast Sale,bogo,0.457,2030-09-05,2030-09-10,1.349
+746,7,Fall Harvest Preview - Grocery,bundle,0.1034,2030-09-17,2030-09-26,1.1284
+747,2,September Fresh Picks Event,loss_leader,0.2778,2030-09-15,2030-09-24,1.3359
+748,9,September Fresh Picks Event,pct_off,0.185,2030-09-13,2030-09-15,1.1188
+749,1,September Pantry Reset,pct_off,0.151,2030-09-16,2030-09-25,1.1049
+750,9,September Fresh Picks Event,bundle,0.1224,2030-09-18,2030-09-24,1.0937
+751,3,September Pantry Reset,bogo,0.4118,2030-09-11,2030-09-14,1.3697
+752,7,September Fresh Picks Event,loss_leader,0.3295,2030-09-02,2030-09-05,1.4844
+753,1,Trick or Treat Savings - Fresh Produce,pct_off,0.1335,2030-10-26,2030-10-31,1.1878
+754,8,Trick or Treat Savings,pct_off,0.1656,2030-10-10,2030-10-16,1.1462
+755,4,October Harvest Festival - Bakery,bundle,0.0865,2030-10-19,2030-10-28,1.1443
+756,1,October Cozy Comfort Sale,pct_off,0.1591,2030-10-02,2030-10-11,1.1232
+757,6,October Harvest Festival,pct_off,0.196,2030-10-13,2030-10-18,1.1752
+758,2,October Harvest Festival,bundle,0.121,2030-10-13,2030-10-21,1.0828
+759,3,October Harvest Festival - Dairy,bundle,0.0899,2030-10-08,2030-10-16,1.0966
+760,5,October Cozy Comfort Sale,bundle,0.1249,2030-10-04,2030-10-06,1.0963
+761,10,Holiday Prep Savings - Wellness,bundle,0.1266,2030-11-06,2030-11-11,1.1191
+762,5,November Harvest Table Event - Deli,bogo,0.4506,2030-11-22,2030-11-29,1.2949
+763,1,November Harvest Table Event,loss_leader,0.3428,2030-11-16,2030-11-22,1.3691
+764,7,Pre-Holiday Stock-Up,bundle,0.1463,2030-11-20,2030-11-22,1.1208
+765,2,November Harvest Table Event - Meat & Seafood,loss_leader,0.336,2030-11-19,2030-11-24,1.3883
+766,4,Holiday Prep Savings - Bakery,pct_off,0.1255,2030-11-04,2030-11-06,1.1241
+767,3,November Harvest Table Event,pct_off,0.1208,2030-11-13,2030-11-16,1.1557
+768,7,Pre-Holiday Stock-Up - Grocery,bundle,0.147,2030-11-10,2030-11-15,1.1371
+769,10,Christmas Table Event,bundle,0.1363,2030-12-24,2030-12-29,1.0856
+770,5,Christmas Table Event,bundle,0.1294,2030-12-16,2030-12-18,1.0995
+771,9,Year-End Savings Blowout - Snacks,loss_leader,0.3105,2030-12-07,2030-12-16,1.3525
+772,1,Holiday Celebration Sale,bogo,0.4712,2030-12-12,2030-12-15,1.2645
+773,5,December Feast & Savings,bogo,0.4496,2030-12-01,2030-12-08,1.381
+774,8,Holiday Baking Event,pct_off,0.222,2030-12-21,2030-12-28,1.1529

@@ -23,5 +23,3 @@ psycopg2-binary==2.9.13
 pyyaml==6.0.4
 structlog==26.1.0
 python-dotenv==1.2.4
-openpyxl==3.1.5        # xlsx engine for scripts/download_food_atlas.py
-et_xmlfile==2.0.0

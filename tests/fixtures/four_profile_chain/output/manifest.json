@@ -1,0 +1,71 @@
+{
+  "last_run": "2026-12-10T20:58:54.258748+00:00",
+  "last_invocation_dates": [
+    "2025-03-01",
+    "2025-03-02",
+    "2025-03-03",
+    "2025-03-04",
+    "2025-03-05",
+    "2025-03-06",
+    "2025-03-07",
+    "2025-03-08",
+    "2025-03-09",
+    "2025-03-10",
+    "2025-03-11",
+    "2025-03-12",
+    "2025-03-13",
+    "2025-03-14",
+    "2025-03-15",
+    "2025-03-16",
+    "2025-03-17",
+    "2025-03-18",
+    "2025-03-19",
+    "2025-03-20",
+    "2025-03-21"
+  ],
+  "last_command": "backfill",
+  "realism_engine": true,
+  "realism_source": "bundled_fixture",
+  "realism_fixture_sha256": "b4a68bdb7d6e96cda7c36c6ef881fbed84fc3685f824f916e122acc4dde7dfed",
+  "chain_id": "four-profile-test",
+  "chain_definition_sha256": "d30016d1b8e8749aa11aa023dfb8e3ebc4b24ee5c67fc86a670bb900466d8309",
+  "generator_version": "1.0.0",
+  "global_seed": 7,
+  "dates_generated": [
+    "2025-03-01",
+    "2025-03-02",
+    "2025-03-03",
+    "2025-03-04",
+    "2025-03-05",
+    "2025-03-06",
+    "2025-03-07",
+    "2025-03-08",
+    "2025-03-09",
+    "2025-03-10",
+    "2025-03-11",
+    "2025-03-12",
+    "2025-03-13",
+    "2025-03-14",
+    "2025-03-15",
+    "2025-03-16",
+    "2025-03-17",
+    "2025-03-18",
+    "2025-03-19",
+    "2025-03-20",
+    "2025-03-21"
+  ],
+  "total_dates_generated": 21,
+  "cumulative_row_counts": {
+    "department_sales": 958,
+    "store_summary": 96
+  },
+  "anomaly_summary": {
+    "total_injected": 7,
+    "by_type": {
+      "integrity_breach": 3,
+      "missing_department": 2,
+      "margin_outlier": 2,
+      "duplicate_row": 0
+    }
+  }
+}

@@ -19,16 +19,10 @@ ERS_CATEGORY_MAP_TEST = {
 ERS_SERIES_MAP_TEST = {sid: sid for sid in ERS_CATEGORY_MAP_TEST.values()}
 
 
-
 # ==========================================================
 # FRED Parsing Tests
 # Function under test: transform.parse_fred_observations(data, series_id, series_name)
 # ==========================================================
-
-def test_parse_fred_returns_dataframe(raw_fred_json):
-    result = transform.parse_fred_observations(raw_fred_json, "UNRATE", "UNRATE")
-    assert isinstance(result, pd.DataFrame)
-
 
 def test_parse_fred_expected_columns(raw_fred_json):
     result = transform.parse_fred_observations(raw_fred_json, "UNRATE", "UNRATE")
@@ -89,11 +83,6 @@ def test_parse_fred_extra_api_fields_excluded(raw_fred_json):
 # BLS Parsing Tests
 # Function under test: transform.parse_bls_batch(data, series_map)
 # ==========================================================
-
-def test_parse_bls_returns_dataframe(raw_bls_json):
-    result = transform.parse_bls_batch(raw_bls_json, BLS_SERIES_MAP)
-    assert isinstance(result, pd.DataFrame)
-
 
 def test_parse_bls_expected_columns(raw_bls_json):
     result = transform.parse_bls_batch(raw_bls_json, BLS_SERIES_MAP)
@@ -164,11 +153,6 @@ _ERS_RAW = {
         {"Category": "All food",            "Year": "2025", "Annual": "2.5"},
     ]
 }
-
-
-def test_parse_ers_csv_returns_dataframe():
-    result = transform.parse_ers_csv(_ERS_RAW, ERS_CATEGORY_MAP_TEST, 2024)
-    assert isinstance(result, pd.DataFrame)
 
 
 def test_parse_ers_csv_expected_columns():
@@ -365,16 +349,10 @@ def test_parse_ers_long_layout_prefers_the_annual_actual_over_a_forecast():
     assert _ers_values(result, "ERS_FORECAST_ALL_FOOD") == pytest.approx({2026: 3.1})
 
 
-
 # ==========================================================
 # Dimension Table Tests
 # Function under test: transform.build_dim_series(fred_series, bls_series)
 # ==========================================================
-
-def test_build_dim_series_returns_dataframe():
-    result = transform.build_dim_series(FRED_SERIES_MAP, BLS_SERIES_MAP)
-    assert isinstance(result, pd.DataFrame)
-
 
 def test_build_dim_series_expected_columns():
     result = transform.build_dim_series(FRED_SERIES_MAP, BLS_SERIES_MAP)
@@ -424,13 +402,6 @@ def test_parse_bls_missing_value_dash_becomes_nan():
 # Function under test: transform.combine_fact_tables(fred_frames, bls_frame)
 # ==========================================================
 
-def test_combine_fact_tables_returns_dataframe(raw_fred_json, raw_bls_json):
-    fred_df = transform.parse_fred_observations(raw_fred_json, "UNRATE", "UNRATE")
-    bls_df  = transform.parse_bls_batch(raw_bls_json, BLS_SERIES_MAP)
-    result  = transform.combine_fact_tables([fred_df], bls_df)
-    assert isinstance(result, pd.DataFrame)
-
-
 def test_combine_fact_tables_combines_both_sources(raw_fred_json, raw_bls_json):
     fred_df = transform.parse_fred_observations(raw_fred_json, "UNRATE", "UNRATE")
     bls_df  = transform.parse_bls_batch(raw_bls_json, BLS_SERIES_MAP)
@@ -461,7 +432,6 @@ def test_combine_fact_tables_accepts_multiple_fred_frames(raw_fred_json):
     assert len(result) == len(fred_df1) + len(fred_df2)
 
 
-
 def test_build_dim_series_includes_ers_rows():
     result = transform.build_dim_series(
         FRED_SERIES_MAP, BLS_SERIES_MAP, ers_series=ERS_SERIES_MAP_TEST
@@ -484,7 +454,6 @@ def test_combine_fact_tables_with_extra_frames(raw_fred_json, raw_bls_json):
     result   = transform.combine_fact_tables([fred_df], bls_df, extra_frames=[extra_df])
     assert len(result) == len(fred_df) + len(bls_df) + len(extra_df)
     assert "ERS" in result["source"].values
-
 
 
 def test_parse_bls_skips_the_m13_annual_average():

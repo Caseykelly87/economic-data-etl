@@ -34,7 +34,7 @@ models:
         description: The chain's region for the store, or empty.
       - name: trade_area_profile
         data_type: text
-        description: One of the profiles in the trade_area_profiles seed.
+        description: The store's trade area type, as the chain defines it.
       - name: square_feet
         data_type: integer
         description: Sales floor area.

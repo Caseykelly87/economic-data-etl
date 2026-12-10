@@ -165,14 +165,16 @@ jobs:
           python -c "import os, sqlalchemy as sa; e = sa.create_engine(os.environ['DATABASE_URL'].replace('postgresql://', 'postgresql+psycopg2://', 1)); c = e.connect(); marts = c.execute(sa.text(\"SELECT tablename FROM pg_tables WHERE schemaname = 'marts' ORDER BY 1\")).scalars().all(); c.execute(sa.text('SET ROLE ks_reader')); [print(t, c.execute(sa.text(f'SELECT count(*) FROM marts.{t}')).scalar_one()) for t in marts]"
 
       # Real builds that check each serving mart records the landing load
-      # it reflects, including a build stopped by a failing test. Last,
-      # because these tests drop and recreate the database's schemas.
+      # it reflects, including a build stopped by a failing test, and that
+      # a chain with a fourth trade area profile builds and passes every
+      # model's tests. Last, because these tests drop and recreate the
+      # database's schemas.
       - name: Run the warehouse build tests
         env:
           TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/warehouse_test
         run: |
           pip install -r requirements-dev.txt
-          KS_DBT_PYTHON="$RUNNER_TEMP/dbt/bin/python" python -m pytest -q -rs tests/test_warehouse_build_postgres.py
+          KS_DBT_PYTHON="$RUNNER_TEMP/dbt/bin/python" python -m pytest -q -rs tests/test_warehouse_build_postgres.py tests/test_four_profile_chain_postgres.py
 
   # The suite without a database, on Windows: the Postgres tests skip
   # themselves when TEST_DATABASE_URL is unset, and everything else

@@ -74,10 +74,10 @@ schema name as it is:
 | `marts` | mart tables, and `mart_builds` (one row per serving mart's last build) |
 
 The `trade_area_profiles` seed is `config/profiles/trade_area_profiles.csv`
-(a second seed path in `dbt_project.yml`), the file the pipeline reads
-for its known profiles, so staging checks each store's profile against
-the same list and the dashboard orders trade areas by its
-`display_order`.
+(a second seed path in `dbt_project.yml`). The dashboard orders trade
+areas by its `display_order`; a profile it does not list sorts after the
+listed ones, by name. It is not a list of allowed profiles: a chain
+defines its own, and staging only requires that every store has one.
 
 ## Lineage
 

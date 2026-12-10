@@ -1,0 +1,6 @@
+store_id,store_name,street,subdivision,city,zip,county_fips,trade_area_profile,sqft,open_date,base_daily_revenue,close_date,region
+1,Store 1,,,,,,suburban-family,45000,2010-01-01,95000.0,,
+2,Store 2,,,,,,urban-dense,28000,2010-01-01,68000.0,,
+3,Store 3,,,,,,value-market,33000,2010-01-01,54000.0,,
+4,Store 4,,,,,,rural-edge,26000,2010-01-01,40000.0,,
+5,Store 5,,,,,,rural-edge,25000,2025-03-10,39000.0,,

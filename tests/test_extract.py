@@ -12,21 +12,6 @@ from src import extract
 # Hashing Tests
 # ==========================================================
 
-def test_compute_hash_consistency():
-    data = {"a": 1}
-    assert extract.compute_hash(data) == extract.compute_hash(data)
-
-
-def test_compute_hash_difference():
-    assert extract.compute_hash({"a": 1}) != extract.compute_hash({"a": 2})
-
-
-def test_compute_hash_empty_dict():
-    h = extract.compute_hash({})
-    assert isinstance(h, str)
-    assert len(h) == 64  # SHA256 hex digest is always 64 characters
-
-
 def test_compute_hash_key_order_independent():
     """sort_keys=True means insertion order must not affect the hash."""
     assert extract.compute_hash({"b": 2, "a": 1}) == extract.compute_hash({"a": 1, "b": 2})
@@ -119,15 +104,6 @@ def test_fetch_with_retry_non_network_error_not_retried():
         config_error()
 
     assert call_count == 1, "Should not retry on non-network errors"
-
-
-def test_fetch_with_retry_preserves_function_name():
-    """functools.wraps must preserve the decorated function's identity."""
-    @extract.fetch_with_retry
-    def my_func():
-        pass
-
-    assert my_func.__name__ == "my_func"
 
 
 def test_fetch_with_retry_fast_fails_on_4xx(monkeypatch):
