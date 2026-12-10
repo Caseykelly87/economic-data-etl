@@ -17,7 +17,6 @@ from src.detect_rules import (
     rule_periods,
     rules_path_for_chain,
 )
-from src.schemas import KNOWN_PROFILES
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 KNOT_SHORE = REPO_ROOT / "config" / "chains" / "knot-shore" / "detection_rules.yaml"
@@ -53,7 +52,9 @@ def test_the_knot_shore_rules_have_the_reference_rules_shape():
 
 
 def test_the_knot_shore_rules_load_and_band_every_profile_in_every_period():
+    reference = load_rules_config(DEFAULT_RULES_PATH)["rules"]
     config = load_rules_config(KNOT_SHORE)
     for period in rule_periods(config):
         for rule_id in ("labor_pct_band", "avg_ticket_band"):
-            assert set(period.rules[rule_id]["bands_by_profile"]) == KNOWN_PROFILES
+            profiles = set(reference[rule_id]["bands_by_profile"])
+            assert set(period.rules[rule_id]["bands_by_profile"]) == profiles

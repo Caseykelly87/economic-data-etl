@@ -108,15 +108,17 @@ def test_load_rules_config_missing_section_raises(tmp_path):
         detect_rules.load_rules_config(bad)
 
 
-def test_load_rules_config_unknown_profile_raises(tmp_path):
-    bad = tmp_path / "bad.yaml"
-    bad.write_text(
+def test_a_rules_file_may_band_a_profile_the_pipeline_config_never_names(tmp_path):
+    """The rules file declares its profiles: a chain with a fourth trade
+    area type ships its own bands and nothing else."""
+    path = tmp_path / "rules.yaml"
+    path.write_text(
         "rules:\n"
         "  revenue_band: { enabled: true, ratio_lower: 0.75, ratio_upper: 1.25 }\n"
         "  labor_pct_band:\n"
         "    enabled: true\n"
         "    bands_by_profile:\n"
-        "      mystery-profile: { center: 0.10, half_width_pp: 0.05 }\n"
+        "      rural-edge: { center: 0.10, half_width_pp: 0.05 }\n"
         "  avg_ticket_band: { enabled: false }\n"
         "  transactions_band: { enabled: false }\n"
         "  yoy_comp: { enabled: false }\n"
@@ -127,9 +129,24 @@ def test_load_rules_config_unknown_profile_raises(tmp_path):
         "severity: { info_max: 1.0, warning_max: 2.0 }\n",
         encoding="utf-8",
     )
-    with pytest.raises(DetectionConfigError) as excinfo:
-        detect_rules.load_rules_config(bad)
-    assert "mystery-profile" in str(excinfo.value)
+    cfg = detect_rules.load_rules_config(path)
+    dim = _single_store_dim(9, 40000.0, "rural-edge")
+    rows = [_metric_row(date(2024, 6, 15), 9, 40000.0, 1000, 0.20)]
+    flags = detect_rules.run_all_rules(_metrics_df(rows), dim, cfg)
+    labor = flags[flags["rule_id"] == "labor_pct_band"]
+    assert list(labor["store_id"]) == [9]
+    assert list(labor["expected_high"]) == [pytest.approx(0.15)]
+
+
+def test_bands_by_profile_must_be_a_mapping(tmp_path):
+    path = _config_with(
+        tmp_path,
+        "  labor_pct_band:\n"
+        "    enabled: true\n"
+        "    bands_by_profile: [suburban-family]",
+    )
+    with pytest.raises(DetectionConfigError, match="bands_by_profile must map"):
+        detect_rules.load_rules_config(path)
 
 
 def _config_with(tmp_path, rule_block: str):
@@ -195,6 +212,7 @@ def test_store_whose_profile_has_no_band_stops_detection(
         detect_rules.run_all_rules(_metrics_df(rows), dim, detection_rules_config)
     assert excinfo.value.context["store_ids"] == [3]
     assert excinfo.value.context["profiles"] == ["rural-highway"]
+    assert "store 3 (profile rural-highway)" in excinfo.value.message
 
 
 # ==============================================================================

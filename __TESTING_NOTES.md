@@ -57,9 +57,9 @@ SHA-256 comparison of repeat runs for determinism.
   `dim_stores.parquet`, a dim file missing an output column.
 - `test_detect_rules.py`: each rule's firing and skip conditions with
   hand-derived values, severity scoring, the same-weekday `yoy_comp`
-  lookup, config validation (missing rule, missing threshold key,
-  unknown profile, a missing margin band), stores whose profile has no
-  band, and promoted department rows judged against the promotion band
+  lookup, config validation (missing rule, missing threshold key, a
+  missing margin band), a profile only the rules file names, stores
+  whose profile has no band, and promoted department rows judged against the promotion band
   by department and date range.
 - `test_detect_cli.py`, `test_detect_integration.py`: the anomalous
   fixture fires its expected `(date, store_id, rule_id)` set, the happy
@@ -136,9 +136,9 @@ SHA-256 comparison of repeat runs for determinism.
 - `test_chain_rules.py`: a chain with its own fit gets its own rules,
   with the reference rules' shape; every other chain gets the reference
   rules.
-- `test_profiles.py`: the known profiles are the rows of
-  `config/profiles/trade_area_profiles.csv`, which the warehouse reads as
-  a seed; a profile added there is accepted by the rules loader.
+- `test_profiles.py`: `config/profiles/trade_area_profiles.csv` lists
+  each profile once with its own display order, and the warehouse reads
+  it as a seed.
 - `test_canonical_guarantee.py`: the canonical files keep the values
   pinned in `tests/fixtures/canonical_pre_chain/` before the chain
   change: metrics bit for bit, flags with the same keys and severities

@@ -83,11 +83,10 @@ class DetectionError(Exception):
 
 
 class DetectionConfigError(DetectionError):
-    """Raised when ``config/detection_rules.yaml`` fails validation.
+    """Raised when a detection rules file fails validation.
 
-    Covers: a required section is missing, a profile referenced in
-    ``bands_by_profile`` is not in :data:`schemas.KNOWN_PROFILES`, or
-    a rule's required keys are absent.
+    Covers: a required section is missing, ``bands_by_profile`` is not a
+    mapping of profile names, or a rule's required keys are absent.
     """
 
 
@@ -97,7 +96,8 @@ class DetectionInputError(DetectionError):
     Covers: ``store_daily_metrics.parquet`` missing, unreadable, or
     missing a column from :data:`schemas.STORE_DAILY_METRICS_COLUMNS`;
     a ``store_id`` referenced in the metrics frame absent from
-    ``dim_stores``.
+    ``dim_stores``; a store whose trade area profile has no band in the
+    rules file.
     """
 
 

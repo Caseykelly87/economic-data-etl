@@ -70,7 +70,6 @@ import yaml
 from src.exceptions import DetectionConfigError, DetectionInputError
 from src.schemas import (
     ANOMALY_FLAG_COLUMNS,
-    KNOWN_PROFILES,
     RULE_IDS,
 )
 
@@ -117,21 +116,22 @@ def rules_path_for_chain(chain_id: str | None, config_dir: Path = CONFIG_DIR) ->
 
 
 
-def load_rules_config(
-    path: Path, *, known_profiles: frozenset[str] = KNOWN_PROFILES,
-) -> dict:
-    """Load and structurally validate ``config/detection_rules.yaml``.
+def load_rules_config(path: Path) -> dict:
+    """Load and structurally validate a detection rules file.
 
-    ``known_profiles`` defaults to the profiles file
-    (:data:`src.schemas.KNOWN_PROFILES`).
+    The rules file declares the trade area profiles it has bands for;
+    there is no separate list of allowed profiles, so a chain with a
+    profile of its own needs only its own rules file. Whether every store
+    has a band is checked when detection runs, against the stores it is
+    given (:func:`run_all_rules`).
 
     Raises
     ------
     DetectionConfigError
         When a required top-level section is missing, when any rule
-        referenced in :data:`RULE_IDS` is absent, when a profile-keyed
-        band references a profile not in ``known_profiles``, or when a
-        required key inside any rule block is missing.
+        referenced in :data:`RULE_IDS` is absent, when ``bands_by_profile``
+        is not a mapping of profile names, or when a required key inside
+        any rule block is missing.
     """
     with Path(path).open("r", encoding="utf-8") as f:
         cfg = yaml.safe_load(f)
@@ -157,9 +157,9 @@ def load_rules_config(
             )
 
     for rule_id in ("labor_pct_band", "avg_ticket_band"):
-        _validate_profile_keys(rules.get(rule_id, {}), path, rule_id, known_profiles)
+        _validate_profile_keys(rules.get(rule_id, {}), path, rule_id)
     _validate_required_keys(rules, path)
-    _validate_revisions(cfg, path, known_profiles)
+    _validate_revisions(cfg, path)
 
     return cfg
 
@@ -228,7 +228,7 @@ def _as_date(value: object) -> date | None:
     return None
 
 
-def _validate_revisions(cfg: dict, path: Path, known_profiles: frozenset[str]) -> None:
+def _validate_revisions(cfg: dict, path: Path) -> None:
     revisions = cfg.get("revisions")
     if revisions is None:
         return
@@ -262,9 +262,7 @@ def _validate_revisions(cfg: dict, path: Path, known_profiles: frozenset[str]) -
     for period in rule_periods(cfg)[1:]:
         _validate_required_keys(period.rules, path)
         for rule_id in ("labor_pct_band", "avg_ticket_band"):
-            _validate_profile_keys(
-                period.rules.get(rule_id, {}), path, rule_id, known_profiles,
-            )
+            _validate_profile_keys(period.rules.get(rule_id, {}), path, rule_id)
             base_profiles = set((base_rules.get(rule_id) or {}).get("bands_by_profile") or {})
             revised = set((period.rules.get(rule_id) or {}).get("bands_by_profile") or {})
             missing = sorted(base_profiles - revised)
@@ -330,19 +328,19 @@ def _validate_required_keys(rules: dict, path: Path) -> None:
                 )
 
 
-def _validate_profile_keys(
-    rule_cfg: dict, path: Path, rule_id: str, known_profiles: frozenset[str],
-) -> None:
+def _validate_profile_keys(rule_cfg: dict, path: Path, rule_id: str) -> None:
+    """``bands_by_profile`` maps profile names (non-empty strings) to bands."""
     bands = rule_cfg.get("bands_by_profile", {})
-    if not isinstance(bands, dict):
-        return
-    unknown = sorted(set(bands.keys()) - known_profiles)
-    if unknown:
+    if bands is None or not isinstance(bands, dict):
         raise DetectionConfigError(
-            "unknown trade_area_profile referenced by rule",
-            path=str(path),
-            rule_id=rule_id,
-            unknown_profiles=unknown,
+            "bands_by_profile must map trade area profiles to bands",
+            path=str(path), rule_id=rule_id,
+        )
+    bad = sorted(repr(k) for k in bands if not isinstance(k, str) or not k.strip())
+    if bad:
+        raise DetectionConfigError(
+            "bands_by_profile keys must be trade area profile names",
+            path=str(path), rule_id=rule_id, keys=bad,
         )
 
 
@@ -562,8 +560,10 @@ def _check_store_profiles_have_bands(
         bands = (rules_cfg.get(source) or {}).get("bands_by_profile") or {}
         unbanded = sorted(s for s in store_ids if profiles.get(s) not in bands)
         if unbanded:
+            named = ", ".join(f"store {s} (profile {profiles.get(s)})" for s in unbanded)
             raise DetectionInputError(
-                "store trade_area_profile has no band in the rules config",
+                f"{named}: no {source} band for this trade area profile in the "
+                f"rules file; add it under {source}.bands_by_profile",
                 rule_id=rule_id,
                 store_ids=unbanded,
                 profiles=sorted({str(profiles.get(s)) for s in unbanded}),

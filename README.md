@@ -173,10 +173,14 @@ chains matter here:
 - `knot-shore`: the live chain, 20 stores trading on 2024-01-01 and two
   openings a year from 2024-04-22 (34 stores in its file).
 
-Nothing in the pipeline counts stores or lists their ids. Trade area
-profiles come from `config/profiles/trade_area_profiles.csv`, which the
-warehouse reads too; a new profile is a row there plus its bands in the
-rules config.
+Nothing in the pipeline counts stores, lists their ids or lists the
+trade area profiles a store may have. A chain's rules file declares the
+profiles it has bands for, and a store whose profile has no band stops
+detection with an error naming the store and the profile. A chain with
+a profile of its own needs its chain file and a rules file with that
+profile's bands, passed as `--rules-path`; nothing in this repo changes.
+`config/profiles/trade_area_profiles.csv` only sets the order the
+dashboard lists trade areas in; a profile it does not list comes last.
 
 ### Data quality rules
 
@@ -231,8 +235,9 @@ exact duplicate rows are dropped.
 ### Detection rules
 
 Thresholds live in `config/detection_rules.yaml`, fitted on the
-reference chain; the loader rejects a missing rule, a missing threshold
-key or an unknown store profile. A chain with a fit of its own keeps it
+reference chain; the loader rejects a missing rule or a missing
+threshold key, and detection rejects a store whose profile has no band.
+A chain with a fit of its own keeps it
 in `config/chains/<chain>/detection_rules.yaml` (the same rules and
 shape, other values), and a load whose sim output names that chain uses
 it. `knot-shore` has one; its fit, clean-day flag rates and holdout are
