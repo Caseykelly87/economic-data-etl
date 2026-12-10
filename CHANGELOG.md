@@ -68,8 +68,10 @@ regenerated for the reference chain (re-baseline below).
 
 ### Fixed
 - `run-daily` with no dates to load refreshes `dim_stores` from the sim
-  output's store file and records the chain, so columns revision `0005`
-  cleared are filled by the next run rather than the next new date.
+  output's store file when its manifest names a chain, after the same
+  chain check as a load, and records that chain, so columns revision
+  `0005` cleared are filled by the next run rather than the next new
+  date. Output that names no chain is not used.
 
 ### Re-baseline
 - The canonical files come from the simulator's `reference-8` chain.

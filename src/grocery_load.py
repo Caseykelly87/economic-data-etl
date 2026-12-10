@@ -590,21 +590,25 @@ def load_sim_range(
     return counts
 
 
-def refresh_dim_stores(
-    engine: Engine, sim_output_root: Path, chain_id: str | None = None,
-) -> int | None:
+def refresh_dim_stores(engine: Engine, sim_output_root: Path, chain_id: str) -> int:
     """Upsert ``grocery.dim_stores`` from the sim output's store file.
 
     For a run with no dates to load: the store dimension still follows
     the sim's current files, so a column a migration cleared, or a store
     renamed in the chain's places, is filled by the next run rather than
-    the next new business date. ``chain_id`` is checked against the
-    chain the database holds, as for a load. Returns the number of
-    stores written, or None when the sim output has no
-    ``dimensions/dim_stores.csv``.
+    the next new business date. ``chain_id`` is the chain the output
+    names (its manifest); it is required, because the check that keeps
+    two chains' stores apart needs it, and it is checked against the
+    chain the database holds as for a load. Returns the number of stores
+    written.
+
+    Raises
+    ------
+    DatabaseLoadError
+        When the database holds another chain.
+    SimIngestError
+        When the store file is missing or fails validation.
     """
-    if not (Path(sim_output_root) / "dimensions" / "dim_stores.csv").is_file():
-        return None
     dim_df = build_dim_stores_frame(load_dim_stores(sim_output_root))
     with engine.begin() as conn:
         _lock(conn)

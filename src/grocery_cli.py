@@ -277,24 +277,35 @@ def run_daily(
     before the failure stay loaded and are recorded in the run row.
 
     With no date to load, the store dimension is still refreshed from the
-    sim output's ``dimensions/dim_stores.csv`` (the sim's ``init``
-    writes it), and the run records the output's chain."""
+    sim output's ``dimensions/dim_stores.csv`` when its ``manifest.json``
+    names a chain (the sim's ``init`` writes both). The run records that
+    chain, and a chain other than the database's fails the run as it
+    would a load. Output that names no chain, or has no store file, is
+    not used, and the run's detail says why."""
 
     def work(run_id: int, result: WorkResult) -> None:
         dates = pending_dates(engine, through)
         if not dates:
             result.detail = f"up to date through {through.isoformat()}"
-            chain_id = load_chain_identity(sim_output_root).chain_id
-            stores = refresh_dim_stores(engine, sim_output_root, chain_id)
-            if stores is None:
+            reason = None
+            if not (Path(sim_output_root) / "dimensions" / "dim_stores.csv").is_file():
+                reason = "no dimensions/dim_stores.csv"
+            else:
+                chain_id = load_chain_identity(sim_output_root).chain_id
+                if chain_id is None:
+                    reason = "the sim output names no chain"
+                else:
+                    # Recorded before the check, so a refused run names
+                    # the chain it was given, as a refused load does.
+                    result.chain_id = chain_id
+                    stores = refresh_dim_stores(engine, sim_output_root, chain_id)
+                    result.detail += f"; dim_stores refreshed ({stores} stores)"
+            if reason is not None:
                 log.warning(
                     "dim_stores_not_refreshed", sim_output_root=str(sim_output_root),
-                    reason="no dimensions/dim_stores.csv in the sim output",
+                    reason=reason,
                 )
-                result.detail += "; dim_stores not refreshed: no dimensions/dim_stores.csv"
-            else:
-                result.chain_id = chain_id
-                result.detail += f"; dim_stores refreshed ({stores} stores)"
+                result.detail += f"; dim_stores not refreshed: {reason}"
             return
         result.chain_id, rules = _chain_rules(sim_output_root, rules_path)
         for d in dates:

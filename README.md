@@ -114,8 +114,8 @@ python -m src.grocery_cli run-daily --sim-output-root /path/to/sim/output   # ev
 `backfill --start D --end D` loads a range from a sim tree in one
 transaction, and `pending-dates` prints the dates `run-daily` would
 load. A `run-daily` with nothing to load still refreshes `dim_stores`
-from the sim output's `dimensions/dim_stores.csv` (the sim's `init`
-output is enough). Each run records in `ops.pipeline_runs.chain_id` the chain its sim
+from the sim's `init` output, whose manifest names the chain; output
+that names no chain is not used. Each run records in `ops.pipeline_runs.chain_id` the chain its sim
 output names (`load-canonical` records `reference-8`), detects with that
 chain's rules, and is refused if the database already holds another
 chain. History loaded before runs recorded their chain counts as

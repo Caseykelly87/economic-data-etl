@@ -165,10 +165,11 @@ python -m src.grocery_cli pending-dates [--through YYYY-MM-DD]
   and keeps the dates before it. An empty database is refused: seed it
   with `load-canonical` or `backfill` first. Nothing to load is a
   success, and the run still upserts `dim_stores` from the sim output's
-  `dimensions/dim_stores.csv` (the sim's `init` writes it, with the
-  manifest) after the same chain check as a load, and records the
-  chain. Without that file the run says in `detail` that `dim_stores`
-  was not refreshed.
+  `dimensions/dim_stores.csv` when its `manifest.json` names a chain
+  (the sim's `init` writes both). The run records that chain, and a
+  chain other than the database's fails the run as a load would.
+  Without the store file, or with a manifest that names no chain (or
+  none at all), `dim_stores` is left as it is and `detail` says why.
 - `pending-dates` prints the dates `run-daily` would load as one JSON
   line, `{"start": "2026-11-30", "end": "2026-12-01", "days": 2}`, or
   nulls and 0, so a caller can generate them with the sim first.
@@ -246,7 +247,8 @@ back to the same bits) and checks, reading the tables back with
   tree that also holds year-ago, later and broken folders, stops at a
   date with no folder and keeps the dates before it, and refuses an
   empty database; with no dates to load it refreshes `dim_stores` from
-  the sim's store file, refusing another chain's;
+  the sim's own `init` output (`tests/fixtures/sim_init/`), refuses
+  another chain's, and leaves it alone for output that names no chain;
 - a daily load reads exactly the 364 days of history before its date;
 - each run records its chain, a load of another chain is refused, and a
   chain is detected with its own rules.
