@@ -481,8 +481,10 @@ for real data.
 2. **Extract.** One request per FRED series, one batch request for BLS,
    one CSV for ERS (its URL is scraped from the ERS landing page, with a
    fallback). Network errors and 5xx responses get up to three attempts
-   with jittered backoff; 4xx responses fail at once. The FRED key is
-   masked in every log line and error message.
+   with jittered backoff; 4xx responses fail at once. The FRED and BLS
+   keys are masked in error messages and in every log line at every
+   level, including the HTTP library's debug request lines that
+   `--verbose` or `LOG_LEVEL=debug` turn on.
 3. **Transform.** Each source becomes long-format rows
    (`series_id, series_name, date, value, source`), each dated at the
    first day of its period. FRED `.` and BLS `-` become NaN. BLS months

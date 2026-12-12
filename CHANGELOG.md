@@ -85,6 +85,9 @@ regenerated for the reference chain (re-baseline below).
   unless it is allowed to be empty. A BLS answer that leaves out
   requested series marks BLS degraded, lists each missing series and
   exits 1; the series it holds still load.
+- At debug level (`--verbose`, `LOG_LEVEL=debug`) the HTTP library logged
+  the FRED request URL with the API key. The log formatter now masks the
+  keys in every record at every level.
 
 ### Re-baseline
 - The canonical files come from the simulator's `reference-8` chain.

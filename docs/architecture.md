@@ -214,3 +214,7 @@ terminal, one JSON object per line otherwise. `LOG_LEVEL` (default
 `info`) and `LOG_FORMAT` (`console` or `json`) override this. The macro
 pipeline adds `source`, `status`, `stage`, `series_id`, `error` and
 `error_type` fields to its records.
+Before a record is rendered, every string in it passes
+`redact_secrets`: `api_key=` and `registrationkey=` values and the values
+of `FRED_API_KEY` and `BLS_API_KEY` become `REDACTED`, whatever the level
+or the logger.

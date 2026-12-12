@@ -23,6 +23,7 @@ from src.config import (
     ERS_OUTLOOK_URL,
     FRED_API_KEY,
 )
+from src.observability import redact_secrets as _redact_log_text
 
 # ==========================================================
 # Utility Functions
@@ -31,18 +32,17 @@ from src.config import (
 FRED_OBSERVATIONS_URL = "https://api.stlouisfed.org/fred/series/observations"
 BLS_DATA_URL = "https://api.bls.gov/publicAPI/v2/timeseries/data/"
 
-_SECRET_PARAMS = re.compile(r"(api_key|registrationkey)=[^&\s'\"]+", re.IGNORECASE)
-
-
 def redact_secrets(text: str) -> str:
     """Mask API keys in text bound for logs or exception messages.
 
     requests includes the full request URL in HTTP and connection error
     text, and FRED takes its key as a query parameter. Masks any
     ``api_key=`` / ``registrationkey=`` value and the configured key
-    values themselves.
+    values themselves. The log formatter applies the same masking to
+    every record (:func:`src.observability.redact_secrets`); this copy
+    also covers the text of errors that are raised.
     """
-    text = _SECRET_PARAMS.sub(r"\1=REDACTED", text)
+    text = _redact_log_text(text)
     for secret in (FRED_API_KEY, BLS_API_KEY):
         if secret:
             text = text.replace(secret, "REDACTED")
