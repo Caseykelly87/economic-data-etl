@@ -37,7 +37,7 @@ or `annual`), which the macro pipeline fills for every configured series.
 | `business_date_from`, `business_date_to` | date | Dates the run committed; null when it loaded none |
 | `rows_store`, `rows_department`, `rows_flags` | integer | Rows the run wrote |
 | `macro_status` | text | `succeeded`, `failed` or `skipped` |
-| `detail` | text | Why it failed (`interrupted by KeyboardInterrupt`, `abandoned`, an error), or a note such as "up to date through 2026-12-01" |
+| `detail` | text | Why it failed (`interrupted by KeyboardInterrupt`, `interrupted by KeyboardInterrupt during the macro refresh`, `abandoned`, an error), or a note such as "up to date through 2026-12-01" |
 | `trigger` | text, nullable (revision `0004`) | What started the run: `cloud-scheduler`, `github-schedule`, `manual` or `compose-rehearsal` from the daily job; null for `load-canonical`, for runs given none and for rows from before the column. A check holds it to 1 to 32 lower-case letters, digits, hyphens or underscores |
 | `chain_id` | text, nullable (revision `0005`) | The chain the run's sim output was generated for, from its `manifest.json` (`reference-8` for `load-canonical`); null for output without a chain and for rows from before the column. The database holds the chain of its latest run that names one and succeeded or committed dates; with no such run, history that exists predates recorded chains and is `reference-8`; an empty database holds none. A load of another chain fails, and the run's `detail` names both chains. A check holds it to the sim's chain id rule |
 
@@ -137,12 +137,15 @@ started meanwhile exits 1 at once (`run_in_progress`). Because the lock belongs 
 session, the daily job and the migrations must use a direct (non-pooled)
 connection; behind a transaction-mode pooler the lock would stay on a
 pooled server connection. If a run ends any
-other way (an unexpected exception, Ctrl-C, a cancelled job), its row is
-closed as `failed` with the dates it had committed before the error is
-raised again. If even that cannot happen (the process is killed or the
-database is gone), the row stays `running` until the next command, which
-holds the lock and so knows the owner is dead, closes it as `failed`
-with detail `abandoned`.
+other way (an unexpected exception, Ctrl-C, a cancelled job), in the
+load or in the macro refresh, its row is closed as `failed` with the
+dates it had committed before the error is raised again; the detail
+names the macro refresh when it stopped there. Before the macro refresh
+starts, the row already holds the committed dates, row counts and chain.
+If even closing cannot happen (the process is killed or the database is
+gone), the row stays `running` until the next command, which holds the
+lock and so knows the owner is dead, closes it as `failed` with detail
+`abandoned`; it still names the dates and chain that were loaded.
 
 ## Commands
 

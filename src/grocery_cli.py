@@ -78,6 +78,7 @@ from src.grocery_load import (
     load_canonical,
     load_sim_range,
     loaded_date_bounds,
+    record_run_progress,
     refresh_dim_stores,
     run_lock,
     start_run,
@@ -197,35 +198,46 @@ def _run(
     commits. A load error, raised or set on the result, marks the run
     failed with the error in ``detail``; the macro refresh still runs
     when asked, and its outcome never changes the run's grocery status.
-    Anything else that ends the run (an unexpected exception, Ctrl-C, a
-    cancelled job) also closes the row as failed, with the dates already
-    committed, and is then raised again. The whole run holds the run
-    lock, so a second command started meanwhile stops at once.
-    ``trigger`` is written with the run row when it starts.
+    Before the macro refresh the row is given the committed dates, rows
+    and chain, so a process killed during it leaves a row that says what
+    was loaded. Anything else that ends the run (an unexpected exception,
+    Ctrl-C, a cancelled job, in the load or in the macro refresh) closes
+    the row as failed, with the dates already committed, and is then
+    raised again. The whole run holds the run lock, so a second command
+    started meanwhile stops at once. ``trigger`` is written with the run
+    row when it starts.
     """
     with run_lock(engine):
         run_id = start_run(engine, trigger=trigger)
         log.info("run_started", run_id=run_id, trigger=trigger)
         result = WorkResult()
+        stage = "load"
         try:
             try:
                 work(run_id, result)
             except LOAD_ERRORS as exc:
                 result.error = exc
+            status = "succeeded"
+            detail = result.detail
+            if result.error is not None:
+                status = "failed"
+                message = error_text(result.error)
+                detail = f"{detail}: {message}" if detail else message
+                log.error(
+                    "grocery_load_failed", run_id=run_id, error=message,
+                    error_type=type(result.error).__name__, sqlstate=sqlstate(result.error),
+                )
+            macro_status = "skipped"
+            if with_macro:
+                record_run_progress(
+                    engine, run_id, date_from=result.date_from, date_to=result.date_to,
+                    counts=result.counts, chain_id=result.chain_id,
+                )
+                stage = "macro refresh"
+                macro_status = macro_runner()
         except BaseException as exc:
-            _close_interrupted_run(engine, run_id, result, exc)
+            _close_interrupted_run(engine, run_id, result, exc, stage=stage)
             raise
-        status = "succeeded"
-        detail = result.detail
-        if result.error is not None:
-            status = "failed"
-            message = error_text(result.error)
-            detail = f"{detail}: {message}" if detail else message
-            log.error(
-                "grocery_load_failed", run_id=run_id, error=message,
-                error_type=type(result.error).__name__, sqlstate=sqlstate(result.error),
-            )
-        macro_status = macro_runner() if with_macro else "skipped"
         finish_run(
             engine, run_id, status=status, date_from=result.date_from,
             date_to=result.date_to, counts=result.counts, macro_status=macro_status,
@@ -244,14 +256,19 @@ def _run(
 
 def _close_interrupted_run(
     engine: Engine, run_id: int, result: WorkResult, exc: BaseException,
+    *, stage: str = "load",
 ) -> None:
     """Best effort: mark the run failed on the way out of an unexpected end.
 
-    If the database cannot be reached either, the row stays ``running``
-    and the next run closes it as ``abandoned``.
+    ``stage`` (``load`` or ``macro refresh``) is where it ended; after the
+    load, the dates in the row are committed. If the database cannot be
+    reached either, the row stays ``running`` and the next run closes it
+    as ``abandoned``.
     """
     detail = f"interrupted by {type(exc).__name__}"
-    log.error("run_interrupted", run_id=run_id, error_type=type(exc).__name__)
+    if stage != "load":
+        detail += f" during the {stage}"
+    log.error("run_interrupted", run_id=run_id, error_type=type(exc).__name__, stage=stage)
     try:
         finish_run(
             engine, run_id, status="failed", date_from=result.date_from,

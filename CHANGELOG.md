@@ -88,6 +88,11 @@ regenerated for the reference chain (re-baseline below).
 - At debug level (`--verbose`, `LOG_LEVEL=debug`) the HTTP library logged
   the FRED request URL with the API key. The log formatter now masks the
   keys in every record at every level.
+- A run with `--with-macro` records its committed dates, rows and chain
+  on its row before the macro refresh, and an interrupt during the
+  refresh closes the row as failed. Before, the row stayed `running`
+  with no dates, so the next load could judge the chain from an older
+  run.
 
 ### Re-baseline
 - The canonical files come from the simulator's `reference-8` chain.

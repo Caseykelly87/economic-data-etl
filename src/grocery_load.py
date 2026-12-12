@@ -226,6 +226,38 @@ def start_run(engine: Engine, trigger: str | None = None) -> int:
     return int(run_id)
 
 
+def record_run_progress(
+    engine: Engine,
+    run_id: int,
+    *,
+    date_from: date | None,
+    date_to: date | None,
+    counts: LoadCounts,
+    chain_id: str | None,
+) -> None:
+    """Write what a run has committed onto its row, which stays
+    ``running``.
+
+    Called before work that runs after the grocery commit (the macro
+    refresh), so a process killed there leaves a row that already names
+    its dates and chain when the next run closes it as abandoned.
+    """
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                "UPDATE ops.pipeline_runs SET business_date_from = :date_from, "
+                "business_date_to = :date_to, rows_store = :rows_store, "
+                "rows_department = :rows_department, rows_flags = :rows_flags, "
+                "chain_id = :chain_id WHERE run_id = :run_id"
+            ),
+            {
+                "date_from": date_from, "date_to": date_to,
+                "rows_store": counts.store, "rows_department": counts.department,
+                "rows_flags": counts.flags, "chain_id": chain_id, "run_id": run_id,
+            },
+        )
+
+
 def finish_run(
     engine: Engine,
     run_id: int,
