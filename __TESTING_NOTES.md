@@ -65,8 +65,11 @@ SHA-256 comparison of repeat runs for determinism.
   fixture fires its expected `(date, store_id, rule_id)` set, the happy
   fixture fires nothing, repeat runs are byte-identical, and detection
   refuses to run without department metrics unless the opt-out is given,
-  or with department metrics but no promotions file.
-- `test_build_canonical_fixtures.py`: the end-to-end build, the
+  or with department metrics but no promotions file. Without
+  `--rules-path` a tree is judged by its chain's own rules, and falling
+  back to the reference rules gives a reason.
+- `test_build_canonical_fixtures.py`: the end-to-end build (every
+  input store-day and its sales published), the
   detection_quality.json keys the API reads, scored rules judged only
   on their target anomaly types, value-rule flags counted but never
   scored, the report text, and that a failing step leaves the existing
@@ -80,12 +83,20 @@ SHA-256 comparison of repeat runs for determinism.
 
 - `test_extract.py`: change detection on `(date, value)` pairs, the
   watermark sent to FRED, a full fetch when no watermark is given, the
-  FRED key absent from logs and errors, retry and 4xx fast-fail.
+  FRED key absent from errors, retry (5xx, 408, 429 and `Retry-After`)
+  and fast-fail on other 4xx.
+- `test_key_logging.py`: the FRED and BLS fetches against a local HTTP
+  server with logging at debug as `--verbose` sets it; the HTTP library's
+  request lines are printed and no key is, on success and on 404 and 500.
 - `test_transform.py`: parsed values for all three sources, missing
-  value markers, BLS ordering and the M13 skip, ERS mapping.
+  value markers, BLS ordering, quarterly periods dated at the start of
+  the quarter, the M13 and other skipped codes, ERS mapping, a frequency
+  for every configured series.
 - `test_load.py`: upsert statistics, NULL handling, idempotent table
-  creation, the per-series watermark query.
-- `test_marts.py`: domain routing, the summary mart, full refresh.
+  creation, the per-series watermark query, the series frequency filled
+  on existing rows and on an old SQLite file.
+- `test_marts.py`: domain routing, the summary mart (the newest
+  observation that has a value), full refresh.
 - `test_load_postgres.py`: the load and mart build on a real Postgres:
   schema creation, NaN stored as NULL, a re-run with unchanged rows
   reporting every row unchanged, revisions, the watermark, the date cast
@@ -159,7 +170,10 @@ SHA-256 comparison of repeat runs for determinism.
 - `test_main.py`: the pipeline against SQLite with stubbed fetches: one
   failing FRED series, a failing BLS batch or an empty ERS parse still
   loads the other sources and exits 1; the second run uses the loaded
-  watermark.
+  watermark; the quarterly wage index loads at its quarter dates; a
+  series that yields no rows is a summary warning and exits 1 unless
+  `--allow-empty-series` names it; a series missing from a partial BLS
+  answer marks BLS degraded and exits 1.
 
 ## Contract tests
 
