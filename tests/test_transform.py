@@ -24,20 +24,22 @@ ERS_SERIES_MAP_TEST = {sid: sid for sid in ERS_CATEGORY_MAP_TEST.values()}
 # Function under test: transform.parse_fred_observations(data, series_id, series_name)
 # ==========================================================
 
-def test_parse_fred_expected_columns(raw_fred_json):
-    result = transform.parse_fred_observations(raw_fred_json, "UNRATE", "UNRATE")
+def test_parse_fred_output_contract(raw_fred_json):
+    """The long format every source shares: exactly these columns (FRED's
+    realtime_start and other metadata are dropped), a datetime date, and
+    the id, name and source the caller gave on every row."""
+    result = transform.parse_fred_observations(raw_fred_json, "PCEC", "PCE_NOMINAL")
     assert list(result.columns) == ["series_id", "series_name", "date", "value", "source"]
+    assert pd.api.types.is_datetime64_any_dtype(result["date"])
+    assert set(zip(result["series_id"], result["series_name"], result["source"])) == {
+        ("PCEC", "PCE_NOMINAL", "FRED"),
+    }
 
 
 def test_parse_fred_row_count_matches_observations(raw_fred_json):
     """One row per observation, including rows where value is missing."""
     result = transform.parse_fred_observations(raw_fred_json, "UNRATE", "UNRATE")
     assert len(result) == 3
-
-
-def test_parse_fred_date_column_is_datetime(raw_fred_json):
-    result = transform.parse_fred_observations(raw_fred_json, "UNRATE", "UNRATE")
-    assert pd.api.types.is_datetime64_any_dtype(result["date"])
 
 
 def test_parse_fred_values_parsed_correctly(raw_fred_json):
@@ -57,36 +59,20 @@ def test_parse_fred_missing_value_dot_becomes_nan(raw_fred_json):
     assert pd.isna(result.loc[result["date"] == "2024-02-01", "value"].iloc[0])
 
 
-def test_parse_fred_series_id_populated(raw_fred_json):
-    result = transform.parse_fred_observations(raw_fred_json, "UNRATE", "UNRATE")
-    assert (result["series_id"] == "UNRATE").all()
-
-
-def test_parse_fred_series_name_populated(raw_fred_json):
-    result = transform.parse_fred_observations(raw_fred_json, "PCEC", "PCE_NOMINAL")
-    assert (result["series_name"] == "PCE_NOMINAL").all()
-
-
-def test_parse_fred_source_label_is_fred(raw_fred_json):
-    result = transform.parse_fred_observations(raw_fred_json, "UNRATE", "UNRATE")
-    assert (result["source"] == "FRED").all()
-
-
-def test_parse_fred_extra_api_fields_excluded(raw_fred_json):
-    """realtime_start, realtime_end, and other FRED metadata must not appear as columns."""
-    result = transform.parse_fred_observations(raw_fred_json, "UNRATE", "UNRATE")
-    for unexpected in ("realtime_start", "realtime_end", "output_type", "limit"):
-        assert unexpected not in result.columns
-
-
 # ==========================================================
 # BLS Parsing Tests
 # Function under test: transform.parse_bls_batch(data, series_map)
 # ==========================================================
 
-def test_parse_bls_expected_columns(raw_bls_json):
+def test_parse_bls_output_contract(raw_bls_json):
+    """Same long format as FRED; each series id carries the configured
+    human-readable name from the series map, and the source is BLS."""
     result = transform.parse_bls_batch(raw_bls_json, BLS_SERIES_MAP)
     assert list(result.columns) == ["series_id", "series_name", "date", "value", "source"]
+    assert pd.api.types.is_datetime64_any_dtype(result["date"])
+    assert set(zip(result["series_id"], result["series_name"], result["source"])) == {
+        ("CUUR0000SA0", "CPI_URBAN", "BLS"), ("CES0500000003", "AVG_WAGES", "BLS"),
+    }
 
 
 def test_parse_bls_flattens_both_series(raw_bls_json):
@@ -102,11 +88,6 @@ def test_parse_bls_date_constructed_from_year_and_period(raw_bls_json):
     assert jan["date"] == pd.Timestamp("2024-01-01")
 
 
-def test_parse_bls_date_column_is_datetime(raw_bls_json):
-    result = transform.parse_bls_batch(raw_bls_json, BLS_SERIES_MAP)
-    assert pd.api.types.is_datetime64_any_dtype(result["date"])
-
-
 def test_parse_bls_values_parsed_correctly(raw_bls_json):
     """Values must be the actual numbers, attached to the right month after
     the most-recent-first to oldest-first normalisation. raw_bls_json holds
@@ -120,18 +101,6 @@ def test_parse_bls_values_parsed_correctly(raw_bls_json):
     wages = result[result["series_id"] == "CES0500000003"].set_index("date")["value"]
     assert wages[pd.Timestamp("2024-01-01")] == pytest.approx(34.55)
     assert wages[pd.Timestamp("2024-03-01")] == pytest.approx(34.85)
-
-
-def test_parse_bls_series_name_mapped_from_series_map(raw_bls_json):
-    """Series ID 'CUUR0000SA0' must map to human-readable name 'CPI_URBAN'."""
-    result = transform.parse_bls_batch(raw_bls_json, BLS_SERIES_MAP)
-    cpi_rows = result[result["series_id"] == "CUUR0000SA0"]
-    assert (cpi_rows["series_name"] == "CPI_URBAN").all()
-
-
-def test_parse_bls_source_label_is_bls(raw_bls_json):
-    result = transform.parse_bls_batch(raw_bls_json, BLS_SERIES_MAP)
-    assert (result["source"] == "BLS").all()
 
 
 def test_parse_bls_sorted_oldest_first(raw_bls_json):

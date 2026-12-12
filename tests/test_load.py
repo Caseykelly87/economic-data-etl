@@ -40,25 +40,14 @@ def test_ensure_tables_is_idempotent(db_engine, sample_observations_df):
 # Function under test: load.upsert_observations(df, engine) -> dict
 # ==========================================================
 
-def test_upsert_observations_inserts_all_rows(db_engine, sample_observations_df):
+def test_first_upsert_inserts_every_row_and_counts_them(db_engine, sample_observations_df):
     load.ensure_tables_exist(db_engine)
-    load.upsert_observations(sample_observations_df, db_engine)
+    result = load.upsert_observations(sample_observations_df, db_engine)
 
+    assert result == {"inserted": 3, "updated": 0, "unchanged": 0}
     with db_engine.connect() as conn:
         count = conn.execute(text("SELECT COUNT(*) FROM raw.fact_economic_observations")).scalar()
     assert count == 3
-
-
-def test_upsert_observations_returns_inserted_count(db_engine, sample_observations_df):
-    load.ensure_tables_exist(db_engine)
-    result = load.upsert_observations(sample_observations_df, db_engine)
-    assert result["inserted"] == 3
-
-
-def test_upsert_observations_first_run_zero_updated(db_engine, sample_observations_df):
-    load.ensure_tables_exist(db_engine)
-    result = load.upsert_observations(sample_observations_df, db_engine)
-    assert result["updated"] == 0
 
 
 def test_upsert_observations_correct_value_in_db(db_engine, sample_observations_df):
