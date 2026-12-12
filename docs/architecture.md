@@ -176,7 +176,9 @@ finds them in place. On SQLite each schema is a sibling database file
 attached under the schema name, so the same SQL runs on both dialects. Staging is a table,
 not a view, because SQLite cannot define a view across attached
 databases. Domain routing is `MART_DOMAINS` in `src/config.py`; every
-series reaches `mart_economic_summary`.
+series reaches `mart_economic_summary`, whose `latest_date` and
+`latest_value` are the newest observation that has a value (both are
+null for a series with none).
 
 Series: 10 FRED series fetched one request each (three quarterly:
 `PCEC`, `PCECC96`, `GDPC1`), 13 BLS series in one batch request (the

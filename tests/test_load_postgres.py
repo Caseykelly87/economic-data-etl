@@ -228,7 +228,7 @@ class TestBuildMarts:
         assert data_type == "date"
         assert gdp_date == date(2023, 10, 1)
 
-    def test_marts_route_series_and_keep_the_null(self, pg_engine):
+    def test_marts_route_series_and_keep_the_null_out_of_the_summary(self, pg_engine):
         self._loaded(pg_engine)
         stats = marts.build_marts(pg_engine)
         assert stats == {
@@ -243,10 +243,10 @@ class TestBuildMarts:
             "CPIAUCSL", "CUUR0000SA0",
         }
         summary = {r[0]: r for r in snap["public_analytics.mart_economic_summary"]}
-        # The latest UNRATE observation is the missing one: the summary keeps
-        # its date and a NULL value rather than falling back to January.
-        assert summary["UNRATE"][3] == date(2024, 2, 1)
-        assert summary["UNRATE"][4] is None
+        # The newest UNRATE observation has no value, so the summary gives
+        # the newest one that has: January.
+        assert summary["UNRATE"][3] == date(2024, 1, 1)
+        assert summary["UNRATE"][4] == 3.7
         assert "FEDFUNDS" in summary
 
     def test_rebuild_is_idempotent(self, pg_engine):

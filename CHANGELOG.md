@@ -93,6 +93,9 @@ regenerated for the reference chain (re-baseline below).
   refresh closes the row as failed. Before, the row stayed `running`
   with no dates, so the next load could judge the chain from an older
   run.
+- `mart_economic_summary` gives each series' newest observation that has
+  a value. A newest observation loaded as NULL (FRED `.`, BLS `-`) used
+  to show as an empty latest value.
 
 ### Re-baseline
 - The canonical files come from the simulator's `reference-8` chain.

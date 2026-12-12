@@ -180,6 +180,29 @@ def test_summary_reports_latest_observation(raw_loaded_engine):
     assert by_id["GDPC1"].latest_value == pytest.approx(22100.0)
 
 
+def test_summary_skips_a_newest_observation_that_has_no_value(db_engine):
+    """FRED and BLS publish placeholders ("." and "-") that load as NULL.
+    The summary's latest value is the newest observation that has one, and
+    a series with no value at all keeps its row with both fields empty."""
+    load.ensure_tables_exist(db_engine)
+    pd.DataFrame([
+        ("UNRATE", "UNRATE", "2024-01-01", 3.7, "FRED"),
+        ("UNRATE", "UNRATE", "2024-02-01", 3.9, "FRED"),
+        ("UNRATE", "UNRATE", "2024-03-01", None, "FRED"),
+        ("GDPC1", "GDP_REAL", "2024-01-01", None, "FRED"),
+    ], columns=["series_id", "series_name", "date", "value", "source"]).to_sql(
+        "fact_economic_observations", db_engine, schema="raw", if_exists="append", index=False,
+    )
+    marts.build_marts(db_engine)
+    summary = _rows(db_engine, "public_analytics.mart_economic_summary")
+    by_id = {r.series_id: r for r in summary.itertuples()}
+
+    assert str(by_id["UNRATE"].latest_date)[:10] == "2024-02-01"
+    assert by_id["UNRATE"].latest_value == pytest.approx(3.9)
+    assert by_id["GDPC1"].series_name == "GDP_REAL"
+    assert pd.isna(by_id["GDPC1"].latest_date) and pd.isna(by_id["GDPC1"].latest_value)
+
+
 # ==========================================================
 # Date typing (the SQLite CAST trap regression guard)
 # ==========================================================
