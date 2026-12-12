@@ -87,13 +87,29 @@ def get_storage_path(source, identifier):
     return DATA_RAW_DIR / filename
 
 
+# 4xx answers that mean "try again later" rather than "the request is wrong".
+RETRYABLE_4XX = frozenset({408, 429})
+MAX_RETRY_AFTER_SECONDS = 60
+
+
+def _retry_after(error: requests.exceptions.HTTPError) -> float:
+    """Seconds a 429 answer asks the client to wait (``Retry-After`` in
+    seconds), capped at :data:`MAX_RETRY_AFTER_SECONDS`; 0 otherwise."""
+    response = error.response
+    if response is None or response.status_code != 429:
+        return 0
+    value = str(response.headers.get("Retry-After", "")).strip()
+    return min(int(value), MAX_RETRY_AFTER_SECONDS) if value.isdigit() else 0
+
+
 def fetch_with_retry(func):
     """Retry decorator with exponential backoff for transient network errors.
 
-    Retries on connection errors, timeouts, and 5xx HTTP errors. Fast-fails
-    on 4xx HTTP errors; those are client errors (bad credentials, malformed
-    requests, missing endpoints) that will not succeed on retry; retrying
-    just wastes time and adds upstream load.
+    Retries on connection errors, timeouts, 5xx HTTP errors, 408 (request
+    timeout) and 429 (rate limited). Other 4xx HTTP errors fail at once;
+    they are client errors (bad credentials, malformed requests, missing
+    endpoints) that will not succeed on retry. A 429 with a numeric
+    ``Retry-After`` waits at least that long (capped at a minute).
     """
     @functools.wraps(func)
     def wrapper(*args, **kwargs):
@@ -103,7 +119,7 @@ def fetch_with_retry(func):
             except requests.exceptions.HTTPError as e:
                 message = redact_secrets(str(e))
                 status = getattr(e.response, "status_code", None)
-                if status is not None and 400 <= status < 500:
+                if status is not None and 400 <= status < 500 and status not in RETRYABLE_4XX:
                     logging.error(
                         f"4xx response from upstream, not retrying: {message}",
                         extra={
@@ -125,7 +141,7 @@ def fetch_with_retry(func):
                     },
                 )
                 if attempt < 2:
-                    time.sleep(2 ** attempt + random.uniform(0, 1))
+                    time.sleep(max(2 ** attempt + random.uniform(0, 1), _retry_after(e)))
                 else:
                     raise
             except requests.exceptions.RequestException as e:

@@ -100,6 +100,9 @@ regenerated for the reference chain (re-baseline below).
   judge a sim tree by the rules of the chain its manifest names, and
   warn when they fall back to the reference rules. Before, they used
   the reference chain's bands for every tree without a word.
+- Rate-limited (429) and timed-out (408) requests to FRED, BLS and ERS
+  are retried like 5xx answers instead of failing at once; a 429's
+  `Retry-After` is honoured up to a minute.
 
 ### Re-baseline
 - The canonical files come from the simulator's `reference-8` chain.

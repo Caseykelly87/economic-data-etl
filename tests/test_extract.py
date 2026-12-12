@@ -184,6 +184,46 @@ def test_fetch_with_retry_retries_on_5xx(monkeypatch):
     assert call_count == 3
 
 
+@pytest.mark.parametrize("status", [408, 429])
+def test_fetch_with_retry_retries_a_timeout_or_rate_limit(monkeypatch, status):
+    """408 (request timeout) and 429 (too many requests) are 4xx codes that
+    say "try again later", unlike the other client errors."""
+    monkeypatch.setattr(extract.time, "sleep", lambda _: None)
+    calls = []
+    response = requests.Response()
+    response.status_code = status
+
+    @extract.fetch_with_retry
+    def limited():
+        calls.append(1)
+        if len(calls) < 3:
+            raise requests.exceptions.HTTPError(f"{status} Client Error", response=response)
+        return "ok"
+
+    assert limited() == "ok"
+    assert len(calls) == 3
+
+
+def test_a_rate_limit_waits_at_least_as_long_as_the_server_asks(monkeypatch):
+    sleeps = []
+    monkeypatch.setattr(extract.time, "sleep", sleeps.append)
+    monkeypatch.setattr(extract.random, "uniform", lambda a, b: 0.0)
+    response = requests.Response()
+    response.status_code = 429
+    response.headers["Retry-After"] = "7"
+    calls = []
+
+    @extract.fetch_with_retry
+    def limited():
+        calls.append(1)
+        if len(calls) < 2:
+            raise requests.exceptions.HTTPError("429 Too Many Requests", response=response)
+        return "ok"
+
+    assert limited() == "ok"
+    assert sleeps == [7]
+
+
 # ==========================================================
 # FRED Extraction Tests
 # ==========================================================

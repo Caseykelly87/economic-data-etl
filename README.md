@@ -483,8 +483,9 @@ for real data.
    series with no rows, or an empty database, gets its full history.
 2. **Extract.** One request per FRED series, one batch request for BLS,
    one CSV for ERS (its URL is scraped from the ERS landing page, with a
-   fallback). Network errors and 5xx responses get up to three attempts
-   with jittered backoff; 4xx responses fail at once. The FRED and BLS
+   fallback). Network errors, 5xx responses, 408 and 429 get up to three
+   attempts with jittered backoff (a 429's `Retry-After`, up to a minute,
+   is honoured); other 4xx responses fail at once. The FRED and BLS
    keys are masked in error messages and in every log line at every
    level, including the HTTP library's debug request lines that
    `--verbose` or `LOG_LEVEL=debug` turn on.
