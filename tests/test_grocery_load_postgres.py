@@ -914,6 +914,51 @@ def test_an_interrupt_mid_run_closes_the_row_with_what_was_committed(
     assert run["rows_store"] == 8
 
 
+def test_the_run_row_names_its_dates_and_chain_before_the_macro_refresh(engine, tmp_path):
+    """The macro refresh can run for minutes after the grocery data is
+    committed. If the process is killed meanwhile, the row is later
+    closed as abandoned, so it must already say what was loaded and for
+    which chain: the next load decides the database's chain from it."""
+    tree = write_tree(tmp_path / "named", date_range(date(2024, 1, 1), date(2024, 1, 3)),
+                      chain_id="reference-8")
+    seen = {}
+
+    def macro() -> str:
+        seen.update(_last_run(engine))
+        return "succeeded"
+
+    backfill(engine, tree, date(2024, 1, 1), date(2024, 1, 3), with_macro=True,
+             macro_runner=macro)
+    assert seen["status"] == "running"
+    assert (seen["business_date_from"], seen["business_date_to"]) == (
+        date(2024, 1, 1), date(2024, 1, 3),
+    )
+    assert seen["chain_id"] == "reference-8"
+    assert seen["rows_store"] == 24
+
+
+def test_an_interrupt_during_the_macro_refresh_closes_the_row_as_failed(engine, tmp_path):
+    tree = write_tree(tmp_path / "named", date_range(date(2024, 1, 1), date(2024, 1, 2)),
+                      chain_id="reference-8")
+
+    def interrupted() -> str:
+        raise KeyboardInterrupt
+
+    with pytest.raises(KeyboardInterrupt):
+        backfill(engine, tree, date(2024, 1, 1), date(2024, 1, 2), with_macro=True,
+                 macro_runner=interrupted)
+
+    run = _last_run(engine)
+    assert run["status"] == "failed" and run["finished_at"] is not None
+    assert "KeyboardInterrupt" in run["detail"] and "macro" in run["detail"]
+    assert (run["business_date_from"], run["business_date_to"]) == (
+        date(2024, 1, 1), date(2024, 1, 2),
+    )
+    assert run["chain_id"] == "reference-8"
+    # The grocery dates are committed and the next run starts after them.
+    assert pending_dates(engine, date(2024, 1, 3)) == [date(2024, 1, 3)]
+
+
 def test_an_unexpected_error_closes_the_row_and_is_raised(engine, window_tree, tmp_path):
     backfill(engine, window_tree, WINDOW_START, date(2024, 1, 2), macro_runner=_no_macro)
     with pytest.raises(FileNotFoundError):
