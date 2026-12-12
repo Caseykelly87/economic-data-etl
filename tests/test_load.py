@@ -128,7 +128,7 @@ def test_upsert_observations_updates_changed_value(db_engine, sample_observation
 def test_upsert_observations_returns_correct_stats_on_partial_update(
     db_engine, sample_observations_df
 ):
-    """1 changed row → updated=1, unchanged=2, inserted=0."""
+    """1 changed row gives updated=1, unchanged=2, inserted=0."""
     load.ensure_tables_exist(db_engine)
     load.upsert_observations(sample_observations_df, db_engine)
 

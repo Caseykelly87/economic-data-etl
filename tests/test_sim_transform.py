@@ -124,7 +124,7 @@ def test_build_avg_basket_size_mixed_zero_and_nonzero():
         _dim_stores(),
     )
     by_store = result.set_index("store_id")["avg_basket_size"]
-    assert pd.isna(by_store[1])                 # 0 transactions → NaN
+    assert pd.isna(by_store[1])                 # 0 transactions gives NaN
     assert by_store[2] == pytest.approx(10.0)   # 1000.0 / 100
 
 

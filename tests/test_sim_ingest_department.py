@@ -1,4 +1,4 @@
-﻿"""Tests for the department-grain source adapter.
+"""Tests for the department-grain source adapter.
 
 Exercises the tree walker, CSV parsing, typed record shape, and failure
 modes against the on-disk fixtures under tests/fixtures/sim_engine/ as
@@ -17,7 +17,7 @@ from src.exceptions import ReconciliationError, SchemaValidationError
 from src.schemas import DepartmentSalesRecord
 
 # ==========================================================
-# load_department_sales â€” happy path against shared fixture
+# load_department_sales: happy path against shared fixture
 # ==========================================================
 
 
@@ -77,7 +77,7 @@ def test_source_path_points_at_csv(sim_happy_root):
 
 
 # ==========================================================
-# load_department_sales â€” failure modes
+# load_department_sales: failure modes
 # ==========================================================
 
 

@@ -47,7 +47,7 @@ def test_parse_fred_values_parsed_correctly(raw_fred_json):
     assert result["value"].dtype == "float64"
     by_date = result.set_index("date")["value"]
     assert by_date[pd.Timestamp("2024-01-01")] == pytest.approx(5.0)
-    assert pd.isna(by_date[pd.Timestamp("2024-02-01")])  # "." → NaN
+    assert pd.isna(by_date[pd.Timestamp("2024-02-01")])  # "." becomes NaN
     assert by_date[pd.Timestamp("2024-03-01")] == pytest.approx(5.2)
 
 
@@ -109,7 +109,7 @@ def test_parse_bls_date_column_is_datetime(raw_bls_json):
 
 def test_parse_bls_values_parsed_correctly(raw_bls_json):
     """Values must be the actual numbers, attached to the right month after
-    the most-recent-first → oldest-first normalisation. raw_bls_json holds
+    the most-recent-first to oldest-first normalisation. raw_bls_json holds
     CUUR0000SA0 = 312.0/313.5/314.2 for Jan/Feb/Mar 2024."""
     result = transform.parse_bls_batch(raw_bls_json, BLS_SERIES_MAP)
     assert result["value"].dtype == "float64"

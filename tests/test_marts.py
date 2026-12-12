@@ -1,4 +1,4 @@
-"""Behavior tests for the staging → marts build (src/marts.py).
+"""Behavior tests for the staging and marts build (src/marts.py).
 
 These are transform-correctness tests: given known raw observations, they
 assert each mart contains exactly the expected rows (right series in the
@@ -169,7 +169,7 @@ def test_summary_holds_every_ingested_series(raw_loaded_engine):
 def test_summary_reports_latest_observation(raw_loaded_engine):
     """business-correctness: the summary row for a multi-date series carries
     the value and date of its most recent observation, hand-computed from the
-    fixture (CPIAUCSL: 2024-02-01 → 301.5; GDPC1: 2024-01-01 → 22100.0)."""
+    fixture (CPIAUCSL: 2024-02-01 is 301.5; GDPC1: 2024-01-01 is 22100.0)."""
     marts.build_marts(raw_loaded_engine)
     summary = _rows(raw_loaded_engine, "public_analytics.mart_economic_summary")
     by_id = {r.series_id: r for r in summary.itertuples()}

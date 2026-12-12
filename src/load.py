@@ -71,7 +71,7 @@ def ensure_schemas(engine) -> None:
     """Ensure the raw, staging, and public_analytics schemas exist.
 
     PostgreSQL: ``CREATE SCHEMA IF NOT EXISTS`` for each, so the layered
-    warehouse (raw → staging → marts) has its three zones.
+    warehouse (raw, staging, marts) has its three zones.
     SQLite: attaches a sibling (or in-memory) database per schema, giving the
     same ``<schema>.<table>`` SQL syntax across dialects.
 
@@ -119,7 +119,7 @@ def ensure_schemas(engine) -> None:
 def ensure_tables_exist(engine) -> None:
     """Create the warehouse schemas and the two raw tables if missing.
 
-    Ensures all three schemas (raw → staging → marts) via ``ensure_schemas``,
+    Ensures all three schemas (raw, staging, marts) via ``ensure_schemas``,
     then creates the raw landing tables. The staging and mart tables are
     created and populated by ``marts.build_marts`` as a later pipeline stage.
 
