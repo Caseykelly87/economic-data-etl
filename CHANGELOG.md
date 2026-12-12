@@ -36,6 +36,8 @@ regenerated for the reference chain (re-baseline below).
   first day of their period.
 - `python -m src.main --allow-empty-series SERIES_ID` (repeatable): a
   series that may give no rows without failing the run.
+- `.mailmap` shows the owner's older commit address as the noreply
+  address.
 
 ### Changed
 - Trade area profiles are data: the rules file declares the profiles it
@@ -66,6 +68,10 @@ regenerated for the reference chain (re-baseline below).
   build rewrote the whole table to stamp it); its first build after this
   change drops the column, and its watermark is its `mart_builds` row.
 - `grocery_cli --rules-path` defaults to the chain's own rules.
+- CI: the workflow token is read-only, actions are pinned to commits,
+  `pip-audit` fails the build on any advisory not in
+  `.github/pip-audit-allowlist.txt`, and the coverage gate covers
+  `scripts/` as well as `src/`.
 
 ### Removed
 - `scripts/download_food_atlas.py`, a one-off download nothing read, and

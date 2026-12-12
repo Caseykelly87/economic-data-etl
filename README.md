@@ -566,9 +566,13 @@ pip install -r requirements-dev.txt
 ruff check src tests scripts migrations warehouse
 mypy
 TEST_DATABASE_URL=postgresql://postgres:postgres@localhost:5432/etl_test \
-    python -m pytest -q --cov=src --cov-report=term-missing --cov-fail-under=90
+    python -m pytest -q --cov=src --cov=scripts --cov-report=term-missing --cov-fail-under=90
 # or on several processes; each worker creates its own database (etl_gw0_test, ...)
 TEST_DATABASE_URL=... python -m pytest -q -n auto --dist loadfile
+# dependency audit: fails on any advisory not in .github/pip-audit-allowlist.txt
+pip install pip-audit==2.10.1
+pip-audit --strict -r requirements-dev.txt
+pip-audit --strict -r requirements-warehouse.txt
 
 # warehouse, in its own environment, against a migrated and loaded database
 DATABASE_URL=postgresql://postgres:postgres@localhost:5432/warehouse_test alembic upgrade head
@@ -577,7 +581,8 @@ pip install -r requirements-warehouse.txt
 cd warehouse && DATABASE_URL=... python run_dbt.py build
 ```
 
-No test makes a network call: HTTP is stubbed. The macro warehouse tests run
+No test reaches the internet: HTTP is stubbed, or served by a local
+server on 127.0.0.1 in `tests/test_key_logging.py`. The macro warehouse tests run
 real SQL on in-memory SQLite. The Postgres tests (migrations, the macro
 load, the grocery load) are skipped unless `TEST_DATABASE_URL` names a
 database whose name ends in `_test` or starts with `test_`, so a plain
