@@ -1,0 +1,5 @@
+[run]
+# scripts/build_canonical_fixtures.py runs sim_cli, detect_cli and
+# evaluate_detection as subprocesses, and several tests run the scripts
+# that way; measure those processes too.
+patch = subprocess

@@ -76,8 +76,10 @@ jobs:
       # -n auto runs the test files on every core; each worker creates its
       # own database next to etl_test (the service user may create
       # databases), and loadfile keeps a file's tests on one worker.
+      # The gate covers scripts/ too: they build the published canonical
+      # files. .coveragerc measures the subprocesses the build starts.
       - name: Run pytest (including the Postgres tests)
-        run: python -m pytest -q -rs -n auto --dist loadfile --cov=src --cov-report=term-missing --cov-fail-under=90
+        run: python -m pytest -q -rs -n auto --dist loadfile --cov=src --cov=scripts --cov-report=term-missing --cov-fail-under=90
 
       # Supply-chain hygiene signal. Audits the installed dependency set
       # against the Python advisory database. Non-blocking for now so a
