@@ -142,9 +142,16 @@ def ensure_tables_exist(engine) -> None:
             CREATE TABLE IF NOT EXISTS raw.dim_series (
                 series_id   TEXT PRIMARY KEY,
                 series_name TEXT NOT NULL,
-                source      TEXT NOT NULL
+                source      TEXT NOT NULL,
+                frequency   TEXT
             )
         """))
+        if engine.dialect.name == "sqlite":
+            # A SQLite file made before the column existed gets it here;
+            # on Postgres the migrations add it (revision 0006).
+            columns = {row[1] for row in conn.execute(text("PRAGMA raw.table_info(dim_series)"))}
+            if "frequency" not in columns:
+                conn.execute(text("ALTER TABLE raw.dim_series ADD COLUMN frequency TEXT"))
         conn.commit()
 
 
@@ -274,32 +281,28 @@ def upsert_dim_series(df: pd.DataFrame, engine) -> dict:
     """
     Upsert a dimension DataFrame into raw.dim_series.
 
-    Primary key: series_id. Existing rows are never overwritten.
-    Existing dim rows are never overwritten; series metadata is stable.
+    Primary key: series_id. New series are inserted. An existing row keeps
+    its name and source; only its ``frequency`` is set when the frame
+    carries one that differs (a row loaded before the column existed has
+    none).
 
     Returns
     -------
-    dict with keys: inserted, unchanged
+    dict with keys: inserted, updated, unchanged
     """
-    stats = {"inserted": 0, "unchanged": 0}
+    stats = {"inserted": 0, "updated": 0, "unchanged": 0}
 
     # Same full-table-read shape as upsert_observations, but a lighter one:
-    # only the series_id column is read, into a set, and the diff is a
-    # vectorized isin rather than a per-row loop. The dim table is bounded by
-    # the number of distinct series (low thousands at most), not by
-    # observation volume, so this read does not grow the way the fact-table
-    # read does. Ceiling and fix are the same in kind (a DB-side INSERT ...
-    # ON CONFLICT (series_id) DO NOTHING, since existing dim rows are never
-    # overwritten), but the trigger is much further off. See
+    # the dim table is bounded by the number of distinct series (low
+    # thousands at most), not by observation volume, so this read does not
+    # grow the way the fact-table read does. See
     # economic-data-api/docs/scale_and_performance.md.
     with engine.connect() as conn:
-        existing = pd.read_sql("SELECT series_id FROM raw.dim_series", conn)
+        existing = pd.read_sql("SELECT series_id, frequency FROM raw.dim_series", conn)
 
-    existing_ids = set(existing["series_id"]) if not existing.empty else set()
+    stored = dict(zip(existing["series_id"], existing["frequency"]))
 
-    new_rows = df[~df["series_id"].isin(existing_ids)]
-    stats["unchanged"] = len(df) - len(new_rows)
-
+    new_rows = df[~df["series_id"].isin(stored.keys())]
     if not new_rows.empty:
         new_rows.to_sql(
             "dim_series",
@@ -309,5 +312,21 @@ def upsert_dim_series(df: pd.DataFrame, engine) -> dict:
             index=False,
         )
         stats["inserted"] = len(new_rows)
+
+    changed = []
+    if "frequency" in df.columns:
+        known = df[df["series_id"].isin(stored.keys())]
+        for series_id, frequency in zip(known["series_id"], known["frequency"]):
+            if isinstance(frequency, str) and frequency != stored[series_id]:
+                changed.append({"series_id": series_id, "frequency": frequency})
+    if changed:
+        with engine.begin() as conn:
+            conn.execute(
+                text("UPDATE raw.dim_series SET frequency = :frequency "
+                     "WHERE series_id = :series_id"),
+                changed,
+            )
+    stats["updated"] = len(changed)
+    stats["unchanged"] = len(df) - stats["inserted"] - stats["updated"]
 
     return stats

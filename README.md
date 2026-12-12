@@ -18,7 +18,8 @@ Two Python pipelines that share config, logging and CI:
   [knot-shore-platform](https://github.com/Caseykelly87/knot-shore-platform)
   loads. That job uses the same code to write each business date to
   Postgres (see [Grocery database](#grocery-database)).
-- **Macro pipeline.** Pulls 10 FRED series, 13 BLS series and 8 USDA ERS
+- **Macro pipeline.** Pulls 10 FRED series, 13 BLS series (12 monthly,
+  plus the quarterly Employment Cost Index) and 8 USDA ERS
   food-price forecasts, loads them into a raw, staging and mart layer
   (SQLite by default, Postgres through `DATABASE_URL`). The API serves
   the marts; the sim engine's optional realism layer reads the BLS food
@@ -483,10 +484,14 @@ for real data.
    with jittered backoff; 4xx responses fail at once. The FRED key is
    masked in every log line and error message.
 3. **Transform.** Each source becomes long-format rows
-   (`series_id, series_name, date, value, source`). FRED `.` and BLS `-`
-   become NaN; the BLS M13 annual average is skipped. ERS gives one row
-   per category and year, dated January 1: the published annual change
-   where there is one, otherwise the midpoint of the forecast interval.
+   (`series_id, series_name, date, value, source`), each dated at the
+   first day of its period. FRED `.` and BLS `-` become NaN. BLS months
+   (M01 to M12) and quarters (Q01 to Q04, the Employment Cost Index) are
+   kept; the M13 annual average and other period codes are skipped. ERS
+   gives one row per category and year, dated January 1: the published
+   annual change where there is one, otherwise the midpoint of the
+   forecast interval. `raw.dim_series.frequency` says which period each
+   series uses (`SERIES_FREQUENCY` in `src/config.py`).
 4. **Load.** Rows are classified as inserted, updated or unchanged
    against `raw.fact_economic_observations`, then staging and the four
    marts are rebuilt in one transaction.
@@ -494,7 +499,14 @@ for real data.
    succeed or fail on their own. What succeeded is loaded; the run then
    exits 1 and lists every failed source. An ERS file in a layout the
    parser does not know fails with the columns it found, and one that
-   parses to zero rows counts as a failure.
+   parses to zero rows counts as a failure. A BLS answer that leaves out
+   a requested series is a partial failure: the rest loads, BLS is
+   marked `degraded` and each missing series is listed.
+6. **Summary.** The last log line (`stage` `summary`) gives each
+   source's status (`ok`, `degraded` or `failed`), the failed sources and
+   every configured series that was answered but gave no rows. An empty
+   series is a warning and also exits 1, unless it was allowed with
+   `python -m src.main --allow-empty-series SERIES_ID`.
 
 ### What is and is not idempotent
 

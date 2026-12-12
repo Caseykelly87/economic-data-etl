@@ -165,7 +165,7 @@ that chain, and the reference file otherwise.
 | Table | Columns | Key |
 |---|---|---|
 | `raw.fact_economic_observations` | `series_id, series_name, date (TEXT), value, source` | `(series_id, date)` |
-| `raw.dim_series` | `series_id, series_name, source` | `series_id` |
+| `raw.dim_series` | `series_id, series_name, source, frequency` | `series_id` |
 | `staging.stg_economic_observations` | `series_id, series_name, observation_date, value, source` | `(series_id, observation_date)` |
 | `public_analytics.mart_inflation`, `mart_labor_market`, `mart_gdp` | `series_id, observation_date, series_name, value, source` | `(series_id, observation_date)` |
 | `public_analytics.mart_economic_summary` | `series_id, series_name, source, latest_date, latest_value` | `series_id` |
@@ -178,9 +178,11 @@ not a view, because SQLite cannot define a view across attached
 databases. Domain routing is `MART_DOMAINS` in `src/config.py`; every
 series reaches `mart_economic_summary`.
 
-Series: 10 FRED series fetched one request each, 13 BLS series in one
-batch request (including the eight food CPI indexes the sim engine's
-realism layer reads by their `ERS_*` series names), and 8 annual ERS
+Series: 10 FRED series fetched one request each (three quarterly:
+`PCEC`, `PCECC96`, `GDPC1`), 13 BLS series in one batch request (the
+quarterly Employment Cost Index and twelve monthly series, including the
+eight food CPI indexes the sim engine's realism layer reads by their
+`ERS_*` series names), and 8 annual ERS
 food-price forecasts from one CSV whose URL is scraped from the ERS
 landing page. The catalogs are in `src/config.py`.
 

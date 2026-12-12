@@ -7,8 +7,8 @@ def empty_fact_frame() -> pd.DataFrame:
     """A fact frame with no rows and the usual dtypes.
 
     An empty payload is a normal answer (no FRED observations after the
-    watermark, a BLS batch with no monthly rows); returning this keeps the
-    columns and dtypes the rest of the run expects.
+    watermark, a BLS batch with no monthly or quarterly rows); returning
+    this keeps the columns and dtypes the rest of the run expects.
     """
     return pd.DataFrame({
         "series_id": pd.Series([], dtype="object"),
@@ -51,11 +51,22 @@ def parse_fred_observations(data: dict, series_id: str, series_name: str) -> pd.
     return df[["series_id", "series_name", "date", "value", "source"]]
 
 
-def _is_monthly_period(period: str) -> bool:
-    """True for BLS monthly periods M01..M12. M13 is the annual average
-    BLS adds to some series; it is not a month and is skipped."""
-    return len(period) == 3 and period[0] == "M" and period[1:].isdigit() \
-        and 1 <= int(period[1:]) <= 12
+def _bls_period_start(year: str, period: str) -> pd.Timestamp | None:
+    """The first day of a BLS period, or None for a period that is not one
+    month or one quarter.
+
+    Months are M01 to M12 and quarters Q01 to Q04 (the Employment Cost
+    Index). M13 is the annual average BLS adds to some monthly series and
+    is skipped, as are other codes (semiannual S01 to S03, annual A01).
+    """
+    if len(period) != 3 or not period[1:].isdigit():
+        return None
+    number = int(period[1:])
+    if period[0] == "M" and 1 <= number <= 12:
+        return pd.Timestamp(year=int(year), month=number, day=1)
+    if period[0] == "Q" and 1 <= number <= 4:
+        return pd.Timestamp(year=int(year), month=3 * number - 2, day=1)
+    return None
 
 
 def parse_bls_batch(data: dict, series_map: dict) -> pd.DataFrame:
@@ -63,9 +74,9 @@ def parse_bls_batch(data: dict, series_map: dict) -> pd.DataFrame:
     Parse a raw BLS API batch response dict into a normalised DataFrame.
 
     BLS returns observations most-recent-first; output is sorted oldest-first.
-    The period field (e.g. "M01") is combined with year to produce a date
-    representing the first day of that month. Non-monthly periods (the
-    M13 annual average, quarterly or semiannual codes) are skipped.
+    The period field is combined with year to give the first day of the
+    period: "M01" is 1 January, "Q02" is 1 April. Other periods (the M13
+    annual average, semiannual or annual codes) are skipped.
 
     Parameters
     ----------
@@ -77,24 +88,25 @@ def parse_bls_batch(data: dict, series_map: dict) -> pd.DataFrame:
     -------
     DataFrame with columns: series_id, series_name, date (datetime64), value (float64), source
     Sorted oldest-first by date. Empty, with those columns and dtypes, when
-    the batch has no monthly observations.
+    the batch has no monthly or quarterly observations.
     """
     id_to_name = {v: k for k, v in series_map.items()}
 
     frames = []
     for series in data["Results"]["series"]:
         series_id = series["seriesID"]
-        rows = [
-            {
+        rows = []
+        for obs in series["data"]:
+            start = _bls_period_start(obs["year"], obs["period"])
+            if start is None:
+                continue
+            rows.append({
                 "series_id": series_id,
                 "series_name": id_to_name.get(series_id, series_id),
-                "date": pd.Timestamp(year=int(obs["year"]), month=int(obs["period"][1:]), day=1),
+                "date": start,
                 "value": pd.to_numeric(obs["value"], errors="coerce"),  # '-' or '.' become NaN
                 "source": "BLS",
-            }
-            for obs in series["data"]
-            if _is_monthly_period(obs["period"])
-        ]
+            })
         if rows:
             frames.append(pd.DataFrame(rows))
 
@@ -108,6 +120,7 @@ def build_dim_series(
     fred_series: dict,
     bls_series: dict,
     ers_series: dict | None = None,
+    frequencies: dict | None = None,
 ) -> pd.DataFrame:
     """
     Build a dimension table from the configured series mappings.
@@ -117,23 +130,23 @@ def build_dim_series(
     fred_series   : FRED_SERIES dict from config   (name -> series_id)
     bls_series    : BLS_SERIES dict from config    (name -> series_id)
     ers_series    : ERS_SERIES dict (optional)     (name -> series_id)
+    frequencies   : SERIES_FREQUENCY from config   (series_id -> monthly,
+                    quarterly or annual); a series it lacks gets None
 
     Returns
     -------
-    DataFrame with columns: series_id, series_name, source
+    DataFrame with columns: series_id, series_name, source, frequency
     One row per configured series (FRED, BLS, ERS).
     """
+    frequency = frequencies or {}
     rows = [
-        {"series_id": sid, "series_name": name, "source": "FRED"}
-        for name, sid in fred_series.items()
-    ] + [
-        {"series_id": sid, "series_name": name, "source": "BLS"}
-        for name, sid in bls_series.items()
-    ] + [
-        {"series_id": sid, "series_name": name, "source": "ERS"}
-        for name, sid in (ers_series or {}).items()
+        {"series_id": sid, "series_name": name, "source": source,
+         "frequency": frequency.get(sid)}
+        for source, catalog in (("FRED", fred_series), ("BLS", bls_series),
+                                ("ERS", ers_series or {}))
+        for name, sid in catalog.items()
     ]
-    return pd.DataFrame(rows, columns=["series_id", "series_name", "source"])
+    return pd.DataFrame(rows, columns=["series_id", "series_name", "source", "frequency"])
 
 
 def combine_fact_tables(

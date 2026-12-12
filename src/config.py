@@ -80,6 +80,20 @@ BLS_SERIES = {
     "ERS_BEVERAGES":  "CUUR0000SAF114",  # Nonalcoholic beverages
 }
 
+# How often each configured series is published, by series_id. An
+# observation is dated at the first day of its period: a month, a
+# quarter (1 January, 1 April, 1 July, 1 October) or a year. The wage
+# index is the Employment Cost Index; its BLS id ends in the periodicity
+# code I (index) and BLS publishes it by quarter (periods Q01 to Q04).
+SERIES_FREQUENCY: dict[str, str] = {
+    **{sid: "monthly" for sid in FRED_SERIES.values()},
+    FRED_SERIES["PCE_NOMINAL"]: "quarterly",
+    FRED_SERIES["PCE_REAL"]: "quarterly",
+    FRED_SERIES["GDP_REAL"]: "quarterly",
+    **{sid: "monthly" for sid in BLS_SERIES.values()},
+    BLS_SERIES["WAGE_INDEX"]: "quarterly",
+}
+
 # --- Analytical mart domain routing ---
 # Maps a domain mart to the technical series_ids it projects from staging.
 # Keyed by series_id (the value stored in raw.fact_economic_observations.
@@ -141,6 +155,7 @@ ERS_CATEGORY_MAP = {
 
 # ERS dimension entries (name -> series_id)
 ERS_SERIES = {sid: sid for sid in ERS_CATEGORY_MAP.values()}
+SERIES_FREQUENCY.update({sid: "annual" for sid in ERS_SERIES})
 
 
 def bootstrap_paths() -> None:

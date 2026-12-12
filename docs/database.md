@@ -24,6 +24,8 @@ it uses `IF NOT EXISTS`, so a database the macro pipeline has already
 written to is adopted with its rows, and its downgrade does nothing, so
 rolling it back never drops data it did not create. Revision `0002` creates the
 following; `0003`, `0004` and `0005` add an index and columns, noted below.
+Revision `0006` adds `raw.dim_series.frequency` (`monthly`, `quarterly`
+or `annual`), which the macro pipeline fills for every configured series.
 
 `ops.pipeline_runs`, one row per command run:
 

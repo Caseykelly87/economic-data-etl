@@ -61,6 +61,7 @@ CONTRACT: dict[str, list[tuple[str, str, bool]]] = {
     ],
     "raw.dim_series": [
         ("series_id", T, False), ("series_name", T, False), ("source", T, False),
+        ("frequency", T, True),
     ],
     "staging.stg_economic_observations": [
         ("series_id", T, False), ("series_name", T, False),

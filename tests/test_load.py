@@ -242,3 +242,56 @@ def test_upsert_observations_repeated_key_against_an_existing_row_updates_once(d
     ]), db_engine)
 
     assert stats == {"inserted": 0, "updated": 0, "unchanged": 1}
+
+
+# ==========================================================
+# raw.dim_series.frequency
+# ==========================================================
+
+def test_a_known_series_gains_its_frequency_without_losing_its_name(db_engine, sample_dim_df):
+    """Rows loaded before the column existed have no frequency; the next
+    run sets it, and the stored name stays the one first loaded."""
+    load.ensure_tables_exist(db_engine)
+    load.upsert_dim_series(sample_dim_df, db_engine)
+    again = sample_dim_df.assign(
+        series_name=["RENAMED", "MONEY_COST", "CPI_URBAN"],
+        frequency=["monthly", "monthly", "monthly"],
+    )
+    assert load.upsert_dim_series(again, db_engine) == {
+        "inserted": 0, "updated": 3, "unchanged": 0,
+    }
+    assert load.upsert_dim_series(again, db_engine) == {
+        "inserted": 0, "updated": 0, "unchanged": 3,
+    }
+    with db_engine.connect() as conn:
+        rows = conn.execute(text(
+            "SELECT series_id, series_name, frequency FROM raw.dim_series ORDER BY series_id"
+        )).fetchall()
+    assert [tuple(r) for r in rows] == [
+        ("CUUR0000SA0", "CPI_URBAN", "monthly"),
+        ("FEDFUNDS", "MONEY_COST", "monthly"),
+        ("UNRATE", "UNRATE", "monthly"),
+    ]
+
+
+def test_a_sqlite_file_made_before_the_frequency_column_gets_it(tmp_path):
+    from sqlalchemy import create_engine
+
+    url = f"sqlite:///{(tmp_path / 'macro.db').as_posix()}"
+    old = create_engine(url)
+    load.ensure_schemas(old)
+    with old.begin() as conn:
+        conn.execute(text(
+            "CREATE TABLE raw.dim_series (series_id TEXT PRIMARY KEY, "
+            "series_name TEXT NOT NULL, source TEXT NOT NULL)"
+        ))
+        conn.execute(text("INSERT INTO raw.dim_series VALUES ('UNRATE', 'UNRATE', 'FRED')"))
+    old.dispose()
+
+    engine = create_engine(url)
+    load.ensure_tables_exist(engine)
+    with engine.connect() as conn:
+        assert conn.execute(text(
+            "SELECT series_id, frequency FROM raw.dim_series"
+        )).fetchall() == [("UNRATE", None)]
+    engine.dispose()

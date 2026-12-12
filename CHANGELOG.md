@@ -31,6 +31,11 @@ regenerated for the reference chain (re-baseline below).
 - `dashboard_summary.store_days` (window and period rows) and
   `store_summary.is_open` (store rows).
 - `derive_thresholds.py` also reports each profile's own ratio bands.
+- `raw.dim_series.frequency` (revision `0006`): `monthly`, `quarterly` or
+  `annual` for every configured series. Observations are dated at the
+  first day of their period.
+- `python -m src.main --allow-empty-series SERIES_ID` (repeatable): a
+  series that may give no rows without failing the run.
 
 ### Changed
 - Trade area profiles are data: the rules file declares the profiles it
@@ -72,6 +77,14 @@ regenerated for the reference chain (re-baseline below).
   chain check as a load, and records that chain, so columns revision
   `0005` cleared are filled by the next run rather than the next new
   date. Output that names no chain is not used.
+- The wage index (the quarterly Employment Cost Index) loads: BLS
+  quarters Q01 to Q04 are dated 1 January, 1 April, 1 July and 1 October.
+  It never loaded a row before, and nothing said so.
+- A configured series that a source answers for but that gives no rows
+  is named in the macro run summary (a warning) and makes the run exit 1
+  unless it is allowed to be empty. A BLS answer that leaves out
+  requested series marks BLS degraded, lists each missing series and
+  exits 1; the series it holds still load.
 
 ### Re-baseline
 - The canonical files come from the simulator's `reference-8` chain.

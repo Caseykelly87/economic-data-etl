@@ -356,7 +356,7 @@ def test_parse_ers_long_layout_prefers_the_annual_actual_over_a_forecast():
 
 def test_build_dim_series_expected_columns():
     result = transform.build_dim_series(FRED_SERIES_MAP, BLS_SERIES_MAP)
-    assert list(result.columns) == ["series_id", "series_name", "source"]
+    assert list(result.columns) == ["series_id", "series_name", "source", "frequency"]
 
 
 def test_build_dim_series_row_count():

@@ -178,8 +178,12 @@ class TestUpsertDimSeries:
             "series_name": ["RENAMED", "GDP_REAL"],
             "source": ["FRED", "FRED"],
         })
-        assert load.upsert_dim_series(first, pg_engine) == {"inserted": 2, "unchanged": 0}
-        assert load.upsert_dim_series(second, pg_engine) == {"inserted": 1, "unchanged": 1}
+        assert load.upsert_dim_series(first, pg_engine) == {
+            "inserted": 2, "updated": 0, "unchanged": 0,
+        }
+        assert load.upsert_dim_series(second, pg_engine) == {
+            "inserted": 1, "updated": 0, "unchanged": 1,
+        }
         with pg_engine.connect() as conn:
             rows = dict(conn.execute(text(
                 "SELECT series_id, series_name FROM raw.dim_series"

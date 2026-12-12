@@ -289,6 +289,23 @@ def fetch_bls_data(series_dict, start_year, end_year):
     return data
 
 
+def missing_bls_series(data: dict, requested: list[str]) -> list[str]:
+    """The requested series a BLS batch answer does not hold.
+
+    BLS answers REQUEST_SUCCEEDED for a batch even when it leaves series
+    out; the reason, when it gives one, is in the answer's ``message``
+    list, which is logged here as a warning.
+    """
+    returned = {s.get("seriesID") for s in data.get("Results", {}).get("series", [])}
+    messages = [m for m in data.get("message", []) or [] if m]
+    if messages:
+        logging.warning(
+            redact_secrets(f"BLS messages: {messages}"),
+            extra={"source": "bls", "status": "warning", "messages": messages},
+        )
+    return [sid for sid in requested if sid not in returned]
+
+
 # ==========================================================
 # ERS URL Discovery
 # ==========================================================
