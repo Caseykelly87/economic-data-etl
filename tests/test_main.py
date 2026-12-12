@@ -15,7 +15,14 @@ from sqlalchemy import text
 from sqlalchemy.exc import ArgumentError, OperationalError
 
 from src import main
-from src.config import BLS_SERIES, BLS_START_YEAR, FRED_SERIES
+from src.config import (
+    BLS_SERIES,
+    BLS_START_YEAR,
+    ERS_CATEGORY_MAP,
+    ERS_SERIES,
+    FRED_SERIES,
+    SERIES_FREQUENCY,
+)
 
 
 def _fred_payload(value: str = "5.0") -> dict:
@@ -25,20 +32,32 @@ def _fred_payload(value: str = "5.0") -> dict:
     ]}
 
 
-_BLS_PAYLOAD = {
-    "status": "REQUEST_SUCCEEDED",
-    "Results": {"series": [{
-        "seriesID": "CUUR0000SA0",
-        "data": [
-            {"year": "2024", "period": "M02", "value": "313.5"},
-            {"year": "2024", "period": "M01", "value": "312.0"},
-        ],
-    }]},
-}
+def _bls_series(series_id: str) -> dict:
+    """Two observations in the series' own periods: months for a monthly
+    series, quarters for a quarterly one."""
+    periods = ("Q02", "Q01") if SERIES_FREQUENCY[series_id] == "quarterly" else ("M02", "M01")
+    return {"seriesID": series_id, "data": [
+        {"year": "2024", "period": periods[0], "value": "313.5"},
+        {"year": "2024", "period": periods[1], "value": "312.0"},
+    ]}
 
+
+def _bls_payload(series_ids=None) -> dict:
+    """A batch answer holding every configured series, or ``series_ids``."""
+    ids = list(BLS_SERIES.values()) if series_ids is None else series_ids
+    return {
+        "status": "REQUEST_SUCCEEDED",
+        "message": [],
+        "Results": {"series": [_bls_series(sid) for sid in ids]},
+    }
+
+
+# One forecast row per configured category; two ERS spellings share a
+# series id, so the first name for each id is used.
+_ERS_CATEGORIES = {sid: name for name, sid in reversed(ERS_CATEGORY_MAP.items())}
 _ERS_PAYLOAD = {"rows": [
-    {"Category": "All food", "Year": "2025", "Forecast_Midpoint": "2.4"},
-    {"Category": "Food at home", "Year": "2025", "Forecast_Midpoint": "2.0"},
+    {"Category": name, "Year": "2025", "Forecast_Midpoint": "2.4"}
+    for name in _ERS_CATEGORIES.values()
 ]}
 
 
@@ -46,7 +65,7 @@ _ERS_PAYLOAD = {"rows": [
 def pipeline(db_engine):
     """Stub the three fetchers and point the pipeline at ``db_engine``."""
     with patch("src.main.fetch_fred_data", return_value=_fred_payload()) as fred, \
-         patch("src.main.fetch_bls_data", return_value=_BLS_PAYLOAD) as bls, \
+         patch("src.main.fetch_bls_data", return_value=_bls_payload()) as bls, \
          patch("src.main.fetch_ers_price_outlook", return_value=_ERS_PAYLOAD) as ers, \
          patch("src.main.create_engine", return_value=db_engine), \
          patch("src.main.bootstrap_paths"):
@@ -77,13 +96,13 @@ def test_all_sources_load_and_the_run_exits_cleanly(pipeline):
     main.run_pipeline()
 
     assert _loaded_sources(pipeline["engine"]) == {
-        "FRED": 2 * len(FRED_SERIES), "BLS": 2, "ERS": 2,
+        "FRED": 2 * len(FRED_SERIES), "BLS": 2 * len(BLS_SERIES), "ERS": len(ERS_SERIES),
     }
     with pipeline["engine"].connect() as conn:
         summary = conn.execute(text(
             "SELECT COUNT(*) FROM public_analytics.mart_economic_summary"
         )).scalar()
-    assert summary == len(FRED_SERIES) + 1 + 2
+    assert summary == len(FRED_SERIES) + len(BLS_SERIES) + len(ERS_SERIES)
 
 
 def test_bls_is_asked_for_the_configured_year_range(pipeline):
@@ -144,7 +163,9 @@ def test_bls_failure_still_loads_fred_and_ers_then_exits_1(pipeline, caplog):
             main.run_pipeline()
 
     assert excinfo.value.code == 1
-    assert _loaded_sources(pipeline["engine"]) == {"FRED": 2 * len(FRED_SERIES), "ERS": 2}
+    assert _loaded_sources(pipeline["engine"]) == {
+        "FRED": 2 * len(FRED_SERIES), "ERS": len(ERS_SERIES),
+    }
     assert "BLS batch" in caplog.text
 
 
@@ -190,6 +211,100 @@ def test_every_source_failing_loads_nothing_and_exits_1(pipeline):
 
     assert excinfo.value.code == 1
     assert _loaded_sources(pipeline["engine"]) == {}
+
+
+# ==========================================================
+# Configured series that load nothing
+# ==========================================================
+
+WAGE_INDEX = BLS_SERIES["WAGE_INDEX"]
+
+
+def test_the_quarterly_wage_index_loads_dated_at_its_quarters(pipeline):
+    main.run_pipeline()
+    with pipeline["engine"].connect() as conn:
+        dates = conn.execute(text(
+            "SELECT date FROM raw.fact_economic_observations "
+            "WHERE series_id = :sid ORDER BY date"
+        ), {"sid": WAGE_INDEX}).scalars().all()
+        frequency = conn.execute(text(
+            "SELECT frequency FROM raw.dim_series WHERE series_id = :sid"
+        ), {"sid": WAGE_INDEX}).scalar_one()
+    assert dates == ["2024-01-01", "2024-04-01"]
+    assert frequency == "quarterly"
+
+
+def test_a_series_that_yields_no_rows_is_reported_and_fails_the_run(pipeline, caplog):
+    """BLS answers for the series, but with no period the parser keeps.
+    The rest loads; the run summary names the series and the exit code
+    is 1, so the loss is not silent."""
+    payload = _bls_payload()
+    for series in payload["Results"]["series"]:
+        if series["seriesID"] == WAGE_INDEX:
+            series["data"] = [{"year": "2024", "period": "S01", "value": "1"}]
+    pipeline["bls"].return_value = payload
+
+    with caplog.at_level(logging.WARNING):
+        with pytest.raises(SystemExit) as excinfo:
+            main.run_pipeline()
+
+    assert excinfo.value.code == 1
+    assert WAGE_INDEX not in _loaded_series(pipeline["engine"])
+    assert BLS_SERIES["CPI_URBAN"] in _loaded_series(pipeline["engine"])
+    summary = [r for r in caplog.records if getattr(r, "stage", None) == "summary"]
+    assert summary and WAGE_INDEX in summary[-1].empty_series
+    assert summary[-1].levelno == logging.WARNING
+
+
+def test_an_empty_series_that_is_explicitly_allowed_does_not_fail_the_run(pipeline, caplog):
+    payload = _bls_payload()
+    for series in payload["Results"]["series"]:
+        if series["seriesID"] == WAGE_INDEX:
+            series["data"] = []
+    pipeline["bls"].return_value = payload
+
+    with caplog.at_level(logging.WARNING):
+        main.run_pipeline(allow_empty={WAGE_INDEX})
+
+    summary = [r for r in caplog.records if getattr(r, "stage", None) == "summary"]
+    assert summary[-1].empty_series == [WAGE_INDEX]
+    assert summary[-1].allowed_empty == [WAGE_INDEX]
+
+
+def test_the_command_line_names_the_series_allowed_to_be_empty(pipeline):
+    pipeline["bls"].return_value = _bls_payload(
+        [sid for sid in BLS_SERIES.values() if sid != WAGE_INDEX]
+    )
+    with pytest.raises(SystemExit) as excinfo:
+        main.main(["--allow-empty-series", WAGE_INDEX])
+    # Missing from the batch answer is a partial failure, not an empty
+    # series, so allowing the series empty does not excuse it.
+    assert excinfo.value.code == 1
+
+
+def test_a_series_missing_from_the_bls_answer_marks_bls_degraded(pipeline, caplog):
+    """BLS can answer REQUEST_SUCCEEDED for part of a batch. The series it
+    returned still load; the missing one is named and the run exits 1."""
+    returned = [sid for sid in BLS_SERIES.values() if sid != WAGE_INDEX]
+    payload = _bls_payload(returned)
+    payload["message"] = [f"Series does not exist for Series {WAGE_INDEX}"]
+    pipeline["bls"].return_value = payload
+
+    with caplog.at_level(logging.WARNING):
+        with pytest.raises(SystemExit) as excinfo:
+            main.run_pipeline()
+
+    assert excinfo.value.code == 1
+    assert set(returned) <= _loaded_series(pipeline["engine"])
+    summary = [r for r in caplog.records if getattr(r, "stage", None) == "summary"][-1]
+    assert summary.source_status["BLS"] == "degraded"
+    assert summary.source_status["FRED"] == "ok"
+    assert any(WAGE_INDEX in label for label in summary.failed_sources)
+    assert "Series does not exist" in caplog.text
+
+
+def test_main_with_no_arguments_allows_nothing_empty(pipeline):
+    main.main([])
 
 
 # ==========================================================

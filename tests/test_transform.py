@@ -471,6 +471,67 @@ def test_parse_bls_skips_the_m13_annual_average():
     assert df["value"].tolist() == [315.6]
 
 
+def test_parse_bls_dates_quarterly_periods_at_the_start_of_the_quarter():
+    """The Employment Cost Index is published by quarter (periods Q01 to
+    Q04). Each observation is dated at the first day of its quarter, so a
+    quarterly series loads rows instead of being dropped as not monthly."""
+    data = {"Results": {"series": [{
+        "seriesID": "CIU2020000000000I",
+        "data": [
+            {"year": "2025", "period": "Q01", "value": "171.2"},
+            {"year": "2024", "period": "Q04", "value": "170.0"},
+            {"year": "2024", "period": "Q03", "value": "169.1"},
+            {"year": "2024", "period": "Q02", "value": "168.3"},
+            {"year": "2024", "period": "Q01", "value": "167.0"},
+        ],
+    }]}}
+    df = transform.parse_bls_batch(data, {"WAGE_INDEX": "CIU2020000000000I"})
+    assert df["date"].tolist() == [
+        pd.Timestamp("2024-01-01"), pd.Timestamp("2024-04-01"),
+        pd.Timestamp("2024-07-01"), pd.Timestamp("2024-10-01"),
+        pd.Timestamp("2025-01-01"),
+    ]
+    assert df["value"].tolist() == [167.0, 168.3, 169.1, 170.0, 171.2]
+    assert (df["series_name"] == "WAGE_INDEX").all()
+
+
+def test_parse_bls_skips_periods_that_are_neither_a_month_nor_a_quarter():
+    data = {"Results": {"series": [{
+        "seriesID": "X",
+        "data": [
+            {"year": "2024", "period": "Q05", "value": "1"},
+            {"year": "2024", "period": "S01", "value": "2"},
+            {"year": "2024", "period": "A01", "value": "3"},
+            {"year": "2024", "period": "Q02", "value": "4"},
+        ],
+    }]}}
+    df = transform.parse_bls_batch(data, {"X": "X"})
+    assert df["date"].tolist() == [pd.Timestamp("2024-04-01")]
+
+
+def test_dim_series_records_how_often_each_series_is_published():
+    result = transform.build_dim_series(
+        {"GDP_REAL": "GDPC1"}, {"WAGE_INDEX": "CIU2020000000000I", "CPI_URBAN": "CUUR0000SA0"},
+        ers_series={"ERS_FORECAST_ALL_FOOD": "ERS_FORECAST_ALL_FOOD"},
+        frequencies={
+            "GDPC1": "quarterly", "CIU2020000000000I": "quarterly",
+            "CUUR0000SA0": "monthly", "ERS_FORECAST_ALL_FOOD": "annual",
+        },
+    )
+    assert dict(zip(result["series_id"], result["frequency"])) == {
+        "GDPC1": "quarterly", "CIU2020000000000I": "quarterly",
+        "CUUR0000SA0": "monthly", "ERS_FORECAST_ALL_FOOD": "annual",
+    }
+
+
+def test_every_configured_series_has_a_frequency():
+    from src.config import BLS_SERIES, ERS_SERIES, FRED_SERIES, SERIES_FREQUENCY
+
+    configured = {*FRED_SERIES.values(), *BLS_SERIES.values(), *ERS_SERIES.values()}
+    assert set(SERIES_FREQUENCY) == configured
+    assert set(SERIES_FREQUENCY.values()) <= {"monthly", "quarterly", "annual"}
+
+
 # --- Empty payloads -------------------------------------------------------
 # A FRED series with no observations after the watermark, or a BLS batch
 # with no monthly rows, is a normal "nothing new" answer. It must parse to
