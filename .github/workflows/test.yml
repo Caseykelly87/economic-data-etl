@@ -16,6 +16,10 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+# The jobs only read the repository.
+permissions:
+  contents: read
+
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -40,15 +44,15 @@ jobs:
       TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/etl_test
     steps:
       - name: Check out code
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: "3.12"
 
       - name: Cache pip
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ~/.cache/pip
           key: ${{ runner.os }}-pip-test-${{ hashFiles('requirements.txt', 'requirements-dev.txt') }}
@@ -81,16 +85,16 @@ jobs:
       - name: Run pytest (including the Postgres tests)
         run: python -m pytest -q -rs -n auto --dist loadfile --cov=src --cov=scripts --cov-report=term-missing --cov-fail-under=90
 
-      # Supply-chain hygiene signal. Audits the installed dependency set
-      # against the Python advisory database. Non-blocking for now so a
-      # transitive medium advisory doesn't wall the build; the result is
-      # still visible as its own step, and a High/Critical finding is the
-      # cue to bump a dependency.
-      - name: Dependency scan (pip-audit)
-        continue-on-error: true
+      # Fails on any known vulnerability in the pinned pipeline, test and
+      # dbt requirements. pip-audit reports no severity, so the bar is any
+      # advisory; one that is reviewed and accepted goes in
+      # .github/pip-audit-allowlist.txt with its reason.
+      - name: Dependency audit (pip-audit)
         run: |
-          python -m pip install pip-audit
-          pip-audit
+          python -m pip install pip-audit==2.10.1
+          ignores=$(grep -v '^[[:space:]]*#' .github/pip-audit-allowlist.txt | awk 'NF {print "--ignore-vuln", $1}')
+          pip-audit --strict -r requirements-dev.txt $ignores
+          pip-audit --strict -r requirements-warehouse.txt $ignores
 
   warehouse:
     runs-on: ubuntu-latest
@@ -115,15 +119,15 @@ jobs:
       KS_READ_ROLE: ks_reader
     steps:
       - name: Check out code
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: "3.12"
 
       - name: Cache pip
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ~/.cache/pip
           key: ${{ runner.os }}-pip-warehouse-${{ hashFiles('requirements.txt', 'requirements-warehouse.txt') }}
@@ -185,10 +189,10 @@ jobs:
     runs-on: windows-latest
     steps:
       - name: Check out code
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: "3.12"
           cache: pip

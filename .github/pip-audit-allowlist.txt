@@ -1,0 +1,4 @@
+# Advisories the CI dependency audit accepts, one per line:
+#   <advisory id>  <reason it does not apply or cannot be fixed yet; date reviewed>
+# The audit fails on any advisory not listed here. Remove a line once the
+# dependency is upgraded past it.
