@@ -28,6 +28,9 @@ from src.config import (
 # Utility Functions
 # ==========================================================
 
+FRED_OBSERVATIONS_URL = "https://api.stlouisfed.org/fred/series/observations"
+BLS_DATA_URL = "https://api.bls.gov/publicAPI/v2/timeseries/data/"
+
 _SECRET_PARAMS = re.compile(r"(api_key|registrationkey)=[^&\s'\"]+", re.IGNORECASE)
 
 
@@ -173,8 +176,6 @@ def fetch_fred_data(series_id, observation_start=None):
 
     metadata = load_metadata("FRED", series_id)
 
-    url = "https://api.stlouisfed.org/fred/series/observations"
-
     params = {
         "series_id": series_id,
         "api_key": FRED_API_KEY,
@@ -185,7 +186,7 @@ def fetch_fred_data(series_id, observation_start=None):
         params["observation_start"] = observation_start
 
     try:
-        response = requests.get(url, params=params, timeout=10)
+        response = requests.get(FRED_OBSERVATIONS_URL, params=params, timeout=10)
         response.raise_for_status()
     except requests.exceptions.RequestException as exc:
         # The original error text holds the request URL and the key;
@@ -239,7 +240,6 @@ def fetch_bls_data(series_dict, start_year, end_year):
 
     series_ids = list(series_dict.values())
 
-    url = "https://api.bls.gov/publicAPI/v2/timeseries/data/"
     headers = {'Content-type': 'application/json'}
     payload = {
         "seriesid": series_ids,
@@ -249,7 +249,7 @@ def fetch_bls_data(series_dict, start_year, end_year):
     }
 
     try:
-        response = requests.post(url, json=payload, headers=headers, timeout=15)
+        response = requests.post(BLS_DATA_URL, json=payload, headers=headers, timeout=15)
         response.raise_for_status()
     except requests.exceptions.RequestException as exc:
         # The key travels in the request body, which a request error can
