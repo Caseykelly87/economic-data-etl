@@ -100,8 +100,12 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--rules-path",
         type=Path,
-        default=Path("config/detection_rules.yaml"),
-        help="Path to the detection rules config (default: config/detection_rules.yaml).",
+        default=None,
+        help=(
+            "Path to the detection rules config. Default: detect_cli's choice, the "
+            "rules of the chain the sim tree's manifest names, else "
+            "config/detection_rules.yaml."
+        ),
     )
     parser.add_argument(
         "--training-seed",
@@ -157,7 +161,7 @@ def _validate_input_root(sim_output_root: Path) -> None:
 def run(
     sim_output_root: Path,
     output_dir: Path,
-    rules_path: Path,
+    rules_path: Path | None,
     *,
     training_seed: int | None = None,
     holdout_root: Path | None = None,
@@ -203,7 +207,9 @@ class _Holdout(NamedTuple):
     seed: int | None
 
 
-def _ingest_and_detect(sim_output_root: Path, out: Path, rules_path: Path) -> tuple[Path, Path]:
+def _ingest_and_detect(
+    sim_output_root: Path, out: Path, rules_path: Path | None,
+) -> tuple[Path, Path]:
     """Run sim_cli and detect_cli on one sim tree into ``out``. Returns the
     flags and store metrics paths. Exits non-zero on failure."""
     _run_step("sim_cli", [
@@ -216,13 +222,14 @@ def _ingest_and_detect(sim_output_root: Path, out: Path, rules_path: Path) -> tu
     for path in (metrics_path, department_metrics_path, out / "dim_stores.parquet"):
         _require_file(path, "sim_cli")
 
+    rules = [] if rules_path is None else ["--rules-path", str(rules_path)]
     _run_step("detect_cli", [
         sys.executable, "-m", "src.detect_cli",
         "--metrics-path", str(metrics_path),
         "--department-metrics-path", str(department_metrics_path),
         "--promotions-path", str(sim_output_root / "promotions" / "promotions.csv"),
         "--sim-output-root", str(sim_output_root),
-        "--rules-path", str(rules_path),
+        *rules,
         "--output-dir", str(out),
     ])
     flags_path = out / "anomaly_flags.parquet"
@@ -380,7 +387,7 @@ def main(argv: list[str] | None = None) -> int:
     run(
         sim_output_root=args.sim_output_root.resolve(),
         output_dir=args.output_dir.resolve(),
-        rules_path=args.rules_path.resolve(),
+        rules_path=args.rules_path.resolve() if args.rules_path else None,
         training_seed=args.training_seed,
         holdout_root=(args.holdout_sim_output_root.resolve()
                       if args.holdout_sim_output_root else None),

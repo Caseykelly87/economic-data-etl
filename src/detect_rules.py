@@ -98,6 +98,8 @@ HISTORY_DAYS = YOY_LAG_DAYS
 # ==============================================================================
 
 CONFIG_DIR = Path(__file__).resolve().parent.parent / "config"
+# The chain config/detection_rules.yaml was fitted on.
+REFERENCE_CHAIN_ID = "reference-8"
 DEFAULT_RULES_PATH = CONFIG_DIR / "detection_rules.yaml"
 
 

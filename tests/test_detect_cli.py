@@ -530,3 +530,77 @@ def test_cli_exits_nonzero_on_department_metrics_missing_column(tmp_path, rules_
         "--output-dir", str(out),
     ])
     assert exit_code == 1
+
+
+# --- Which rules a run without --rules-path uses ---------------------------
+# Bands are fitted per chain, so judging one chain's tree by another
+# chain's bands gives wrong flags without any error.
+
+CONFIG = Path(__file__).resolve().parent.parent / "config"
+
+
+def _tree_naming(tmp_path: Path, chain_id: str | None) -> Path:
+    root = tmp_path / (chain_id or "unnamed") / "output"
+    root.mkdir(parents=True)
+    if chain_id is not None:
+        (root / "manifest.json").write_text(
+            '{"chain_id": "%s", "chain_definition_sha256": "%s"}' % (chain_id, "0" * 64),
+            encoding="utf-8",
+        )
+    return root
+
+
+def test_a_tree_of_a_chain_with_its_own_fit_is_judged_by_it(tmp_path):
+    assert detect_cli.default_rules_path(_tree_naming(tmp_path, "knot-shore")) == (
+        CONFIG / "chains" / "knot-shore" / "detection_rules.yaml", None,
+    )
+
+
+def test_the_reference_chain_uses_the_reference_rules_as_they_are(tmp_path):
+    assert detect_cli.default_rules_path(_tree_naming(tmp_path, "reference-8")) == (
+        CONFIG / "detection_rules.yaml", None,
+    )
+
+
+@pytest.mark.parametrize(("chain_id", "reason"), [
+    (None, "the sim output names no chain"),
+    ("some-other-chain", "chain some-other-chain has no rules file of its own"),
+])
+def test_falling_back_to_the_reference_rules_says_why(tmp_path, chain_id, reason):
+    assert detect_cli.default_rules_path(_tree_naming(tmp_path, chain_id)) == (
+        CONFIG / "detection_rules.yaml", reason,
+    )
+
+
+def test_without_a_tree_no_chain_is_known(tmp_path):
+    assert detect_cli.default_rules_path(None) == (
+        CONFIG / "detection_rules.yaml", "no sim output tree, so no chain is known",
+    )
+
+
+def test_the_cli_without_rules_path_reads_the_chain_from_the_tree(
+    tmp_path, sim_happy_root, monkeypatch,
+):
+    """End to end: the happy tree relabelled as knot-shore is judged by
+    knot-shore's rules file, and the run says so."""
+    import shutil
+
+    tree = tmp_path / "tree"
+    shutil.copytree(sim_happy_root, tree)
+    (tree / "manifest.json").write_text(
+        '{"chain_id": "knot-shore", "chain_definition_sha256": "%s"}' % ("0" * 64),
+        encoding="utf-8",
+    )
+    metrics = _ingest(tree, tmp_path / "ingest")
+    chosen = []
+    real_load = detect_cli.load_rules_config
+    monkeypatch.setattr(
+        detect_cli, "load_rules_config", lambda p: chosen.append(p) or real_load(p),
+    )
+    assert detect_cli.main([
+        "--metrics-path", str(metrics),
+        "--sim-output-root", str(tree),
+        "--skip-department-rules",
+        "--output-dir", str(tmp_path / "flags"),
+    ]) == 0
+    assert chosen == [CONFIG / "chains" / "knot-shore" / "detection_rules.yaml"]

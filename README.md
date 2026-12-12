@@ -242,8 +242,11 @@ reference chain; the loader rejects a missing rule or a missing
 threshold key, and detection rejects a store whose profile has no band.
 A chain with a fit of its own keeps it
 in `config/chains/<chain>/detection_rules.yaml` (the same rules and
-shape, other values), and a load whose sim output names that chain uses
-it. `knot-shore` has one; its fit, clean-day flag rates and holdout are
+shape, other values), and a load, `detect_cli` or
+`build_canonical_fixtures.py` run whose sim output names that chain uses
+it unless `--rules-path` says otherwise. `detect_cli` logs
+`detection_rules_defaulted` when it falls back to the reference rules for
+input that is not of the reference chain. `knot-shore` has one; its fit, clean-day flag rates and holdout are
 in [config/chains/knot-shore/fit_report.md](config/chains/knot-shore/fit_report.md).
 The table below is the reference chain's.
 

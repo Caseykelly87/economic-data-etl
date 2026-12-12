@@ -158,7 +158,10 @@ A chain fitted on its own data keeps its rules in
 `config/chains/<chain>/detection_rules.yaml`, the same rules and shape
 as `config/detection_rules.yaml` (fitted on the reference chain).
 `rules_path_for_chain` picks it when the sim output's manifest names
-that chain, and the reference file otherwise.
+that chain, and the reference file otherwise; `grocery_cli`, `detect_cli`
+and `build_canonical_fixtures.py` all use it when no `--rules-path` is
+given. `detect_cli` warns (`detection_rules_defaulted`) when the chain is
+unknown or has no fit and the reference rules are used for it.
 
 ## Macro warehouse
 

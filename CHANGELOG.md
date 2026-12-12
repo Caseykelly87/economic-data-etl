@@ -96,6 +96,10 @@ regenerated for the reference chain (re-baseline below).
 - `mart_economic_summary` gives each series' newest observation that has
   a value. A newest observation loaded as NULL (FRED `.`, BLS `-`) used
   to show as an empty latest value.
+- `detect_cli` and `build_canonical_fixtures.py` without `--rules-path`
+  judge a sim tree by the rules of the chain its manifest names, and
+  warn when they fall back to the reference rules. Before, they used
+  the reference chain's bands for every tree without a word.
 
 ### Re-baseline
 - The canonical files come from the simulator's `reference-8` chain.
