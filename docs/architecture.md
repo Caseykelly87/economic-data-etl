@@ -186,8 +186,9 @@ null for a series with none).
 Series: 10 FRED series fetched one request each (three quarterly:
 `PCEC`, `PCECC96`, `GDPC1`), 13 BLS series in one batch request (the
 quarterly Employment Cost Index and twelve monthly series, including the
-eight food CPI indexes the sim engine's realism layer reads by their
-`ERS_*` series names), and 8 annual ERS
+eight food CPI indexes under `ERS_*` series names, the names the sim
+engine's bundled realism fixture uses; the sim does not read this
+database), and 8 annual ERS
 food-price forecasts from one CSV whose URL is scraped from the ERS
 landing page. The catalogs are in `src/config.py`.
 

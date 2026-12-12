@@ -22,8 +22,9 @@ Two Python pipelines that share config, logging and CI:
   plus the quarterly Employment Cost Index) and 8 USDA ERS
   food-price forecasts, loads them into a raw, staging and mart layer
   (SQLite by default, Postgres through `DATABASE_URL`). The API serves
-  the marts; the sim engine's optional realism layer reads the BLS food
-  price indexes.
+  the marts. The sim engine does not read this database: its realism
+  layer reads a fixture it bundles, with the same columns and the same
+  series names as `raw.fact_economic_observations`.
 
 ```
 sim engine CSVs -> sim_cli (validate, transform) -> detect_cli (9 rules) -> canonical files

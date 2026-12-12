@@ -187,8 +187,8 @@ SHA-256 comparison of repeat runs for determinism.
   per-rule counts of the committed `anomaly_flags.parquet`, and requires
   a fresh detection run over the committed metrics to equal that file.
   Those constants change whenever the canonical files are regenerated.
-- `test_realism_series_contract.py` pins the BLS series names the sim's
-  realism layer queries.
+- `test_realism_series_contract.py` pins the series names the sim's
+  bundled realism fixture uses (the sim reads no database).
 - `test_build_canonical_fixtures.py` pins the `detection_quality.json`
   keys the API and portal read, including the `holdout` block, and
   checks that adding a holdout leaves the four parquets byte-identical.

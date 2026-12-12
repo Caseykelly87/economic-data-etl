@@ -210,8 +210,8 @@ are structlog lines, JSON when stdout is not a terminal; `run_finished`
 carries the run id, status, trigger and row counts (`run_started` the
 run id and trigger).
 
-The sim tree must come from the sim's bundled realism fixture: leave
-`KNOT_SHORE_DB_URL` unset when running the sim for these loads.
+The sim tree must come from the sim's bundled realism fixture, its
+default (the sim reads no database).
 
 ## How equality with the canonical files is tested
 

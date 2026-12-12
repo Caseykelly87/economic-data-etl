@@ -64,12 +64,13 @@ BLS_SERIES = {
     "WAGE_INDEX": "CIU2020000000000I", # Employment Cost Index
 
     # Food-category CPI indexes (monthly, U.S. city average, NSA). These
-    # carry the ERS_ prefix because the sim engine's realism layer queries
-    # raw.fact_economic_observations by these exact series_names; the
-    # names predate the switch to BLS as the source and are kept stable
-    # across the platform. The layer's multiplier math needs monthly index
-    # levels; the annual ERS forecast series below (ERS_FORECAST_*) are the
-    # wrong granularity for it and use distinct names so the two never mix.
+    # carry the ERS_ prefix because the sim engine's bundled realism
+    # fixture (same columns as raw.fact_economic_observations) uses these
+    # exact series_names; the sim does not read this database. The names
+    # predate the switch to BLS as the source and are kept stable across
+    # the platform. The annual ERS forecast series below (ERS_FORECAST_*)
+    # are a different granularity and use distinct names so the two never
+    # mix.
     "ERS_ALL_FOOD":   "CUUR0000SAF1",    # Food
     "ERS_FOOD_HOME":  "CUUR0000SAF11",   # Food at home
     "ERS_FOOD_AWAY":  "CUUR0000SEFV",    # Food away from home
@@ -136,10 +137,8 @@ DATA_METADATA_DIR = BASE_DIR / "data" / "metadata"
 # Mapping from ERS CSV category strings to internal series IDs (used by
 # transform). These are annual year-over-year forecast percentages, not
 # index levels; the FORECAST_ segment keeps them apart from the monthly
-# ERS_* CPI series in BLS_SERIES above, which the sim engine's realism
-# layer consumes. Before the split, the forecasts sat under the plain
-# ERS_* names and the realism layer's DB mode read annual percentages
-# as if they were monthly index levels.
+# ERS_* CPI series in BLS_SERIES above, whose names match the sim
+# engine's bundled realism fixture.
 ERS_CATEGORY_MAP = {
     "All food": "ERS_FORECAST_ALL_FOOD",
     "Food at home": "ERS_FORECAST_FOOD_HOME",

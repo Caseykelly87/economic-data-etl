@@ -1,22 +1,22 @@
-"""Contract between the macro series catalog and the sim engine's realism layer.
+"""The macro catalog keeps the series names of the sim's realism fixture.
 
-The sim engine's Stage 2 queries raw.fact_economic_observations by
-series_name and uses the database only when every name in its realism set
-is present. The macro pipeline is what populates that table, so the
-catalog in src/config.py carries the supply side of that contract:
-eleven series under exact names, all monthly (FRED and BLS sources).
+The sim engine does not read this database. Its realism layer reads a
+fixture it bundles, with the same columns as
+raw.fact_economic_observations and these eleven series names, all monthly
+FRED and BLS series. The names are a guard: the catalog here and that
+fixture name the same series the same way, so the two can be compared
+and the fixture refreshed from the same sources.
 
-The annual ERS food-price forecasts are the wrong granularity for the
-realism multiplier math, which is why they live under ERS_FORECAST_*
-names; a forecast series accidentally reclaiming a realism name would
-silently feed annual percentages into the sim engine's index-level math.
+The annual ERS food-price forecasts are a different granularity, which is
+why they live under ERS_FORECAST_* names; a forecast series reclaiming one
+of these names would mix annual percentages with monthly index levels.
 """
 
 from __future__ import annotations
 
 from src.config import BLS_SERIES, ERS_CATEGORY_MAP, FRED_SERIES
 
-# The realism layer's series names, mirrored from the sim engine's
+# The realism fixture's series names, mirrored from the sim engine's
 # REALISM_SERIES constant (knot_shore/realism.py). Update both together.
 REALISM_SERIES_NAMES = {
     "SENTIMENT",
@@ -38,7 +38,7 @@ def test_macro_catalog_supplies_every_realism_series_name():
     missing = REALISM_SERIES_NAMES - supplied
     assert not missing, (
         f"macro catalog no longer supplies realism series {sorted(missing)}; "
-        "the sim engine's database mode needs all of them present"
+        "the sim engine's realism fixture names all of them"
     )
 
 
