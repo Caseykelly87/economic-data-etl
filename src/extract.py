@@ -16,6 +16,7 @@ import requests
 # directly; the asymmetry is intentional. The macro side was the first
 # to ship and its log surface is mature; observability.py's structlog
 # stdlib bridge renders these stdlib calls through the same pipeline.
+from src.atomic_io import write_text_atomic
 from src.config import (
     BLS_API_KEY,
     DATA_METADATA_DIR,
@@ -65,19 +66,33 @@ def compute_hash(data: object) -> str:
 
 
 def load_metadata(source: str, identifier: str) -> dict:
-    """Load metadata file if exists."""
+    """Load the series' metadata file, or {} when there is none.
+
+    The file only caches the last payload hash, so one that cannot be read
+    or parsed is treated as missing, with a warning, rather than failing
+    the series on every run until someone deletes it.
+    """
     metadata_path = DATA_METADATA_DIR / f"{source}_{identifier}_metadata.json"
-    if metadata_path.exists():
-        with open(metadata_path, "r") as f:
-            return json.load(f)
-    return {}
+    if not metadata_path.exists():
+        return {}
+    try:
+        data = json.loads(metadata_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        logging.warning(
+            "Ignoring unreadable metadata file %s (%s); the series is fetched as new.",
+            metadata_path.name,
+            type(exc).__name__,
+        )
+        return {}
+    return data if isinstance(data, dict) else {}
 
 
 def save_metadata(source: str, identifier: str, metadata: dict):
-    """Persist metadata to disk."""
+    """Persist metadata to disk. The JSON is built first and written to a
+    temporary file that replaces the old one, so a failed write leaves the
+    previous file as it was."""
     metadata_path = DATA_METADATA_DIR / f"{source}_{identifier}_metadata.json"
-    with open(metadata_path, "w") as f:
-        json.dump(metadata, f, indent=2)
+    write_text_atomic(json.dumps(metadata, indent=2), metadata_path)
 
 
 def get_storage_path(source, identifier):

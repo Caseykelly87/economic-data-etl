@@ -84,7 +84,8 @@ SHA-256 comparison of repeat runs for determinism.
 - `test_extract.py`: change detection on `(date, value)` pairs, the
   watermark sent to FRED, a full fetch when no watermark is given, the
   FRED key absent from errors, retry (5xx, 408, 429 and `Retry-After`)
-  and fast-fail on other 4xx.
+  and fast-fail on other 4xx, a half-written metadata file read as empty
+  with a warning, and a failed metadata write leaving the old file.
 - `test_key_logging.py`: the FRED and BLS fetches against a local HTTP
   server with logging at debug as `--verbose` sets it; the HTTP library's
   request lines are printed and no key is, on success and on 404 and 500.
