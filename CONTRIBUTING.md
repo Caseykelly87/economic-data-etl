@@ -24,7 +24,7 @@ Run what CI runs before opening a pull request (Python 3.12):
 pip install -r requirements-dev.txt
 ruff check src tests scripts migrations warehouse
 mypy
-python -m pytest -q --cov=src --cov-report=term-missing --cov-fail-under=90
+python -m pytest -q --cov=src --cov=scripts --cov-report=term-missing --cov-fail-under=90
 ```
 
 The Postgres tests run when `TEST_DATABASE_URL` names a throwaway

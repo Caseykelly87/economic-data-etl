@@ -6,6 +6,13 @@ nine rules in ``config/detection_rules.yaml``, and writes
 ``anomaly_flags.parquet`` with one row per fired rule. Repeat
 invocations against identical input produce a byte-identical file.
 
+Without ``--rules-path`` the rules are the chain's own: the sim tree's
+``manifest.json`` names the chain, and a chain with a fit of its own
+(``config/chains/<chain>/detection_rules.yaml``) is judged by it. When
+no chain is known (``--dim-stores-path``, a tree without a manifest) or
+the chain has no fit, the reference chain's ``config/detection_rules.yaml``
+is used and a ``detection_rules_defaulted`` warning says so.
+
 The ``dim_stores`` reference data is read either from a sim engine
 output tree (``--sim-output-root``) or from a committed
 ``dim_stores.parquet`` (``--dim-stores-path``); exactly one is required.
@@ -43,7 +50,13 @@ import pandas as pd
 import structlog
 
 from src.atomic_io import write_parquet_atomic
-from src.detect_rules import DEPARTMENT_RULE_IDS, load_rules_config, run_all_rules
+from src.detect_rules import (
+    DEPARTMENT_RULE_IDS,
+    REFERENCE_CHAIN_ID,
+    load_rules_config,
+    rules_path_for_chain,
+    run_all_rules,
+)
 from src.exceptions import (
     DetectionError,
     DetectionInputError,
@@ -51,7 +64,7 @@ from src.exceptions import (
 )
 from src.observability import configure_logging
 from src.schemas import DEPARTMENT_DAILY_METRICS_COLUMNS, STORE_DAILY_METRICS_COLUMNS
-from src.sim_ingest import load_dim_stores, load_promotions
+from src.sim_ingest import load_chain_identity, load_dim_stores, load_promotions
 
 # Columns run_all_rules dereferences off dim_stores. Narrower than the
 # full dim_stores schema on purpose: detection does not need the rest.
@@ -127,8 +140,11 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--rules-path",
         type=Path,
-        default=Path("config") / "detection_rules.yaml",
-        help="Path to the detection rules YAML.",
+        default=None,
+        help=(
+            "Path to the detection rules YAML. Default: the rules of the chain "
+            "the sim tree's manifest names, else config/detection_rules.yaml."
+        ),
     )
     parser.add_argument(
         "--output-dir",
@@ -142,6 +158,33 @@ def build_parser() -> argparse.ArgumentParser:
         help="Enable DEBUG-level logging.",
     )
     return parser
+
+
+def default_rules_path(sim_output_root: Path | None) -> tuple[Path, str | None]:
+    """The rules for a run that names none: those of the chain the sim
+    tree was generated for (:func:`src.detect_rules.rules_path_for_chain`).
+
+    Returns the path and, when it is the reference chain's file for a
+    run that is not of the reference chain, why: the chain is unknown or
+    has no fit of its own. The CLI logs that as ``detection_rules_defaulted``.
+    """
+    chain_id = None
+    if sim_output_root is not None:
+        try:
+            chain_id = load_chain_identity(sim_output_root).chain_id
+        except SchemaValidationError as exc:
+            raise DetectionInputError(
+                "the sim output's manifest.json cannot be read",
+                path=str(sim_output_root), cause=str(exc),
+            ) from exc
+    path = rules_path_for_chain(chain_id)
+    if path != rules_path_for_chain(None) or chain_id == REFERENCE_CHAIN_ID:
+        return path, None
+    if sim_output_root is None:
+        return path, "no sim output tree, so no chain is known"
+    if chain_id is None:
+        return path, "the sim output names no chain"
+    return path, f"chain {chain_id} has no rules file of its own"
 
 
 def _read_checked_parquet(
@@ -285,9 +328,16 @@ def main(argv: list[str] | None = None) -> int:
     configure_logging()
 
     try:
+        rules_path = args.rules_path
+        if rules_path is None:
+            rules_path, fallback = default_rules_path(args.sim_output_root)
+            if fallback is not None:
+                log.warning(
+                    "detection_rules_defaulted", rules_path=str(rules_path), reason=fallback,
+                )
         run(
             args.metrics_path,
-            args.rules_path,
+            rules_path,
             args.output_dir,
             sim_output_root=args.sim_output_root,
             dim_stores_path=args.dim_stores_path,

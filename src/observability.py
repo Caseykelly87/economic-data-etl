@@ -18,6 +18,14 @@ Log level
 - LOG_LEVEL env var (case-insensitive). Defaults to info.
 - Valid values: debug, info, warning, error, critical.
 
+Secrets
+-------
+Every record, structlog's own and the stdlib ones (including the HTTP
+library's debug lines, which print request URLs), passes
+``redact_secrets`` before it is rendered: any ``api_key=`` or
+``registrationkey=`` value, and the values of ``FRED_API_KEY`` and
+``BLS_API_KEY``, become ``REDACTED``. This holds at every level.
+
 Windows note
 ------------
 On Windows, stdout defaults to cp1252 encoding which cannot render
@@ -33,7 +41,9 @@ from __future__ import annotations
 import io
 import logging
 import os
+import re
 import sys
+from typing import Any
 
 import structlog
 from structlog.typing import Processor
@@ -56,6 +66,43 @@ def _resolve_format() -> str:
     if raw in ("json", "console"):
         return raw
     return "console" if sys.stdout.isatty() else "json"
+
+
+# Environment variables whose values are secrets; their values are
+# masked wherever they appear in a log record.
+SECRET_ENV_VARS = ("FRED_API_KEY", "BLS_API_KEY")
+_SECRET_PARAMS = re.compile(r"(api_key|registrationkey)=[^&\s'\"]+", re.IGNORECASE)
+
+
+def redact_secrets(text: str) -> str:
+    """Mask API keys in ``text``: query or form parameters named
+    ``api_key`` or ``registrationkey``, and the configured key values."""
+    text = _SECRET_PARAMS.sub(r"\1=REDACTED", text)
+    for name in SECRET_ENV_VARS:
+        secret = os.environ.get(name)
+        if secret:
+            text = text.replace(secret, "REDACTED")
+    return text
+
+
+def _redact(value: Any) -> Any:
+    if isinstance(value, str):
+        return redact_secrets(value)
+    if isinstance(value, dict):
+        return {k: _redact(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return type(value)(_redact(v) for v in value)
+    return value
+
+
+def _redact_event(logger, method_name, event_dict):
+    """Mask secrets in every string of a record, the message and a
+    rendered traceback included. Runs after exception formatting and
+    before the renderer, for structlog and stdlib records alike."""
+    return {
+        key: value if key in ("_record", "_from_structlog") else _redact(value)
+        for key, value in event_dict.items()
+    }
 
 
 def _add_logger_name_safe(logger, method_name, event_dict):
@@ -91,6 +138,7 @@ def configure_logging() -> None:
         timestamper,
         structlog.processors.StackInfoRenderer(),
         structlog.processors.format_exc_info,
+        _redact_event,
     ]
 
     renderer: Processor

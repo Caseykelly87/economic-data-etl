@@ -64,7 +64,7 @@ def test_cli_parquet_has_target_schema_and_values(tmp_path, sim_happy_root):
 
 
 def test_cli_repeat_runs_are_byte_identical(tmp_path, sim_happy_root):
-    """Full-rebuild semantics: identical input → identical parquet bytes."""
+    """Full-rebuild semantics: identical input gives identical parquet bytes."""
     first = tmp_path / "run_1"
     second = tmp_path / "run_2"
 

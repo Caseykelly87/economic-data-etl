@@ -23,13 +23,14 @@ from src.config import (
     ERS_OUTLOOK_URL,
     FRED_API_KEY,
 )
+from src.observability import redact_secrets as _redact_log_text
 
 # ==========================================================
 # Utility Functions
 # ==========================================================
 
-_SECRET_PARAMS = re.compile(r"(api_key|registrationkey)=[^&\s'\"]+", re.IGNORECASE)
-
+FRED_OBSERVATIONS_URL = "https://api.stlouisfed.org/fred/series/observations"
+BLS_DATA_URL = "https://api.bls.gov/publicAPI/v2/timeseries/data/"
 
 def redact_secrets(text: str) -> str:
     """Mask API keys in text bound for logs or exception messages.
@@ -37,9 +38,11 @@ def redact_secrets(text: str) -> str:
     requests includes the full request URL in HTTP and connection error
     text, and FRED takes its key as a query parameter. Masks any
     ``api_key=`` / ``registrationkey=`` value and the configured key
-    values themselves.
+    values themselves. The log formatter applies the same masking to
+    every record (:func:`src.observability.redact_secrets`); this copy
+    also covers the text of errors that are raised.
     """
-    text = _SECRET_PARAMS.sub(r"\1=REDACTED", text)
+    text = _redact_log_text(text)
     for secret in (FRED_API_KEY, BLS_API_KEY):
         if secret:
             text = text.replace(secret, "REDACTED")
@@ -84,13 +87,29 @@ def get_storage_path(source, identifier):
     return DATA_RAW_DIR / filename
 
 
+# 4xx answers that mean "try again later" rather than "the request is wrong".
+RETRYABLE_4XX = frozenset({408, 429})
+MAX_RETRY_AFTER_SECONDS = 60
+
+
+def _retry_after(error: requests.exceptions.HTTPError) -> float:
+    """Seconds a 429 answer asks the client to wait (``Retry-After`` in
+    seconds), capped at :data:`MAX_RETRY_AFTER_SECONDS`; 0 otherwise."""
+    response = error.response
+    if response is None or response.status_code != 429:
+        return 0
+    value = str(response.headers.get("Retry-After", "")).strip()
+    return min(int(value), MAX_RETRY_AFTER_SECONDS) if value.isdigit() else 0
+
+
 def fetch_with_retry(func):
     """Retry decorator with exponential backoff for transient network errors.
 
-    Retries on connection errors, timeouts, and 5xx HTTP errors. Fast-fails
-    on 4xx HTTP errors; those are client errors (bad credentials, malformed
-    requests, missing endpoints) that will not succeed on retry; retrying
-    just wastes time and adds upstream load.
+    Retries on connection errors, timeouts, 5xx HTTP errors, 408 (request
+    timeout) and 429 (rate limited). Other 4xx HTTP errors fail at once;
+    they are client errors (bad credentials, malformed requests, missing
+    endpoints) that will not succeed on retry. A 429 with a numeric
+    ``Retry-After`` waits at least that long (capped at a minute).
     """
     @functools.wraps(func)
     def wrapper(*args, **kwargs):
@@ -100,7 +119,7 @@ def fetch_with_retry(func):
             except requests.exceptions.HTTPError as e:
                 message = redact_secrets(str(e))
                 status = getattr(e.response, "status_code", None)
-                if status is not None and 400 <= status < 500:
+                if status is not None and 400 <= status < 500 and status not in RETRYABLE_4XX:
                     logging.error(
                         f"4xx response from upstream, not retrying: {message}",
                         extra={
@@ -122,7 +141,7 @@ def fetch_with_retry(func):
                     },
                 )
                 if attempt < 2:
-                    time.sleep(2 ** attempt + random.uniform(0, 1))
+                    time.sleep(max(2 ** attempt + random.uniform(0, 1), _retry_after(e)))
                 else:
                     raise
             except requests.exceptions.RequestException as e:
@@ -173,8 +192,6 @@ def fetch_fred_data(series_id, observation_start=None):
 
     metadata = load_metadata("FRED", series_id)
 
-    url = "https://api.stlouisfed.org/fred/series/observations"
-
     params = {
         "series_id": series_id,
         "api_key": FRED_API_KEY,
@@ -185,7 +202,7 @@ def fetch_fred_data(series_id, observation_start=None):
         params["observation_start"] = observation_start
 
     try:
-        response = requests.get(url, params=params, timeout=10)
+        response = requests.get(FRED_OBSERVATIONS_URL, params=params, timeout=10)
         response.raise_for_status()
     except requests.exceptions.RequestException as exc:
         # The original error text holds the request URL and the key;
@@ -239,7 +256,6 @@ def fetch_bls_data(series_dict, start_year, end_year):
 
     series_ids = list(series_dict.values())
 
-    url = "https://api.bls.gov/publicAPI/v2/timeseries/data/"
     headers = {'Content-type': 'application/json'}
     payload = {
         "seriesid": series_ids,
@@ -249,7 +265,7 @@ def fetch_bls_data(series_dict, start_year, end_year):
     }
 
     try:
-        response = requests.post(url, json=payload, headers=headers, timeout=15)
+        response = requests.post(BLS_DATA_URL, json=payload, headers=headers, timeout=15)
         response.raise_for_status()
     except requests.exceptions.RequestException as exc:
         # The key travels in the request body, which a request error can
@@ -287,6 +303,23 @@ def fetch_bls_data(series_dict, start_year, end_year):
         extra={"source": "bls", "status": "updated"},
     )
     return data
+
+
+def missing_bls_series(data: dict, requested: list[str]) -> list[str]:
+    """The requested series a BLS batch answer does not hold.
+
+    BLS answers REQUEST_SUCCEEDED for a batch even when it leaves series
+    out; the reason, when it gives one, is in the answer's ``message``
+    list, which is logged here as a warning.
+    """
+    returned = {s.get("seriesID") for s in data.get("Results", {}).get("series", [])}
+    messages = [m for m in data.get("message", []) or [] if m]
+    if messages:
+        logging.warning(
+            redact_secrets(f"BLS messages: {messages}"),
+            extra={"source": "bls", "status": "warning", "messages": messages},
+        )
+    return [sid for sid in requested if sid not in returned]
 
 
 # ==========================================================

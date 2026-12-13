@@ -1,4 +1,4 @@
-"""Behavior tests for the staging → marts build (src/marts.py).
+"""Behavior tests for the staging and marts build (src/marts.py).
 
 These are transform-correctness tests: given known raw observations, they
 assert each mart contains exactly the expected rows (right series in the
@@ -169,7 +169,7 @@ def test_summary_holds_every_ingested_series(raw_loaded_engine):
 def test_summary_reports_latest_observation(raw_loaded_engine):
     """business-correctness: the summary row for a multi-date series carries
     the value and date of its most recent observation, hand-computed from the
-    fixture (CPIAUCSL: 2024-02-01 → 301.5; GDPC1: 2024-01-01 → 22100.0)."""
+    fixture (CPIAUCSL: 2024-02-01 is 301.5; GDPC1: 2024-01-01 is 22100.0)."""
     marts.build_marts(raw_loaded_engine)
     summary = _rows(raw_loaded_engine, "public_analytics.mart_economic_summary")
     by_id = {r.series_id: r for r in summary.itertuples()}
@@ -178,6 +178,29 @@ def test_summary_reports_latest_observation(raw_loaded_engine):
     assert by_id["CPIAUCSL"].latest_value == pytest.approx(301.5)
     assert str(by_id["GDPC1"].latest_date)[:10] == "2024-01-01"
     assert by_id["GDPC1"].latest_value == pytest.approx(22100.0)
+
+
+def test_summary_skips_a_newest_observation_that_has_no_value(db_engine):
+    """FRED and BLS publish placeholders ("." and "-") that load as NULL.
+    The summary's latest value is the newest observation that has one, and
+    a series with no value at all keeps its row with both fields empty."""
+    load.ensure_tables_exist(db_engine)
+    pd.DataFrame([
+        ("UNRATE", "UNRATE", "2024-01-01", 3.7, "FRED"),
+        ("UNRATE", "UNRATE", "2024-02-01", 3.9, "FRED"),
+        ("UNRATE", "UNRATE", "2024-03-01", None, "FRED"),
+        ("GDPC1", "GDP_REAL", "2024-01-01", None, "FRED"),
+    ], columns=["series_id", "series_name", "date", "value", "source"]).to_sql(
+        "fact_economic_observations", db_engine, schema="raw", if_exists="append", index=False,
+    )
+    marts.build_marts(db_engine)
+    summary = _rows(db_engine, "public_analytics.mart_economic_summary")
+    by_id = {r.series_id: r for r in summary.itertuples()}
+
+    assert str(by_id["UNRATE"].latest_date)[:10] == "2024-02-01"
+    assert by_id["UNRATE"].latest_value == pytest.approx(3.9)
+    assert by_id["GDPC1"].series_name == "GDP_REAL"
+    assert pd.isna(by_id["GDPC1"].latest_date) and pd.isna(by_id["GDPC1"].latest_value)
 
 
 # ==========================================================

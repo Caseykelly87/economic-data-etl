@@ -18,11 +18,13 @@ Two Python pipelines that share config, logging and CI:
   [knot-shore-platform](https://github.com/Caseykelly87/knot-shore-platform)
   loads. That job uses the same code to write each business date to
   Postgres (see [Grocery database](#grocery-database)).
-- **Macro pipeline.** Pulls 10 FRED series, 13 BLS series and 8 USDA ERS
+- **Macro pipeline.** Pulls 10 FRED series, 13 BLS series (12 monthly,
+  plus the quarterly Employment Cost Index) and 8 USDA ERS
   food-price forecasts, loads them into a raw, staging and mart layer
   (SQLite by default, Postgres through `DATABASE_URL`). The API serves
-  the marts; the sim engine's optional realism layer reads the BLS food
-  price indexes.
+  the marts. The sim engine does not read this database: its realism
+  layer reads a fixture it bundles, with the same columns and the same
+  series names as `raw.fact_economic_observations`.
 
 ```
 sim engine CSVs -> sim_cli (validate, transform) -> detect_cli (9 rules) -> canonical files
@@ -241,8 +243,11 @@ reference chain; the loader rejects a missing rule or a missing
 threshold key, and detection rejects a store whose profile has no band.
 A chain with a fit of its own keeps it
 in `config/chains/<chain>/detection_rules.yaml` (the same rules and
-shape, other values), and a load whose sim output names that chain uses
-it. `knot-shore` has one; its fit, clean-day flag rates and holdout are
+shape, other values), and a load, `detect_cli` or
+`build_canonical_fixtures.py` run whose sim output names that chain uses
+it unless `--rules-path` says otherwise. `detect_cli` logs
+`detection_rules_defaulted` when it falls back to the reference rules for
+input that is not of the reference chain. `knot-shore` has one; its fit, clean-day flag rates and holdout are
 in [config/chains/knot-shore/fit_report.md](config/chains/knot-shore/fit_report.md).
 The table below is the reference chain's.
 
@@ -479,14 +484,21 @@ for real data.
    series with no rows, or an empty database, gets its full history.
 2. **Extract.** One request per FRED series, one batch request for BLS,
    one CSV for ERS (its URL is scraped from the ERS landing page, with a
-   fallback). Network errors and 5xx responses get up to three attempts
-   with jittered backoff; 4xx responses fail at once. The FRED key is
-   masked in every log line and error message.
+   fallback). Network errors, 5xx responses, 408 and 429 get up to three
+   attempts with jittered backoff (a 429's `Retry-After`, up to a minute,
+   is honoured); other 4xx responses fail at once. The FRED and BLS
+   keys are masked in error messages and in every log line at every
+   level, including the HTTP library's debug request lines that
+   `--verbose` or `LOG_LEVEL=debug` turn on.
 3. **Transform.** Each source becomes long-format rows
-   (`series_id, series_name, date, value, source`). FRED `.` and BLS `-`
-   become NaN; the BLS M13 annual average is skipped. ERS gives one row
-   per category and year, dated January 1: the published annual change
-   where there is one, otherwise the midpoint of the forecast interval.
+   (`series_id, series_name, date, value, source`), each dated at the
+   first day of its period. FRED `.` and BLS `-` become NaN. BLS months
+   (M01 to M12) and quarters (Q01 to Q04, the Employment Cost Index) are
+   kept; the M13 annual average and other period codes are skipped. ERS
+   gives one row per category and year, dated January 1: the published
+   annual change where there is one, otherwise the midpoint of the
+   forecast interval. `raw.dim_series.frequency` says which period each
+   series uses (`SERIES_FREQUENCY` in `src/config.py`).
 4. **Load.** Rows are classified as inserted, updated or unchanged
    against `raw.fact_economic_observations`, then staging and the four
    marts are rebuilt in one transaction.
@@ -494,7 +506,14 @@ for real data.
    succeed or fail on their own. What succeeded is loaded; the run then
    exits 1 and lists every failed source. An ERS file in a layout the
    parser does not know fails with the columns it found, and one that
-   parses to zero rows counts as a failure.
+   parses to zero rows counts as a failure. A BLS answer that leaves out
+   a requested series is a partial failure: the rest loads, BLS is
+   marked `degraded` and each missing series is listed.
+6. **Summary.** The last log line (`stage` `summary`) gives each
+   source's status (`ok`, `degraded` or `failed`), the failed sources and
+   every configured series that was answered but gave no rows. An empty
+   series is a warning and also exits 1, unless it was allowed with
+   `python -m src.main --allow-empty-series SERIES_ID`.
 
 ### What is and is not idempotent
 
@@ -548,9 +567,13 @@ pip install -r requirements-dev.txt
 ruff check src tests scripts migrations warehouse
 mypy
 TEST_DATABASE_URL=postgresql://postgres:postgres@localhost:5432/etl_test \
-    python -m pytest -q --cov=src --cov-report=term-missing --cov-fail-under=90
+    python -m pytest -q --cov=src --cov=scripts --cov-report=term-missing --cov-fail-under=90
 # or on several processes; each worker creates its own database (etl_gw0_test, ...)
 TEST_DATABASE_URL=... python -m pytest -q -n auto --dist loadfile
+# dependency audit: fails on any advisory not in .github/pip-audit-allowlist.txt
+pip install pip-audit==2.10.1
+pip-audit --strict -r requirements-dev.txt
+pip-audit --strict -r requirements-warehouse.txt
 
 # warehouse, in its own environment, against a migrated and loaded database
 DATABASE_URL=postgresql://postgres:postgres@localhost:5432/warehouse_test alembic upgrade head
@@ -559,7 +582,8 @@ pip install -r requirements-warehouse.txt
 cd warehouse && DATABASE_URL=... python run_dbt.py build
 ```
 
-No test makes a network call: HTTP is stubbed. The macro warehouse tests run
+No test reaches the internet: HTTP is stubbed, or served by a local
+server on 127.0.0.1 in `tests/test_key_logging.py`. The macro warehouse tests run
 real SQL on in-memory SQLite. The Postgres tests (migrations, the macro
 load, the grocery load) are skipped unless `TEST_DATABASE_URL` names a
 database whose name ends in `_test` or starts with `test_`, so a plain

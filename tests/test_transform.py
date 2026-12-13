@@ -24,20 +24,22 @@ ERS_SERIES_MAP_TEST = {sid: sid for sid in ERS_CATEGORY_MAP_TEST.values()}
 # Function under test: transform.parse_fred_observations(data, series_id, series_name)
 # ==========================================================
 
-def test_parse_fred_expected_columns(raw_fred_json):
-    result = transform.parse_fred_observations(raw_fred_json, "UNRATE", "UNRATE")
+def test_parse_fred_output_contract(raw_fred_json):
+    """The long format every source shares: exactly these columns (FRED's
+    realtime_start and other metadata are dropped), a datetime date, and
+    the id, name and source the caller gave on every row."""
+    result = transform.parse_fred_observations(raw_fred_json, "PCEC", "PCE_NOMINAL")
     assert list(result.columns) == ["series_id", "series_name", "date", "value", "source"]
+    assert pd.api.types.is_datetime64_any_dtype(result["date"])
+    assert set(zip(result["series_id"], result["series_name"], result["source"])) == {
+        ("PCEC", "PCE_NOMINAL", "FRED"),
+    }
 
 
 def test_parse_fred_row_count_matches_observations(raw_fred_json):
     """One row per observation, including rows where value is missing."""
     result = transform.parse_fred_observations(raw_fred_json, "UNRATE", "UNRATE")
     assert len(result) == 3
-
-
-def test_parse_fred_date_column_is_datetime(raw_fred_json):
-    result = transform.parse_fred_observations(raw_fred_json, "UNRATE", "UNRATE")
-    assert pd.api.types.is_datetime64_any_dtype(result["date"])
 
 
 def test_parse_fred_values_parsed_correctly(raw_fred_json):
@@ -47,7 +49,7 @@ def test_parse_fred_values_parsed_correctly(raw_fred_json):
     assert result["value"].dtype == "float64"
     by_date = result.set_index("date")["value"]
     assert by_date[pd.Timestamp("2024-01-01")] == pytest.approx(5.0)
-    assert pd.isna(by_date[pd.Timestamp("2024-02-01")])  # "." → NaN
+    assert pd.isna(by_date[pd.Timestamp("2024-02-01")])  # "." becomes NaN
     assert by_date[pd.Timestamp("2024-03-01")] == pytest.approx(5.2)
 
 
@@ -57,36 +59,20 @@ def test_parse_fred_missing_value_dot_becomes_nan(raw_fred_json):
     assert pd.isna(result.loc[result["date"] == "2024-02-01", "value"].iloc[0])
 
 
-def test_parse_fred_series_id_populated(raw_fred_json):
-    result = transform.parse_fred_observations(raw_fred_json, "UNRATE", "UNRATE")
-    assert (result["series_id"] == "UNRATE").all()
-
-
-def test_parse_fred_series_name_populated(raw_fred_json):
-    result = transform.parse_fred_observations(raw_fred_json, "PCEC", "PCE_NOMINAL")
-    assert (result["series_name"] == "PCE_NOMINAL").all()
-
-
-def test_parse_fred_source_label_is_fred(raw_fred_json):
-    result = transform.parse_fred_observations(raw_fred_json, "UNRATE", "UNRATE")
-    assert (result["source"] == "FRED").all()
-
-
-def test_parse_fred_extra_api_fields_excluded(raw_fred_json):
-    """realtime_start, realtime_end, and other FRED metadata must not appear as columns."""
-    result = transform.parse_fred_observations(raw_fred_json, "UNRATE", "UNRATE")
-    for unexpected in ("realtime_start", "realtime_end", "output_type", "limit"):
-        assert unexpected not in result.columns
-
-
 # ==========================================================
 # BLS Parsing Tests
 # Function under test: transform.parse_bls_batch(data, series_map)
 # ==========================================================
 
-def test_parse_bls_expected_columns(raw_bls_json):
+def test_parse_bls_output_contract(raw_bls_json):
+    """Same long format as FRED; each series id carries the configured
+    human-readable name from the series map, and the source is BLS."""
     result = transform.parse_bls_batch(raw_bls_json, BLS_SERIES_MAP)
     assert list(result.columns) == ["series_id", "series_name", "date", "value", "source"]
+    assert pd.api.types.is_datetime64_any_dtype(result["date"])
+    assert set(zip(result["series_id"], result["series_name"], result["source"])) == {
+        ("CUUR0000SA0", "CPI_URBAN", "BLS"), ("CES0500000003", "AVG_WAGES", "BLS"),
+    }
 
 
 def test_parse_bls_flattens_both_series(raw_bls_json):
@@ -102,14 +88,9 @@ def test_parse_bls_date_constructed_from_year_and_period(raw_bls_json):
     assert jan["date"] == pd.Timestamp("2024-01-01")
 
 
-def test_parse_bls_date_column_is_datetime(raw_bls_json):
-    result = transform.parse_bls_batch(raw_bls_json, BLS_SERIES_MAP)
-    assert pd.api.types.is_datetime64_any_dtype(result["date"])
-
-
 def test_parse_bls_values_parsed_correctly(raw_bls_json):
     """Values must be the actual numbers, attached to the right month after
-    the most-recent-first → oldest-first normalisation. raw_bls_json holds
+    the most-recent-first to oldest-first normalisation. raw_bls_json holds
     CUUR0000SA0 = 312.0/313.5/314.2 for Jan/Feb/Mar 2024."""
     result = transform.parse_bls_batch(raw_bls_json, BLS_SERIES_MAP)
     assert result["value"].dtype == "float64"
@@ -120,18 +101,6 @@ def test_parse_bls_values_parsed_correctly(raw_bls_json):
     wages = result[result["series_id"] == "CES0500000003"].set_index("date")["value"]
     assert wages[pd.Timestamp("2024-01-01")] == pytest.approx(34.55)
     assert wages[pd.Timestamp("2024-03-01")] == pytest.approx(34.85)
-
-
-def test_parse_bls_series_name_mapped_from_series_map(raw_bls_json):
-    """Series ID 'CUUR0000SA0' must map to human-readable name 'CPI_URBAN'."""
-    result = transform.parse_bls_batch(raw_bls_json, BLS_SERIES_MAP)
-    cpi_rows = result[result["series_id"] == "CUUR0000SA0"]
-    assert (cpi_rows["series_name"] == "CPI_URBAN").all()
-
-
-def test_parse_bls_source_label_is_bls(raw_bls_json):
-    result = transform.parse_bls_batch(raw_bls_json, BLS_SERIES_MAP)
-    assert (result["source"] == "BLS").all()
 
 
 def test_parse_bls_sorted_oldest_first(raw_bls_json):
@@ -356,7 +325,7 @@ def test_parse_ers_long_layout_prefers_the_annual_actual_over_a_forecast():
 
 def test_build_dim_series_expected_columns():
     result = transform.build_dim_series(FRED_SERIES_MAP, BLS_SERIES_MAP)
-    assert list(result.columns) == ["series_id", "series_name", "source"]
+    assert list(result.columns) == ["series_id", "series_name", "source", "frequency"]
 
 
 def test_build_dim_series_row_count():
@@ -469,6 +438,67 @@ def test_parse_bls_skips_the_m13_annual_average():
     df = transform.parse_bls_batch(data, {"CPI_URBAN": "CUUR0000SA0"})
     assert df["date"].tolist() == [pd.Timestamp("2024-12-01")]
     assert df["value"].tolist() == [315.6]
+
+
+def test_parse_bls_dates_quarterly_periods_at_the_start_of_the_quarter():
+    """The Employment Cost Index is published by quarter (periods Q01 to
+    Q04). Each observation is dated at the first day of its quarter, so a
+    quarterly series loads rows instead of being dropped as not monthly."""
+    data = {"Results": {"series": [{
+        "seriesID": "CIU2020000000000I",
+        "data": [
+            {"year": "2025", "period": "Q01", "value": "171.2"},
+            {"year": "2024", "period": "Q04", "value": "170.0"},
+            {"year": "2024", "period": "Q03", "value": "169.1"},
+            {"year": "2024", "period": "Q02", "value": "168.3"},
+            {"year": "2024", "period": "Q01", "value": "167.0"},
+        ],
+    }]}}
+    df = transform.parse_bls_batch(data, {"WAGE_INDEX": "CIU2020000000000I"})
+    assert df["date"].tolist() == [
+        pd.Timestamp("2024-01-01"), pd.Timestamp("2024-04-01"),
+        pd.Timestamp("2024-07-01"), pd.Timestamp("2024-10-01"),
+        pd.Timestamp("2025-01-01"),
+    ]
+    assert df["value"].tolist() == [167.0, 168.3, 169.1, 170.0, 171.2]
+    assert (df["series_name"] == "WAGE_INDEX").all()
+
+
+def test_parse_bls_skips_periods_that_are_neither_a_month_nor_a_quarter():
+    data = {"Results": {"series": [{
+        "seriesID": "X",
+        "data": [
+            {"year": "2024", "period": "Q05", "value": "1"},
+            {"year": "2024", "period": "S01", "value": "2"},
+            {"year": "2024", "period": "A01", "value": "3"},
+            {"year": "2024", "period": "Q02", "value": "4"},
+        ],
+    }]}}
+    df = transform.parse_bls_batch(data, {"X": "X"})
+    assert df["date"].tolist() == [pd.Timestamp("2024-04-01")]
+
+
+def test_dim_series_records_how_often_each_series_is_published():
+    result = transform.build_dim_series(
+        {"GDP_REAL": "GDPC1"}, {"WAGE_INDEX": "CIU2020000000000I", "CPI_URBAN": "CUUR0000SA0"},
+        ers_series={"ERS_FORECAST_ALL_FOOD": "ERS_FORECAST_ALL_FOOD"},
+        frequencies={
+            "GDPC1": "quarterly", "CIU2020000000000I": "quarterly",
+            "CUUR0000SA0": "monthly", "ERS_FORECAST_ALL_FOOD": "annual",
+        },
+    )
+    assert dict(zip(result["series_id"], result["frequency"])) == {
+        "GDPC1": "quarterly", "CIU2020000000000I": "quarterly",
+        "CUUR0000SA0": "monthly", "ERS_FORECAST_ALL_FOOD": "annual",
+    }
+
+
+def test_every_configured_series_has_a_frequency():
+    from src.config import BLS_SERIES, ERS_SERIES, FRED_SERIES, SERIES_FREQUENCY
+
+    configured = {*FRED_SERIES.values(), *BLS_SERIES.values(), *ERS_SERIES.values()}
+    assert set(SERIES_FREQUENCY) == configured
+    assert set(SERIES_FREQUENCY.values()) <= {"monthly", "quarterly", "annual"}
 
 
 # --- Empty payloads -------------------------------------------------------

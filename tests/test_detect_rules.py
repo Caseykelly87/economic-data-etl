@@ -417,7 +417,7 @@ def test_labor_pct_band_in_band_no_flag(sample_dim_stores_df, detection_rules_co
 def test_labor_pct_band_above_upper_edge_fires(
     sample_dim_stores_df, detection_rules_config
 ):
-    # suburban-family center 0.105, half_width 0.05 → upper 0.155.
+    # suburban-family center 0.105, half_width 0.05 gives upper 0.155.
     rows = [_metric_row(date(2024, 6, 15), 1, 87400.0, 2300, 0.20)]
     result = detect_rules.run_all_rules(
         _metrics_df(rows), sample_dim_stores_df, detection_rules_config
@@ -465,8 +465,8 @@ def test_avg_ticket_band_in_band_no_flag(
 def test_avg_ticket_band_above_upper_edge_fires(
     sample_dim_stores_df, detection_rules_config
 ):
-    # urban-dense center 28, band_pct 0.20 → upper 33.6.
-    # 56000 / 1000 = 56 → way above.
+    # urban-dense center 28, band_pct 0.20 gives upper 33.6.
+    # 56000 / 1000 = 56, way above.
     rows = [_metric_row(date(2024, 6, 15), 4, 56000.0, 1000, 0.115)]
     result = detect_rules.run_all_rules(
         _metrics_df(rows), sample_dim_stores_df, detection_rules_config
@@ -1208,8 +1208,8 @@ class TestRevenueZscore28d:
         """A 14-row store fires nothing: day 14 has only 13 prior rows,
         below the 14-prior-day minimum the rule documents.
 
-        Business-correctness: 13 < 14 → the rolling window is below
-        min_periods → the row's rolling mean is NaN → the rule has no
+        Business-correctness: 13 < 14, so the rolling window is below
+        min_periods, so the row's rolling mean is NaN and the rule has no
         baseline to compare against and emits no flag.
         """
         sales = [1000.0] * 13 + [100000.0]  # day 14 wildly anomalous

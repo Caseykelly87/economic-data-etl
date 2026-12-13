@@ -152,7 +152,10 @@ def build_marts(engine) -> dict:
                 conn.execute(stmt, {"ids": series_ids})
             stats[table] = _table_count(conn, f"public_analytics.{table}")
 
-        # --- Summary: the latest observation for every series (no-loss) ---
+        # --- Summary: the latest observation with a value, every series ---
+        # A newest observation can be a placeholder that loaded as NULL
+        # (FRED ".", BLS "-"); the summary skips it. A series with no
+        # value at all keeps its row with an empty date and value.
         conn.execute(text("DELETE FROM public_analytics.mart_economic_summary"))
         conn.execute(text("""
             INSERT INTO public_analytics.mart_economic_summary
@@ -163,10 +166,16 @@ def build_marts(engine) -> dict:
             JOIN (
                 SELECT series_id, MAX(observation_date) AS max_date
                 FROM staging.stg_economic_observations
+                WHERE value IS NOT NULL
                 GROUP BY series_id
             ) AS latest
               ON s.series_id = latest.series_id
              AND s.observation_date = latest.max_date
+            UNION ALL
+            SELECT series_id, MAX(series_name), MAX(source), NULL, NULL
+            FROM staging.stg_economic_observations
+            GROUP BY series_id
+            HAVING COUNT(value) = 0
         """))
         stats["mart_economic_summary"] = _table_count(conn, _SUMMARY_TABLE)
 

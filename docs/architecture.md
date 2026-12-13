@@ -158,14 +158,17 @@ A chain fitted on its own data keeps its rules in
 `config/chains/<chain>/detection_rules.yaml`, the same rules and shape
 as `config/detection_rules.yaml` (fitted on the reference chain).
 `rules_path_for_chain` picks it when the sim output's manifest names
-that chain, and the reference file otherwise.
+that chain, and the reference file otherwise; `grocery_cli`, `detect_cli`
+and `build_canonical_fixtures.py` all use it when no `--rules-path` is
+given. `detect_cli` warns (`detection_rules_defaulted`) when the chain is
+unknown or has no fit and the reference rules are used for it.
 
 ## Macro warehouse
 
 | Table | Columns | Key |
 |---|---|---|
 | `raw.fact_economic_observations` | `series_id, series_name, date (TEXT), value, source` | `(series_id, date)` |
-| `raw.dim_series` | `series_id, series_name, source` | `series_id` |
+| `raw.dim_series` | `series_id, series_name, source, frequency` | `series_id` |
 | `staging.stg_economic_observations` | `series_id, series_name, observation_date, value, source` | `(series_id, observation_date)` |
 | `public_analytics.mart_inflation`, `mart_labor_market`, `mart_gdp` | `series_id, observation_date, series_name, value, source` | `(series_id, observation_date)` |
 | `public_analytics.mart_economic_summary` | `series_id, series_name, source, latest_date, latest_value` | `series_id` |
@@ -176,11 +179,16 @@ finds them in place. On SQLite each schema is a sibling database file
 attached under the schema name, so the same SQL runs on both dialects. Staging is a table,
 not a view, because SQLite cannot define a view across attached
 databases. Domain routing is `MART_DOMAINS` in `src/config.py`; every
-series reaches `mart_economic_summary`.
+series reaches `mart_economic_summary`, whose `latest_date` and
+`latest_value` are the newest observation that has a value (both are
+null for a series with none).
 
-Series: 10 FRED series fetched one request each, 13 BLS series in one
-batch request (including the eight food CPI indexes the sim engine's
-realism layer reads by their `ERS_*` series names), and 8 annual ERS
+Series: 10 FRED series fetched one request each (three quarterly:
+`PCEC`, `PCECC96`, `GDPC1`), 13 BLS series in one batch request (the
+quarterly Employment Cost Index and twelve monthly series, including the
+eight food CPI indexes under `ERS_*` series names, the names the sim
+engine's bundled realism fixture uses; the sim does not read this
+database), and 8 annual ERS
 food-price forecasts from one CSV whose URL is scraped from the ERS
 landing page. The catalogs are in `src/config.py`.
 
@@ -212,3 +220,7 @@ terminal, one JSON object per line otherwise. `LOG_LEVEL` (default
 `info`) and `LOG_FORMAT` (`console` or `json`) override this. The macro
 pipeline adds `source`, `status`, `stage`, `series_id`, `error` and
 `error_type` fields to its records.
+Before a record is rendered, every string in it passes
+`redact_secrets`: `api_key=` and `registrationkey=` values and the values
+of `FRED_API_KEY` and `BLS_API_KEY` become `REDACTED`, whatever the level
+or the logger.

@@ -31,6 +31,13 @@ regenerated for the reference chain (re-baseline below).
 - `dashboard_summary.store_days` (window and period rows) and
   `store_summary.is_open` (store rows).
 - `derive_thresholds.py` also reports each profile's own ratio bands.
+- `raw.dim_series.frequency` (revision `0006`): `monthly`, `quarterly` or
+  `annual` for every configured series. Observations are dated at the
+  first day of their period.
+- `python -m src.main --allow-empty-series SERIES_ID` (repeatable): a
+  series that may give no rows without failing the run.
+- `.mailmap` shows the owner's older commit address as the noreply
+  address.
 
 ### Changed
 - Trade area profiles are data: the rules file declares the profiles it
@@ -61,6 +68,10 @@ regenerated for the reference chain (re-baseline below).
   build rewrote the whole table to stamp it); its first build after this
   change drops the column, and its watermark is its `mart_builds` row.
 - `grocery_cli --rules-path` defaults to the chain's own rules.
+- CI: the workflow token is read-only, actions are pinned to commits,
+  `pip-audit` fails the build on any advisory not in
+  `.github/pip-audit-allowlist.txt`, and the coverage gate covers
+  `scripts/` as well as `src/`.
 
 ### Removed
 - `scripts/download_food_atlas.py`, a one-off download nothing read, and
@@ -72,6 +83,32 @@ regenerated for the reference chain (re-baseline below).
   chain check as a load, and records that chain, so columns revision
   `0005` cleared are filled by the next run rather than the next new
   date. Output that names no chain is not used.
+- The wage index (the quarterly Employment Cost Index) loads: BLS
+  quarters Q01 to Q04 are dated 1 January, 1 April, 1 July and 1 October.
+  It never loaded a row before, and nothing said so.
+- A configured series that a source answers for but that gives no rows
+  is named in the macro run summary (a warning) and makes the run exit 1
+  unless it is allowed to be empty. A BLS answer that leaves out
+  requested series marks BLS degraded, lists each missing series and
+  exits 1; the series it holds still load.
+- At debug level (`--verbose`, `LOG_LEVEL=debug`) the HTTP library logged
+  the FRED request URL with the API key. The log formatter now masks the
+  keys in every record at every level.
+- A run with `--with-macro` records its committed dates, rows and chain
+  on its row before the macro refresh, and an interrupt during the
+  refresh closes the row as failed. Before, the row stayed `running`
+  with no dates, so the next load could judge the chain from an older
+  run.
+- `mart_economic_summary` gives each series' newest observation that has
+  a value. A newest observation loaded as NULL (FRED `.`, BLS `-`) used
+  to show as an empty latest value.
+- `detect_cli` and `build_canonical_fixtures.py` without `--rules-path`
+  judge a sim tree by the rules of the chain its manifest names, and
+  warn when they fall back to the reference rules. Before, they used
+  the reference chain's bands for every tree without a word.
+- Rate-limited (429) and timed-out (408) requests to FRED, BLS and ERS
+  are retried like 5xx answers instead of failing at once; a 429's
+  `Retry-After` is honoured up to a minute.
 
 ### Re-baseline
 - The canonical files come from the simulator's `reference-8` chain.
