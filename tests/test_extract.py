@@ -31,6 +31,24 @@ def test_load_metadata_nonexistent(temp_dirs):
     assert extract.load_metadata("FRED", "DOES_NOT_EXIST") == {}
 
 
+def test_a_half_written_metadata_file_reads_as_empty(temp_dirs, caplog):
+    """A file cut off mid-write must not fail the series on every run."""
+    _, metadata_dir = temp_dirs
+    (metadata_dir / "FRED_TEST_metadata.json").write_text("{", encoding="utf-8")
+    with caplog.at_level("WARNING"):
+        assert extract.load_metadata("FRED", "TEST") == {}
+    assert "FRED_TEST_metadata.json" in caplog.text
+
+
+def test_a_failed_metadata_write_keeps_the_previous_file(temp_dirs):
+    _, metadata_dir = temp_dirs
+    extract.save_metadata("FRED", "TEST", {"last_hash": "abc123"})
+    with pytest.raises(TypeError):
+        extract.save_metadata("FRED", "TEST", {"last_hash": "def456", "bad": object()})
+    assert extract.load_metadata("FRED", "TEST") == {"last_hash": "abc123"}
+    assert sorted(p.name for p in metadata_dir.iterdir()) == ["FRED_TEST_metadata.json"]
+
+
 def test_metadata_file_naming(temp_dirs):
     """Metadata filename must follow the <source>_<id>_metadata.json convention."""
     _, metadata_dir = temp_dirs

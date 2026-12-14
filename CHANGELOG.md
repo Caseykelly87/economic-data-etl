@@ -109,6 +109,12 @@ regenerated for the reference chain (re-baseline below).
 - Rate-limited (429) and timed-out (408) requests to FRED, BLS and ERS
   are retried like 5xx answers instead of failing at once; a 429's
   `Retry-After` is honoured up to a minute.
+- A series' metadata file (`data/metadata/<source>_<id>_metadata.json`)
+  is written to a temporary file that then replaces the old one, so a
+  run stopped mid-write leaves the previous file. A file that cannot be
+  read or parsed is treated as missing, with a warning naming it, so the
+  series is fetched as new instead of failing on every run until the file
+  is deleted.
 
 ### Re-baseline
 - The canonical files come from the simulator's `reference-8` chain.

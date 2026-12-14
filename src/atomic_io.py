@@ -34,3 +34,17 @@ def write_parquet_atomic(df: pd.DataFrame, path: Path) -> Path:
         tmp.unlink(missing_ok=True)
         raise
     return path
+
+
+def write_text_atomic(text: str, path: Path) -> Path:
+    """Write ``text`` to ``path`` as UTF-8, atomically."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = _temp_path_beside(path)
+    try:
+        tmp.write_text(text, encoding="utf-8")
+        os.replace(tmp, path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+    return path

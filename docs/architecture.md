@@ -14,7 +14,7 @@ macro warehouse tables and the error and logging conventions.
 | `src/sim_cli.py` | Grocery ingest CLI: load, validate, transform, then write the three parquets. |
 | `src/detect_rules.py` | Config loader and validator, the rules config for a chain (`rules_path_for_chain`), the nine rule functions, severity helpers. Pure pandas and numpy; the band rules share one array helper, `_band_flags`, and the z-score takes each window's statistics from the window alone (`trailing_window_stats`). |
 | `src/detect_cli.py` | Detection CLI: reads the parquets and the rules YAML, writes `anomaly_flags.parquet`. |
-| `src/atomic_io.py` | Temp-file-then-`os.replace` parquet writer used by both CLIs. |
+| `src/atomic_io.py` | Temp-file-then-`os.replace` writers: parquet for both CLIs, text for the series metadata files. |
 | `src/schemas.py` | Column contracts, typed records, `RULE_IDS` and `SEVERITY_LEVELS`. |
 | `src/exceptions.py` | `SimIngestError` and `DetectionError` families, and `DatabaseLoadError`. |
 | `src/db.py` | Reads `DATABASE_URL` and moves every accepted Postgres spelling onto the psycopg2 driver. |
