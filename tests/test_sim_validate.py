@@ -397,6 +397,14 @@ def test_missing_store_sales_value_fails(sim_tree, tmp_path, capsys):
     )
 
 
+def test_infinite_store_sales_value_fails(sim_tree, tmp_path, capsys):
+    _replace_in_file(_summary(sim_tree, "15"), ",87400.00,", ",inf,")
+    _assert_failed_cleanly(
+        sim_tree, tmp_path / "out", capsys,
+        "non_negative_sales_and_counts", "06", "15", "store_summary.csv",
+    )
+
+
 def test_negative_department_units_fail(sim_tree, tmp_path, capsys):
     _replace_in_file(_departments(sim_tree, "17"), ",210,525,", ",210,-525,")
     _assert_failed_cleanly(

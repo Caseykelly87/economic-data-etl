@@ -268,3 +268,40 @@ class TestBuildMarts:
         assert len(labor) == 2
         summary = {r[0]: r for r in snap["public_analytics.mart_economic_summary"]}
         assert summary["UNRATE"][4] == 3.9
+
+
+class TestOneTransaction:
+    """``upsert_observations``, ``upsert_dim_series`` and ``build_marts``
+    take a connection and leave the commit to its caller, so the pipeline
+    can run all three in one transaction."""
+
+    def test_nothing_is_kept_when_the_transaction_fails(self, pg_engine):
+        load.ensure_tables_exist(pg_engine)
+        dims = pd.DataFrame({
+            "series_id": ["UNRATE"], "series_name": ["UNRATE"],
+            "source": ["FRED"], "frequency": ["monthly"],
+        })
+        with pytest.raises(RuntimeError, match="after the marts"):
+            with pg_engine.begin() as conn:
+                load.upsert_observations(_observations(_FIRST_LOAD), conn)
+                load.upsert_dim_series(dims, conn)
+                marts.build_marts(conn)
+                raise RuntimeError("after the marts")
+
+        assert _fact_rows(pg_engine) == []
+        with pg_engine.connect() as conn:
+            dim_rows = conn.execute(text("SELECT COUNT(*) FROM raw.dim_series")).scalar_one()
+            staging = conn.execute(text(
+                "SELECT to_regclass('staging.stg_economic_observations')"
+            )).scalar_one()
+        assert dim_rows == 0
+        assert staging is None
+
+    def test_a_committed_transaction_keeps_every_step(self, pg_engine):
+        load.ensure_tables_exist(pg_engine)
+        with pg_engine.begin() as conn:
+            stats = load.upsert_observations(_observations(_FIRST_LOAD), conn)
+            build = marts.build_marts(conn)
+        assert stats["inserted"] == 6
+        assert build["staging"] == 6
+        assert len(_fact_rows(pg_engine)) == 6

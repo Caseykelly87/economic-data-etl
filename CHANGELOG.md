@@ -115,6 +115,13 @@ regenerated for the reference chain (re-baseline below).
   read or parsed is treated as missing, with a warning naming it, so the
   series is fetched as new instead of failing on every run until the file
   is deleted.
+- The macro load runs the observation upsert, the series upsert and the
+  staging and mart rebuild in one transaction. Before, each step
+  committed on its own, so a run that failed in the rebuild left the new
+  raw rows behind marts built from the old ones.
+- `non_negative_sales_and_counts` rejects an infinite value (an `inf`
+  cell) as well as a negative or missing one. Before, infinity passed
+  the check and reached the landing tables.
 
 ### Re-baseline
 - The canonical files come from the simulator's `reference-8` chain.
