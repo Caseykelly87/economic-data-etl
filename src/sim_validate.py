@@ -53,6 +53,7 @@ assumes the key is unique.
 
 from __future__ import annotations
 
+import math
 from collections import Counter, defaultdict
 from datetime import date, timedelta
 from pathlib import Path
@@ -357,15 +358,15 @@ def check_non_negative(
 ) -> None:
     """Rule ``non_negative_sales_and_counts``.
 
-    ``not (value >= 0)`` is used so a NaN parsed from a ``nan`` cell
-    fails the rule too.
+    A NaN parsed from a ``nan`` cell and an infinity parsed from an
+    ``inf`` cell fail the rule too.
     """
     for r in records:
         for field in fields:
             value = getattr(r, field)
-            if not value >= 0:
+            if not (math.isfinite(value) and value >= 0):
                 raise DataQualityError(
-                    "value is negative or missing",
+                    "value is negative, missing or not finite",
                     rule="non_negative_sales_and_counts",
                     path=r.source_path,
                     column=field,

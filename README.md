@@ -199,7 +199,7 @@ names the rule and the file. Earlier outputs are left as they were.
 | `unique_store_day` | A `(date, store_id)` appears once in the store summaries. |
 | `store_days_follow_open_dates` | Over the input's dates, every store in `dim_stores` has a row on each date it is open and none before its `open_date` or from its `close_date` on. |
 | `department_store_days_match_summary` | The store-days in the department files equal those in the store summaries: no store-day without department rows, no department rows without a store row. |
-| `non_negative_sales_and_counts` | Store sales and transactions, and department transactions and units, are present and not negative. |
+| `non_negative_sales_and_counts` | Store sales and transactions, and department transactions and units, are present, finite and not negative. |
 
 Parsing also enforces the required columns, typed cells, a field count
 equal to the header's on every data row, that every `store_id` exists in
