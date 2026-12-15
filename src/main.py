@@ -211,9 +211,12 @@ def run_pipeline(allow_empty: set[str] | frozenset[str] = frozenset()) -> None:
         dim_df = build_dim_series(
             FRED_SERIES, BLS_SERIES, ers_series=ERS_SERIES, frequencies=SERIES_FREQUENCY,
         )
-        obs_stats = upsert_observations(fact_df, engine)
-        dim_stats = upsert_dim_series(dim_df, engine)
-        mart_stats = build_marts(engine)
+        # One transaction: if the marts fail, the new raw rows go too, so
+        # the marts never sit behind raw.
+        with engine.begin() as conn:
+            obs_stats = upsert_observations(fact_df, conn)
+            dim_stats = upsert_dim_series(dim_df, conn)
+            mart_stats = build_marts(conn)
     except Exception as e:
         _fail("load", e)
 

@@ -332,6 +332,44 @@ def test_load_error_exits_1(pipeline, caplog):
     assert "Pipeline failed during load" in caplog.text
 
 
+def _row_count(engine, table: str) -> int:
+    with engine.connect() as conn:
+        return conn.execute(text(f"SELECT COUNT(*) FROM {table}")).scalar_one()
+
+
+def test_a_mart_build_failure_keeps_the_new_rows_out_of_raw(pipeline, caplog):
+    """The observation upsert, the dimension upsert and the mart rebuild
+    are one transaction: when the marts fail, raw keeps what it had, so the
+    marts never sit behind newer raw rows."""
+    with patch("src.main.build_marts", side_effect=RuntimeError("mart build failed")):
+        with caplog.at_level(logging.ERROR):
+            with pytest.raises(SystemExit) as excinfo:
+                main.run_pipeline()
+
+    assert excinfo.value.code == 1
+    assert "Pipeline failed during load" in caplog.text
+    assert _row_count(pipeline["engine"], "raw.fact_economic_observations") == 0
+    assert _row_count(pipeline["engine"], "raw.dim_series") == 0
+
+
+def test_a_mart_build_failure_keeps_the_previous_load_and_marts(pipeline):
+    main.run_pipeline()
+    engine = pipeline["engine"]
+    loaded = _row_count(engine, "raw.fact_economic_observations")
+    summary = _row_count(engine, "public_analytics.mart_economic_summary")
+    with engine.begin() as conn:
+        conn.execute(text("DELETE FROM raw.fact_economic_observations WHERE source = 'FRED'"))
+    without_fred = _row_count(engine, "raw.fact_economic_observations")
+
+    with patch("src.main.build_marts", side_effect=RuntimeError("mart build failed")):
+        with pytest.raises(SystemExit):
+            main.run_pipeline()
+
+    assert without_fred < loaded
+    assert _row_count(engine, "raw.fact_economic_observations") == without_fred
+    assert _row_count(engine, "public_analytics.mart_economic_summary") == summary
+
+
 _HOST = "db-host.internal.example"
 _PASSWORD = "hunter2-db-password"
 _DRIVER_TEXT = (

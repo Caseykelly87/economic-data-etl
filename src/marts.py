@@ -24,9 +24,10 @@ build idempotent with no duplicate-key risk on re-run.
 import logging
 
 from sqlalchemy import bindparam, text
+from sqlalchemy.engine import Connection, Engine
 
 from src.config import MART_DOMAINS
-from src.load import ensure_schemas
+from src.load import ensure_schemas, transaction
 
 logger = logging.getLogger(__name__)
 
@@ -96,7 +97,7 @@ def _table_count(conn, table: str) -> int:
     return conn.execute(text(f"SELECT COUNT(*) FROM {table}")).scalar_one()
 
 
-def build_marts(engine) -> dict:
+def build_marts(bind: Engine | Connection) -> dict:
     """Build the staging layer and the four domain marts from raw.
 
     Reads ``raw.fact_economic_observations``, conforms it into
@@ -109,18 +110,25 @@ def build_marts(engine) -> dict:
     Idempotent full refresh: safe to re-run; produces identical marts with
     no row duplication.
 
+    ``bind`` is an Engine or a Connection. An Engine gets the schemas
+    ensured and a transaction of its own. A Connection runs the build in
+    the caller's transaction, so a failed build leaves the marts, and
+    anything else written in that transaction, as they were; the schemas
+    must already exist (``ensure_tables_exist`` creates them at startup).
+
     Returns
     -------
     dict mapping each built table to its row count, e.g.
     ``{"staging": 1234, "mart_inflation": 400, ..., "mart_economic_summary": 23}``.
     """
-    ensure_schemas(engine)
-    dialect = engine.dialect.name
+    if isinstance(bind, Engine):
+        ensure_schemas(bind)
+    dialect = bind.dialect.name
     obs_date = _observation_date_expr(dialect)
 
     stats: dict[str, int] = {}
 
-    with engine.connect() as conn:
+    with transaction(bind) as conn:
         # --- DDL (idempotent) ---
         conn.execute(text(_DDL_STAGING))
         for table in _DOMAIN_TABLE.values():
@@ -178,8 +186,6 @@ def build_marts(engine) -> dict:
             HAVING COUNT(value) = 0
         """))
         stats["mart_economic_summary"] = _table_count(conn, _SUMMARY_TABLE)
-
-        conn.commit()
 
     logger.info(
         "marts built",

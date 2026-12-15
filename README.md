@@ -501,7 +501,9 @@ for real data.
    series uses (`SERIES_FREQUENCY` in `src/config.py`).
 4. **Load.** Rows are classified as inserted, updated or unchanged
    against `raw.fact_economic_observations`, then staging and the four
-   marts are rebuilt in one transaction.
+   marts are rebuilt. The observation upsert, the series upsert and the
+   rebuild are one transaction, so a failed rebuild leaves raw and the
+   marts as they were.
 5. **Failures.** Each FRED series, the BLS batch and the ERS file
    succeed or fail on their own. What succeeded is loaded; the run then
    exits 1 and lists every failed source. An ERS file in a layout the

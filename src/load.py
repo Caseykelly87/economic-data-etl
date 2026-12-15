@@ -1,10 +1,12 @@
 import logging
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from weakref import WeakSet
 
 import pandas as pd
 from sqlalchemy import event, text
-from sqlalchemy.engine import Engine
+from sqlalchemy.engine import Connection, Engine
 
 # Macro pipeline uses stdlib logging rather than structlog. The grocery
 # pipeline (sim_ingest.py, sim_transform.py, detect_*.py) uses structlog
@@ -23,6 +25,21 @@ WAREHOUSE_SCHEMAS: tuple[str, ...] = ("raw", "staging", "public_analytics")
 # listener wired up. WeakSet so a disposed engine is garbage-collected
 # without lingering in this registry.
 _wired_engines: WeakSet[Engine] = WeakSet()
+
+
+@contextmanager
+def transaction(bind: Engine | Connection) -> Iterator[Connection]:
+    """Yield a connection to write on.
+
+    An Engine gets a transaction of its own that commits when the block
+    ends. A Connection is used as it is: its caller owns the transaction
+    and commits it, so several writes can succeed or fail together.
+    """
+    if isinstance(bind, Connection):
+        yield bind
+    else:
+        with bind.begin() as conn:
+            yield conn
 
 
 def _sqlite_schema_target(engine_url, schema: str) -> str:
@@ -189,7 +206,7 @@ def _to_date_str(value) -> str:
     return pd.Timestamp(value).strftime("%Y-%m-%d")
 
 
-def upsert_observations(df: pd.DataFrame, engine) -> dict:
+def upsert_observations(df: pd.DataFrame, bind: Engine | Connection) -> dict:
     """
     Upsert a fact DataFrame into raw.fact_economic_observations.
 
@@ -197,6 +214,9 @@ def upsert_observations(df: pd.DataFrame, engine) -> dict:
     NaN values are stored as NULL. When the batch holds the same key more
     than once, the last row wins and the others are dropped before the
     diff, so the insert cannot break the primary key.
+
+    ``bind`` is an Engine (the upsert commits on its own) or a Connection
+    (the upsert joins the caller's transaction and the caller commits).
 
     Returns
     -------
@@ -220,64 +240,61 @@ def upsert_observations(df: pd.DataFrame, engine) -> dict:
     # small-data ceilings are recorded in the API repo at
     # economic-data-api/docs/scale_and_performance.md; this is the load-side
     # analogue.
-    with engine.connect() as conn:
+    with transaction(bind) as conn:
         existing = pd.read_sql(
             "SELECT series_id, date, value FROM raw.fact_economic_observations", conn
         )
 
-    existing_map = {
-        (row["series_id"], str(row["date"])[:10]): row["value"]
-        for _, row in existing.iterrows()
-    }
+        existing_map = {
+            (row["series_id"], str(row["date"])[:10]): row["value"]
+            for _, row in existing.iterrows()
+        }
 
-    to_insert = []
-    to_update = []
+        to_insert = []
+        to_update = []
 
-    for _, row in df.iterrows():
-        key = (row["series_id"], _to_date_str(row["date"]))
-        if key not in existing_map:
-            to_insert.append(row)
-            stats["inserted"] += 1
-        elif _nan_equal(row["value"], existing_map[key]):
-            stats["unchanged"] += 1
-        else:
-            to_update.append(row)
-            stats["updated"] += 1
+        for _, row in df.iterrows():
+            key = (row["series_id"], _to_date_str(row["date"]))
+            if key not in existing_map:
+                to_insert.append(row)
+                stats["inserted"] += 1
+            elif _nan_equal(row["value"], existing_map[key]):
+                stats["unchanged"] += 1
+            else:
+                to_update.append(row)
+                stats["updated"] += 1
 
-    if to_insert:
-        insert_df = pd.DataFrame(to_insert)
-        insert_df["date"] = insert_df["date"].apply(_to_date_str)
-        insert_df.to_sql(
-            "fact_economic_observations",
-            engine,
-            schema="raw",
-            if_exists="append",
-            index=False,
-        )
+        if to_insert:
+            insert_df = pd.DataFrame(to_insert)
+            insert_df["date"] = insert_df["date"].apply(_to_date_str)
+            insert_df.to_sql(
+                "fact_economic_observations",
+                conn,
+                schema="raw",
+                if_exists="append",
+                index=False,
+            )
 
-    if to_update:
-        with engine.connect() as conn:
-            for row in to_update:
-                conn.execute(
-                    text("""
-                        UPDATE raw.fact_economic_observations
-                        SET value = :value, series_name = :series_name, source = :source
-                        WHERE series_id = :series_id AND date = :date
-                    """),
-                    {
-                        "series_id": row["series_id"],
-                        "date": _to_date_str(row["date"]),
-                        "value": None if pd.isna(row["value"]) else float(row["value"]),
-                        "series_name": row["series_name"],
-                        "source": row["source"],
-                    },
-                )
-            conn.commit()
+        for row in to_update:
+            conn.execute(
+                text("""
+                    UPDATE raw.fact_economic_observations
+                    SET value = :value, series_name = :series_name, source = :source
+                    WHERE series_id = :series_id AND date = :date
+                """),
+                {
+                    "series_id": row["series_id"],
+                    "date": _to_date_str(row["date"]),
+                    "value": None if pd.isna(row["value"]) else float(row["value"]),
+                    "series_name": row["series_name"],
+                    "source": row["source"],
+                },
+            )
 
     return stats
 
 
-def upsert_dim_series(df: pd.DataFrame, engine) -> dict:
+def upsert_dim_series(df: pd.DataFrame, bind: Engine | Connection) -> dict:
     """
     Upsert a dimension DataFrame into raw.dim_series.
 
@@ -285,6 +302,8 @@ def upsert_dim_series(df: pd.DataFrame, engine) -> dict:
     its name and source; only its ``frequency`` is set when the frame
     carries one that differs (a row loaded before the column existed has
     none).
+
+    ``bind`` is an Engine or a Connection, as for ``upsert_observations``.
 
     Returns
     -------
@@ -297,30 +316,29 @@ def upsert_dim_series(df: pd.DataFrame, engine) -> dict:
     # thousands at most), not by observation volume, so this read does not
     # grow the way the fact-table read does. See
     # economic-data-api/docs/scale_and_performance.md.
-    with engine.connect() as conn:
+    with transaction(bind) as conn:
         existing = pd.read_sql("SELECT series_id, frequency FROM raw.dim_series", conn)
 
-    stored = dict(zip(existing["series_id"], existing["frequency"]))
+        stored = dict(zip(existing["series_id"], existing["frequency"]))
 
-    new_rows = df[~df["series_id"].isin(stored.keys())]
-    if not new_rows.empty:
-        new_rows.to_sql(
-            "dim_series",
-            engine,
-            schema="raw",
-            if_exists="append",
-            index=False,
-        )
-        stats["inserted"] = len(new_rows)
+        new_rows = df[~df["series_id"].isin(stored.keys())]
+        if not new_rows.empty:
+            new_rows.to_sql(
+                "dim_series",
+                conn,
+                schema="raw",
+                if_exists="append",
+                index=False,
+            )
+            stats["inserted"] = len(new_rows)
 
-    changed = []
-    if "frequency" in df.columns:
-        known = df[df["series_id"].isin(stored.keys())]
-        for series_id, frequency in zip(known["series_id"], known["frequency"]):
-            if isinstance(frequency, str) and frequency != stored[series_id]:
-                changed.append({"series_id": series_id, "frequency": frequency})
-    if changed:
-        with engine.begin() as conn:
+        changed = []
+        if "frequency" in df.columns:
+            known = df[df["series_id"].isin(stored.keys())]
+            for series_id, frequency in zip(known["series_id"], known["frequency"]):
+                if isinstance(frequency, str) and frequency != stored[series_id]:
+                    changed.append({"series_id": series_id, "frequency": frequency})
+        if changed:
             conn.execute(
                 text("UPDATE raw.dim_series SET frequency = :frequency "
                      "WHERE series_id = :series_id"),
