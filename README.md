@@ -559,6 +559,15 @@ cd warehouse && DATABASE_URL=postgresql://... ../.venv-warehouse/bin/python run_
 Lineage, tests and why it targets Postgres only are in
 [warehouse/README.md](warehouse/README.md).
 
+After a build, `python -m src.dbt_results record --results
+warehouse/target/run_results.json --manifest warehouse/target/manifest.json`
+(from the repository root, in the pipeline's environment) records the
+build and every test's result in `ops.dbt_builds` and
+`ops.dbt_test_results`, also for a build a failing test stopped. It
+exits 1 with one log line when it cannot record (no results file, an
+unreadable or older one, no migration 0007); the daily job only warns
+then. See [docs/database.md](docs/database.md#dbt-build-results).
+
 ## Testing
 
 What CI runs (`.github/workflows/test.yml`, Python 3.12), in two jobs:

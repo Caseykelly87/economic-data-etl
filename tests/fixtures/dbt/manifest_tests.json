@@ -1,0 +1,323 @@
+{
+ "metadata": {
+  "dbt_schema_version": "https://schemas.getdbt.com/dbt/manifest/v12.json"
+ },
+ "nodes": {
+  "test.knot_shore_warehouse.assert_store_days_follow_open_dates": {
+   "name": "assert_store_days_follow_open_dates",
+   "attached_node": null
+  },
+  "test.knot_shore_warehouse.assert_staging_casts_are_lossless": {
+   "name": "assert_staging_casts_are_lossless",
+   "attached_node": null
+  },
+  "test.knot_shore_warehouse.assert_department_sales_reconcile_to_store_sales": {
+   "name": "assert_department_sales_reconcile_to_store_sales",
+   "attached_node": null
+  },
+  "test.knot_shore_warehouse.assert_summaries_match_landing": {
+   "name": "assert_summaries_match_landing",
+   "attached_node": null
+  },
+  "test.knot_shore_warehouse.assert_margin_mart_keeps_all_department_sales": {
+   "name": "assert_margin_mart_keeps_all_department_sales",
+   "attached_node": null
+  },
+  "test.knot_shore_warehouse.assert_trailing_28d_average_matches_its_window": {
+   "name": "assert_trailing_28d_average_matches_its_window",
+   "attached_node": null
+  },
+  "test.knot_shore_warehouse.assert_department_summary_rows_add_up_to_the_window": {
+   "name": "assert_department_summary_rows_add_up_to_the_window",
+   "attached_node": null
+  },
+  "test.knot_shore_warehouse.assert_department_margin_gap_is_confined_to_reconciliation_breaks": {
+   "name": "assert_department_margin_gap_is_confined_to_reconciliation_breaks",
+   "attached_node": null
+  },
+  "test.knot_shore_warehouse.assert_store_sales_match_canonical_totals": {
+   "name": "assert_store_sales_match_canonical_totals",
+   "attached_node": null
+  },
+  "test.knot_shore_warehouse.assert_incremental_marts_equal_a_full_rebuild": {
+   "name": "assert_incremental_marts_equal_a_full_rebuild",
+   "attached_node": null
+  },
+  "test.knot_shore_warehouse.assert_daily_marts_match_landing_per_date": {
+   "name": "assert_daily_marts_match_landing_per_date",
+   "attached_node": null
+  },
+  "test.knot_shore_warehouse.assert_comparison_periods_follow_the_rule": {
+   "name": "assert_comparison_periods_follow_the_rule",
+   "attached_node": null
+  },
+  "test.knot_shore_warehouse.unique_dim_store_store_id.90e408e197": {
+   "name": "unique_dim_store_store_id",
+   "attached_node": "model.knot_shore_warehouse.dim_store"
+  },
+  "test.knot_shore_warehouse.not_null_dim_store_store_id.8cb7c6ace0": {
+   "name": "not_null_dim_store_store_id",
+   "attached_node": "model.knot_shore_warehouse.dim_store"
+  },
+  "test.knot_shore_warehouse.unique_dim_fiscal_date_calendar_date.3c54483a91": {
+   "name": "unique_dim_fiscal_date_calendar_date",
+   "attached_node": "model.knot_shore_warehouse.dim_fiscal_date"
+  },
+  "test.knot_shore_warehouse.not_null_dim_fiscal_date_calendar_date.aed6f5150f": {
+   "name": "not_null_dim_fiscal_date_calendar_date",
+   "attached_node": "model.knot_shore_warehouse.dim_fiscal_date"
+  },
+  "test.knot_shore_warehouse.not_null_dim_fiscal_date_fiscal_year.ea8572ce8e": {
+   "name": "not_null_dim_fiscal_date_fiscal_year",
+   "attached_node": "model.knot_shore_warehouse.dim_fiscal_date"
+  },
+  "test.knot_shore_warehouse.not_null_dim_fiscal_date_fiscal_period.ac4af09396": {
+   "name": "not_null_dim_fiscal_date_fiscal_period",
+   "attached_node": "model.knot_shore_warehouse.dim_fiscal_date"
+  },
+  "test.knot_shore_warehouse.accepted_values_dim_fiscal_date_fiscal_period__False__1__2__3__4__5__6__7__8__9__10__11__12.e8cebe56ee": {
+   "name": "accepted_values_dim_fiscal_date_fiscal_period__False__1__2__3__4__5__6__7__8__9__10__11__12",
+   "attached_node": "model.knot_shore_warehouse.dim_fiscal_date"
+  },
+  "test.knot_shore_warehouse.not_null_fct_department_margin_by_fiscal_period_fiscal_year.9c221ace4e": {
+   "name": "not_null_fct_department_margin_by_fiscal_period_fiscal_year",
+   "attached_node": "model.knot_shore_warehouse.fct_department_margin_by_fiscal_period"
+  },
+  "test.knot_shore_warehouse.not_null_fct_department_margin_by_fiscal_period_fiscal_period.9ab31cc362": {
+   "name": "not_null_fct_department_margin_by_fiscal_period_fiscal_period",
+   "attached_node": "model.knot_shore_warehouse.fct_department_margin_by_fiscal_period"
+  },
+  "test.knot_shore_warehouse.not_null_fct_department_margin_by_fiscal_period_department_id.594c56b8ac": {
+   "name": "not_null_fct_department_margin_by_fiscal_period_department_id",
+   "attached_node": "model.knot_shore_warehouse.fct_department_margin_by_fiscal_period"
+  },
+  "test.knot_shore_warehouse.not_null_fct_department_margin_by_fiscal_period_net_sales.d757da6e02": {
+   "name": "not_null_fct_department_margin_by_fiscal_period_net_sales",
+   "attached_node": "model.knot_shore_warehouse.fct_department_margin_by_fiscal_period"
+  },
+  "test.knot_shore_warehouse.unique_combination_fct_department_margin_by_fiscal_period_fiscal_year__fiscal_period__department_id.b38aa2fba5": {
+   "name": "unique_combination_fct_department_margin_by_fiscal_period_fiscal_year__fiscal_period__department_id",
+   "attached_node": "model.knot_shore_warehouse.fct_department_margin_by_fiscal_period"
+  },
+  "test.knot_shore_warehouse.not_null_fct_anomaly_summary_rule_id.6b64004cc1": {
+   "name": "not_null_fct_anomaly_summary_rule_id",
+   "attached_node": "model.knot_shore_warehouse.fct_anomaly_summary"
+  },
+  "test.knot_shore_warehouse.not_null_fct_anomaly_summary_rule_group.7ac468b7d1": {
+   "name": "not_null_fct_anomaly_summary_rule_group",
+   "attached_node": "model.knot_shore_warehouse.fct_anomaly_summary"
+  },
+  "test.knot_shore_warehouse.accepted_values_fct_anomaly_summary_rule_group__scored__unscored.342bf4801a": {
+   "name": "accepted_values_fct_anomaly_summary_rule_group__scored__unscored",
+   "attached_node": "model.knot_shore_warehouse.fct_anomaly_summary"
+  },
+  "test.knot_shore_warehouse.not_null_fct_anomaly_summary_store_id.c285552dff": {
+   "name": "not_null_fct_anomaly_summary_store_id",
+   "attached_node": "model.knot_shore_warehouse.fct_anomaly_summary"
+  },
+  "test.knot_shore_warehouse.relationships_fct_anomaly_summary_store_id__store_id__ref_dim_store_.534c9a18ea": {
+   "name": "relationships_fct_anomaly_summary_store_id__store_id__ref_dim_store_",
+   "attached_node": "model.knot_shore_warehouse.fct_anomaly_summary"
+  },
+  "test.knot_shore_warehouse.not_null_fct_anomaly_summary_flag_month.c0a90ad930": {
+   "name": "not_null_fct_anomaly_summary_flag_month",
+   "attached_node": "model.knot_shore_warehouse.fct_anomaly_summary"
+  },
+  "test.knot_shore_warehouse.unique_combination_fct_anomaly_summary_rule_id__store_id__flag_month.5c0bf2428d": {
+   "name": "unique_combination_fct_anomaly_summary_rule_id__store_id__flag_month",
+   "attached_node": "model.knot_shore_warehouse.fct_anomaly_summary"
+  },
+  "test.knot_shore_warehouse.relationships_store_day_date__calendar_date__ref_dim_fiscal_date_.f437135863": {
+   "name": "relationships_store_day_date__calendar_date__ref_dim_fiscal_date_",
+   "attached_node": "model.knot_shore_warehouse.store_day"
+  },
+  "test.knot_shore_warehouse.relationships_store_day_store_id__store_id__ref_dim_store_.fd4cbdf12d": {
+   "name": "relationships_store_day_store_id__store_id__ref_dim_store_",
+   "attached_node": "model.knot_shore_warehouse.store_day"
+  },
+  "test.knot_shore_warehouse.relationships_department_day_store_id__store_id__ref_dim_store_.0c06f1c42c": {
+   "name": "relationships_department_day_store_id__store_id__ref_dim_store_",
+   "attached_node": "model.knot_shore_warehouse.department_day"
+  },
+  "test.knot_shore_warehouse.accepted_values_exception_list_severity_level__info__warning__critical.07c89d660f": {
+   "name": "accepted_values_exception_list_severity_level__info__warning__critical",
+   "attached_node": "model.knot_shore_warehouse.exception_list"
+  },
+  "test.knot_shore_warehouse.accepted_values_dashboard_summary_section__window__period__day__store__trade_area.5d074b0257": {
+   "name": "accepted_values_dashboard_summary_section__window__period__day__store__trade_area",
+   "attached_node": "model.knot_shore_warehouse.dashboard_summary"
+  },
+  "test.knot_shore_warehouse.unique_combination_dashboard_summary_section__period__date__store_id__trade_area_profile.cfd95f0248": {
+   "name": "unique_combination_dashboard_summary_section__period__date__store_id__trade_area_profile",
+   "attached_node": "model.knot_shore_warehouse.dashboard_summary"
+  },
+  "test.knot_shore_warehouse.accepted_values_store_summary_section__store__day__department__flag.b314122f22": {
+   "name": "accepted_values_store_summary_section__store__day__department__flag",
+   "attached_node": "model.knot_shore_warehouse.store_summary"
+  },
+  "test.knot_shore_warehouse.unique_combination_store_summary_section__store_id__date__department_id__rule_id.da1046af36": {
+   "name": "unique_combination_store_summary_section__store_id__date__department_id__rule_id",
+   "attached_node": "model.knot_shore_warehouse.store_summary"
+  },
+  "test.knot_shore_warehouse.accepted_values_department_summary_period_grain__window__period__store__day.f773e0a76f": {
+   "name": "accepted_values_department_summary_period_grain__window__period__store__day",
+   "attached_node": "model.knot_shore_warehouse.department_summary"
+  },
+  "test.knot_shore_warehouse.unique_combination_department_summary_period_grain__period__department_id__date__store_id.612bc8d6ac": {
+   "name": "unique_combination_department_summary_period_grain__period__department_id__date__store_id",
+   "attached_node": "model.knot_shore_warehouse.department_summary"
+  },
+  "test.knot_shore_warehouse.not_null_stg_store_daily_metrics_sales_date.158cb1ce59": {
+   "name": "not_null_stg_store_daily_metrics_sales_date",
+   "attached_node": "model.knot_shore_warehouse.stg_store_daily_metrics"
+  },
+  "test.knot_shore_warehouse.not_null_stg_store_daily_metrics_store_id.d53dbcef12": {
+   "name": "not_null_stg_store_daily_metrics_store_id",
+   "attached_node": "model.knot_shore_warehouse.stg_store_daily_metrics"
+  },
+  "test.knot_shore_warehouse.relationships_stg_store_daily_metrics_store_id__store_id__ref_stg_dim_stores_.9909dfd9fd": {
+   "name": "relationships_stg_store_daily_metrics_store_id__store_id__ref_stg_dim_stores_",
+   "attached_node": "model.knot_shore_warehouse.stg_store_daily_metrics"
+  },
+  "test.knot_shore_warehouse.not_null_stg_store_daily_metrics_net_sales.c08e723ed4": {
+   "name": "not_null_stg_store_daily_metrics_net_sales",
+   "attached_node": "model.knot_shore_warehouse.stg_store_daily_metrics"
+  },
+  "test.knot_shore_warehouse.not_null_stg_store_daily_metrics_transactions.46b92becd5": {
+   "name": "not_null_stg_store_daily_metrics_transactions",
+   "attached_node": "model.knot_shore_warehouse.stg_store_daily_metrics"
+  },
+  "test.knot_shore_warehouse.not_null_stg_store_daily_metrics_load_id.265dd59073": {
+   "name": "not_null_stg_store_daily_metrics_load_id",
+   "attached_node": "model.knot_shore_warehouse.stg_store_daily_metrics"
+  },
+  "test.knot_shore_warehouse.unique_combination_stg_store_daily_metrics_sales_date__store_id.2169f21515": {
+   "name": "unique_combination_stg_store_daily_metrics_sales_date__store_id",
+   "attached_node": "model.knot_shore_warehouse.stg_store_daily_metrics"
+  },
+  "test.knot_shore_warehouse.not_null_stg_department_daily_metrics_sales_date.0efc9d3286": {
+   "name": "not_null_stg_department_daily_metrics_sales_date",
+   "attached_node": "model.knot_shore_warehouse.stg_department_daily_metrics"
+  },
+  "test.knot_shore_warehouse.not_null_stg_department_daily_metrics_store_id.162dc7e8a4": {
+   "name": "not_null_stg_department_daily_metrics_store_id",
+   "attached_node": "model.knot_shore_warehouse.stg_department_daily_metrics"
+  },
+  "test.knot_shore_warehouse.relationships_stg_department_daily_metrics_store_id__store_id__ref_stg_dim_stores_.7881f2ce2c": {
+   "name": "relationships_stg_department_daily_metrics_store_id__store_id__ref_stg_dim_stores_",
+   "attached_node": "model.knot_shore_warehouse.stg_department_daily_metrics"
+  },
+  "test.knot_shore_warehouse.not_null_stg_department_daily_metrics_department_id.cd32c3530c": {
+   "name": "not_null_stg_department_daily_metrics_department_id",
+   "attached_node": "model.knot_shore_warehouse.stg_department_daily_metrics"
+  },
+  "test.knot_shore_warehouse.at_least_stg_department_daily_metrics_department_id__1.5f60a61ba1": {
+   "name": "at_least_stg_department_daily_metrics_department_id__1",
+   "attached_node": "model.knot_shore_warehouse.stg_department_daily_metrics"
+  },
+  "test.knot_shore_warehouse.not_null_stg_department_daily_metrics_net_sales.933e1157ad": {
+   "name": "not_null_stg_department_daily_metrics_net_sales",
+   "attached_node": "model.knot_shore_warehouse.stg_department_daily_metrics"
+  },
+  "test.knot_shore_warehouse.not_null_stg_department_daily_metrics_gross_margin_pct.499a0f1ed7": {
+   "name": "not_null_stg_department_daily_metrics_gross_margin_pct",
+   "attached_node": "model.knot_shore_warehouse.stg_department_daily_metrics"
+  },
+  "test.knot_shore_warehouse.not_null_stg_department_daily_metrics_source_row_count.67c6d6c67c": {
+   "name": "not_null_stg_department_daily_metrics_source_row_count",
+   "attached_node": "model.knot_shore_warehouse.stg_department_daily_metrics"
+  },
+  "test.knot_shore_warehouse.not_null_stg_department_daily_metrics_load_id.7ea74773f8": {
+   "name": "not_null_stg_department_daily_metrics_load_id",
+   "attached_node": "model.knot_shore_warehouse.stg_department_daily_metrics"
+  },
+  "test.knot_shore_warehouse.unique_combination_stg_department_daily_metrics_sales_date__store_id__department_id.44661f9249": {
+   "name": "unique_combination_stg_department_daily_metrics_sales_date__store_id__department_id",
+   "attached_node": "model.knot_shore_warehouse.stg_department_daily_metrics"
+  },
+  "test.knot_shore_warehouse.unique_stg_dim_stores_store_id.2f261a8d2e": {
+   "name": "unique_stg_dim_stores_store_id",
+   "attached_node": "model.knot_shore_warehouse.stg_dim_stores"
+  },
+  "test.knot_shore_warehouse.not_null_stg_dim_stores_store_id.fcee7185d8": {
+   "name": "not_null_stg_dim_stores_store_id",
+   "attached_node": "model.knot_shore_warehouse.stg_dim_stores"
+  },
+  "test.knot_shore_warehouse.not_null_stg_dim_stores_store_name.ca20fed7a4": {
+   "name": "not_null_stg_dim_stores_store_name",
+   "attached_node": "model.knot_shore_warehouse.stg_dim_stores"
+  },
+  "test.knot_shore_warehouse.not_null_stg_dim_stores_trade_area_profile.05a8f59fb3": {
+   "name": "not_null_stg_dim_stores_trade_area_profile",
+   "attached_node": "model.knot_shore_warehouse.stg_dim_stores"
+  },
+  "test.knot_shore_warehouse.not_null_stg_dim_stores_open_date.4547782137": {
+   "name": "not_null_stg_dim_stores_open_date",
+   "attached_node": "model.knot_shore_warehouse.stg_dim_stores"
+  },
+  "test.knot_shore_warehouse.not_null_stg_anomaly_flags_flag_date.5c829e2eb5": {
+   "name": "not_null_stg_anomaly_flags_flag_date",
+   "attached_node": "model.knot_shore_warehouse.stg_anomaly_flags"
+  },
+  "test.knot_shore_warehouse.not_null_stg_anomaly_flags_store_id.80e147aad3": {
+   "name": "not_null_stg_anomaly_flags_store_id",
+   "attached_node": "model.knot_shore_warehouse.stg_anomaly_flags"
+  },
+  "test.knot_shore_warehouse.relationships_stg_anomaly_flags_store_id__store_id__ref_stg_dim_stores_.e437c40973": {
+   "name": "relationships_stg_anomaly_flags_store_id__store_id__ref_stg_dim_stores_",
+   "attached_node": "model.knot_shore_warehouse.stg_anomaly_flags"
+  },
+  "test.knot_shore_warehouse.not_null_stg_anomaly_flags_rule_id.f22d62080d": {
+   "name": "not_null_stg_anomaly_flags_rule_id",
+   "attached_node": "model.knot_shore_warehouse.stg_anomaly_flags"
+  },
+  "test.knot_shore_warehouse.accepted_values_stg_anomaly_flags_rule_id__revenue_band__labor_pct_band__avg_ticket_band__transactions_band__yoy_comp__revenue_zscore_28d__department_coverage__gross_margin_band__department_reconciliation.d79b494410": {
+   "name": "accepted_values_stg_anomaly_flags_rule_id__revenue_band__labor_pct_band__avg_ticket_band__transactions_band__yoy_comp__revenue_zscore_28d__department_coverage__gross_margin_band__department_reconciliation",
+   "attached_node": "model.knot_shore_warehouse.stg_anomaly_flags"
+  },
+  "test.knot_shore_warehouse.not_null_stg_anomaly_flags_severity_level.64d6d1c8e9": {
+   "name": "not_null_stg_anomaly_flags_severity_level",
+   "attached_node": "model.knot_shore_warehouse.stg_anomaly_flags"
+  },
+  "test.knot_shore_warehouse.accepted_values_stg_anomaly_flags_severity_level__info__warning__critical.2240f68ff9": {
+   "name": "accepted_values_stg_anomaly_flags_severity_level__info__warning__critical",
+   "attached_node": "model.knot_shore_warehouse.stg_anomaly_flags"
+  },
+  "test.knot_shore_warehouse.not_null_stg_anomaly_flags_load_id.b5c6e97cd3": {
+   "name": "not_null_stg_anomaly_flags_load_id",
+   "attached_node": "model.knot_shore_warehouse.stg_anomaly_flags"
+  },
+  "test.knot_shore_warehouse.unique_combination_stg_anomaly_flags_flag_date__store_id__rule_id.30c5691322": {
+   "name": "unique_combination_stg_anomaly_flags_flag_date__store_id__rule_id",
+   "attached_node": "model.knot_shore_warehouse.stg_anomaly_flags"
+  },
+  "test.knot_shore_warehouse.unique_detection_rule_groups_rule_id.ac9b7fac3b": {
+   "name": "unique_detection_rule_groups_rule_id",
+   "attached_node": "seed.knot_shore_warehouse.detection_rule_groups"
+  },
+  "test.knot_shore_warehouse.not_null_detection_rule_groups_rule_id.a10c63a9a1": {
+   "name": "not_null_detection_rule_groups_rule_id",
+   "attached_node": "seed.knot_shore_warehouse.detection_rule_groups"
+  },
+  "test.knot_shore_warehouse.accepted_values_detection_rule_groups_rule_group__scored__unscored.8f7a4e664f": {
+   "name": "accepted_values_detection_rule_groups_rule_group__scored__unscored",
+   "attached_node": "seed.knot_shore_warehouse.detection_rule_groups"
+  },
+  "test.knot_shore_warehouse.unique_trade_area_profiles_trade_area_profile.a6fc63bf22": {
+   "name": "unique_trade_area_profiles_trade_area_profile",
+   "attached_node": "seed.knot_shore_warehouse.trade_area_profiles"
+  },
+  "test.knot_shore_warehouse.not_null_trade_area_profiles_trade_area_profile.1309132ab9": {
+   "name": "not_null_trade_area_profiles_trade_area_profile",
+   "attached_node": "seed.knot_shore_warehouse.trade_area_profiles"
+  },
+  "test.knot_shore_warehouse.unique_trade_area_profiles_display_order.717ca7a7ae": {
+   "name": "unique_trade_area_profiles_display_order",
+   "attached_node": "seed.knot_shore_warehouse.trade_area_profiles"
+  },
+  "test.knot_shore_warehouse.not_null_trade_area_profiles_display_order.3bcb876679": {
+   "name": "not_null_trade_area_profiles_display_order",
+   "attached_node": "seed.knot_shore_warehouse.trade_area_profiles"
+  }
+ }
+}

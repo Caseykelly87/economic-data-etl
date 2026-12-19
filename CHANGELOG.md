@@ -11,6 +11,13 @@ any number of them, and a chain id on every run. The canonical files are
 regenerated for the reference chain (re-baseline below).
 
 ### Added
+- `ops.dbt_builds` and `ops.dbt_test_results` (revision `0007`), and
+  `python -m src.dbt_results record`, which writes a warehouse build and
+  every test's result from dbt's `run_results.json` (and the model a
+  generic test is attached to from `manifest.json`), also for a build a
+  failing test stopped. It never records a build twice or a results file
+  older than `--not-before`, keeps test rows for 90 days, stores no dbt
+  message text, and exits 1 with the reason when it cannot record.
 - Each run records the chain its sim output was generated for
   (`ops.pipeline_runs.chain_id`, revision `0005`, read from the sim's
   `manifest.json`); `load-canonical` records `reference-8`. A load of
