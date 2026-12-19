@@ -595,7 +595,7 @@ so the role needs `CREATEDB`; `--dist loadfile` keeps each file on one
 worker, which keeps the two dbt build tests from sharing
 `warehouse/target` at the same time. `ETL_FULL_DAILY_TEST=1` adds the test that
 loads all 731 days one at a time (about 60 seconds); CI leaves it out and runs the shorter daily-load test that
-covers both detection look-backs. Docs-only changes do not trigger CI. See [__TESTING_NOTES.md](__TESTING_NOTES.md) for how the suite is
+covers both detection look-backs. A pull request that changes only Markdown or `docs/` skips the three jobs, and its `gate` check passes. See [__TESTING_NOTES.md](__TESTING_NOTES.md) for how the suite is
 organised.
 
 ## How this was built

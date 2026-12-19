@@ -53,3 +53,9 @@ cd warehouse && DATABASE_URL=postgresql://... python run_dbt.py build
 
 Open a pull request against `main` using the template. CI must pass
 before it is merged.
+
+Every pull request runs the Tests workflow. Its `changes` job lists the
+files the pull request changes, and the test, warehouse and Windows jobs
+are skipped when all of them are Markdown or under `docs/`. The `gate`
+job always runs and fails when a job it waits on failed or was
+cancelled; it is the one check to require on `main`.

@@ -72,6 +72,12 @@ regenerated for the reference chain (re-baseline below).
   `pip-audit` fails the build on any advisory not in
   `.github/pip-audit-allowlist.txt`, and the coverage gate covers
   `scripts/` as well as `src/`.
+- CI starts on every pull request. A `changes` job lists the changed
+  files with `git diff`, the three test jobs run unless all of them are
+  Markdown or under `docs/`, and a `gate` job always runs and fails when
+  a job it waits on failed or was cancelled. `gate` is the one check to
+  require on `main`. Before, a pull request that changed only Markdown
+  started no workflow, so a required check never reported.
 
 ### Removed
 - `scripts/download_food_atlas.py`, a one-off download nothing read, and
