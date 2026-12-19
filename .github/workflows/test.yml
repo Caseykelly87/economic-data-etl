@@ -1,5 +1,10 @@
 name: Tests
 
+# Every pull request starts this workflow, so the gate job below always
+# reports. The changes job lists the files the pull request changes, and
+# the test, warehouse and Windows jobs run only when one of them is
+# outside Markdown and docs/. A push runs them unless it changed only
+# those files.
 on:
   push:
     branches: [main, dev]
@@ -8,9 +13,6 @@ on:
       - "docs/**"
   pull_request:
     branches: [main, dev]
-    paths-ignore:
-      - "**.md"
-      - "docs/**"
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -21,7 +23,46 @@ permissions:
   contents: read
 
 jobs:
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      code: ${{ steps.diff.outputs.code }}
+    steps:
+      # The pull request's merge commit and its first parent, the tip of
+      # the base branch, so the diff is what merging would change.
+      - name: Check out the merge commit and the base
+        if: github.event_name == 'pull_request'
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: List the changed files
+        id: diff
+        shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          if [ "$EVENT" != pull_request ]; then
+            echo "A $EVENT run checks everything its trigger lets through."
+            echo "code=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          changed=$(git diff --name-only HEAD^1 HEAD)
+          echo "$changed"
+          code=false
+          while IFS= read -r path; do
+            case "$path" in
+              "" | *.md | docs/*) ;;
+              *) code=true ;;
+            esac
+          done <<< "$changed"
+          echo "code=$code" | tee -a "$GITHUB_OUTPUT"
+
   test:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -97,6 +138,8 @@ jobs:
           pip-audit --strict -r requirements-warehouse.txt $ignores
 
   warehouse:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -186,6 +229,8 @@ jobs:
   # themselves when TEST_DATABASE_URL is unset, and everything else
   # (path handling, line endings, log parsing) runs.
   test-windows:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: windows-latest
     steps:
       - name: Check out code
@@ -210,3 +255,23 @@ jobs:
 
       - name: Run pytest (without a database)
         run: python -m pytest -q -rs
+
+  # The one check to require on main. It always runs, passes when every
+  # job it needs passed or was skipped because its files did not change,
+  # and fails when any of them failed or was cancelled.
+  gate:
+    if: always()
+    needs: [changes, test, warehouse, test-windows]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Fail if a job failed or was cancelled
+        shell: bash
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          echo "$RESULTS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
+          if echo "$RESULTS" | jq -e 'any(.[]; .result == "failure" or .result == "cancelled")' > /dev/null; then
+            echo "::error::A job this gate needs failed or was cancelled."
+            exit 1
+          fi
