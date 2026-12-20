@@ -47,6 +47,8 @@ regenerated for the reference chain (re-baseline below).
   address.
 
 ### Changed
+- README: the portal link points at https://knotshore.caseykelly.dev, the
+  portal's public address.
 - Trade area profiles are data: the rules file declares the profiles it
   has bands for, there is no fixed list of profiles, and staging requires only that every store has a profile. A store
   whose profile has no band stops detection with an error naming the
