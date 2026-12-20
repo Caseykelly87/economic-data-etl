@@ -368,36 +368,45 @@ def test_parse_bls_missing_value_dash_becomes_nan():
 
 # ==========================================================
 # Fact Table Combiner Tests
-# Function under test: transform.combine_fact_tables(fred_frames, bls_frame)
+# Function under test: transform.combine_fact_tables(frames, extra_frames)
 # ==========================================================
 
 def test_combine_fact_tables_combines_both_sources(raw_fred_json, raw_bls_json):
     fred_df = transform.parse_fred_observations(raw_fred_json, "UNRATE", "UNRATE")
     bls_df  = transform.parse_bls_batch(raw_bls_json, BLS_SERIES_MAP)
-    result  = transform.combine_fact_tables([fred_df], bls_df)
+    result  = transform.combine_fact_tables([fred_df, bls_df])
     assert set(result["source"].unique()) == {"FRED", "BLS"}
 
 
 def test_combine_fact_tables_row_count(raw_fred_json, raw_bls_json):
     fred_df = transform.parse_fred_observations(raw_fred_json, "UNRATE", "UNRATE")
     bls_df  = transform.parse_bls_batch(raw_bls_json, BLS_SERIES_MAP)
-    result  = transform.combine_fact_tables([fred_df], bls_df)
+    result  = transform.combine_fact_tables([fred_df, bls_df])
     assert len(result) == len(fred_df) + len(bls_df)
 
 
 def test_combine_fact_tables_sorted_by_date(raw_fred_json, raw_bls_json):
     fred_df = transform.parse_fred_observations(raw_fred_json, "UNRATE", "UNRATE")
     bls_df  = transform.parse_bls_batch(raw_bls_json, BLS_SERIES_MAP)
-    result  = transform.combine_fact_tables([fred_df], bls_df)
+    result  = transform.combine_fact_tables([fred_df, bls_df])
     dates   = result["date"].tolist()
     assert dates == sorted(dates)
+
+
+def test_combine_fact_tables_takes_frames_from_any_source_by_name(raw_fred_json, raw_bls_json):
+    """The pipeline passes one list holding every source's frames, so the
+    parameters are named for what they hold, not for FRED and BLS."""
+    fred_df = transform.parse_fred_observations(raw_fred_json, "UNRATE", "UNRATE")
+    bls_df  = transform.parse_bls_batch(raw_bls_json, BLS_SERIES_MAP)
+    result  = transform.combine_fact_tables(frames=[bls_df, fred_df, None], extra_frames=None)
+    assert len(result) == len(fred_df) + len(bls_df)
 
 
 def test_combine_fact_tables_accepts_multiple_fred_frames(raw_fred_json):
     fred_df1 = transform.parse_fred_observations(raw_fred_json, "UNRATE",   "UNRATE")
     fred_df2 = transform.parse_fred_observations(raw_fred_json, "FEDFUNDS", "MONEY_COST")
     empty_bls = pd.DataFrame(columns=["series_id", "series_name", "date", "value", "source"])
-    result = transform.combine_fact_tables([fred_df1, fred_df2], empty_bls)
+    result = transform.combine_fact_tables([fred_df1, fred_df2, empty_bls])
     assert len(result) == len(fred_df1) + len(fred_df2)
 
 
@@ -420,7 +429,7 @@ def test_combine_fact_tables_with_extra_frames(raw_fred_json, raw_bls_json):
     fred_df  = transform.parse_fred_observations(raw_fred_json, "UNRATE", "UNRATE")
     bls_df   = transform.parse_bls_batch(raw_bls_json, BLS_SERIES_MAP)
     extra_df = transform.parse_ers_csv(_ERS_RAW, ERS_CATEGORY_MAP_TEST, 2024)
-    result   = transform.combine_fact_tables([fred_df], bls_df, extra_frames=[extra_df])
+    result   = transform.combine_fact_tables([fred_df, bls_df], extra_frames=[extra_df])
     assert len(result) == len(fred_df) + len(bls_df) + len(extra_df)
     assert "ERS" in result["source"].values
 
@@ -535,5 +544,5 @@ def test_parse_bls_with_only_non_monthly_periods_is_an_empty_typed_frame():
 def test_empty_frames_combine_with_real_ones(raw_fred_json):
     real = transform.parse_fred_observations(raw_fred_json, "UNRATE", "UNRATE")
     empty = transform.parse_fred_observations({"observations": []}, "GDPC1", "GDP_REAL")
-    combined = transform.combine_fact_tables([real, empty], None)
+    combined = transform.combine_fact_tables([real, empty])
     assert len(combined) == len(real)

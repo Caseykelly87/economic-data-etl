@@ -150,20 +150,19 @@ def build_dim_series(
 
 
 def combine_fact_tables(
-    fred_frames: list,
-    bls_frame: pd.DataFrame | None,
+    frames: list,
     extra_frames: list | None = None,
 ) -> pd.DataFrame:
     """
-    Merge all per-series FRED DataFrames with the BLS batch DataFrame and any
-    additional source DataFrames (e.g. ERS forecasts).
+    Merge the per-source DataFrames (FRED per series, the BLS batch, ERS
+    forecasts) into one fact table.
 
     Parameters
     ----------
-    fred_frames  : list of DataFrames, one per FRED series (output of parse_fred_observations)
-    bls_frame    : single DataFrame for all BLS series (output of parse_bls_batch),
-                   or None when BLS was not fetched
-    extra_frames : optional list of additional source DataFrames (e.g. ERS)
+    frames       : list of DataFrames from any source (output of
+                   parse_fred_observations, parse_bls_batch or parse_ers_csv);
+                   a None or empty entry is left out
+    extra_frames : optional second list, treated the same way
 
     Returns
     -------
@@ -172,7 +171,7 @@ def combine_fact_tables(
     """
     columns = ["series_id", "series_name", "date", "value", "source"]
     all_frames = [
-        f for f in fred_frames + [bls_frame] + (extra_frames or [])
+        f for f in list(frames) + (extra_frames or [])
         if f is not None and not f.empty
     ]
     if not all_frames:

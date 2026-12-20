@@ -207,7 +207,7 @@ def run_pipeline(allow_empty: set[str] | frozenset[str] = frozenset()) -> None:
         _fail("extract", RuntimeError("every source failed; nothing to load"))
 
     try:
-        fact_df = combine_fact_tables(frames, None)
+        fact_df = combine_fact_tables(frames)
         dim_df = build_dim_series(
             FRED_SERIES, BLS_SERIES, ers_series=ERS_SERIES, frequencies=SERIES_FREQUENCY,
         )
