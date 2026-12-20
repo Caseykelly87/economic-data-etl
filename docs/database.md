@@ -28,6 +28,8 @@ Revision `0006` adds `raw.dim_series.frequency` (`monthly`, `quarterly`
 or `annual`), which the macro pipeline fills for every configured series.
 Revision `0007` adds `ops.dbt_builds` and `ops.dbt_test_results`
 ([dbt build results](#dbt-build-results)).
+Revision `0008` adds the `triage` schema
+([Exception triage](#exception-triage)).
 
 `ops.pipeline_runs`, one row per command run:
 
@@ -143,6 +145,141 @@ python -m src.dbt_results record --results warehouse/target/run_results.json \
   reason: no results file, one that cannot be read or is not dbt's, one
   from an earlier build, tables not migrated yet, or a database error
   (logged as its class and SQLSTATE only). Exit 2 for a usage error.
+
+## Exception triage
+
+Revision `0008`. Signed-in users of the portal record, per workspace,
+what they did about the flags in `marts.exception_list`: an
+acknowledgement, a status and notes. Every change leaves an audit row.
+Nothing in the pipeline reads these tables.
+
+### Tables
+
+| Table | Holds | Rules |
+|---|---|---|
+| `triage.workspaces` | `workspace_id` (uuid), `kind` (`main` or `demo`), `created_by`, `created_at`, `expires_at` | One `main` workspace, made by the migration, with no expiry; every `demo` workspace expires |
+| `triage.members` | `workspace_id`, `user_id`, `role` (`viewer` or `analyst`), `added_at` | Primary key (`workspace_id`, `user_id`); `user_id` is the sign-in provider's user id |
+| `triage.exception_triage` | the flag's key (`workspace_id`, `flag_date`, `store_id`, `rule_id`), `status`, `acknowledged_by`, `acknowledged_at`, `updated_by`, `updated_at`, `version` | Status `open`, `investigating`, `resolved` or `not_an_issue` |
+| `triage.exception_notes` | `note_id`, the flag's key, `author_id`, `body` (1 to 1,000 characters), `created_at` | Belongs to a triage row; never changed |
+| `triage.audit_log` | `audit_id`, `workspace_id`, `occurred_at`, `actor_id`, `action`, the flag's key, `old_value` and `new_value` (jsonb), `request_id` | Written only by triggers; never changed |
+
+- A flag with no triage row is open. The key matches the mart's primary
+  key (`date`, `store_id`, `rule_id`), with no foreign key: dbt rebuilds
+  the mart by date (delete and insert), and a foreign key would block or
+  erase triage rows on every rebuild. A new triage row must name a flag
+  the mart holds at that moment (SQLSTATE `KS003` otherwise).
+- `SELECT * FROM triage.orphaned_triage()` lists triage rows whose flag
+  the mart no longer holds (a rule changed or a date was reloaded). They
+  are kept. It is a function, not a view: on an empty database this
+  migration runs before dbt creates the mart, and dbt's table swap on a
+  full refresh would drop a view that depends on it.
+- Triggers, not the caller, set `updated_by`, `updated_at`,
+  `acknowledged_at`, `author_id` and `created_at`, and add 1 to
+  `version` on every update that changes the status or the
+  acknowledgement. An update that changes neither (the same status
+  again, or a second acknowledgement) is skipped: it reports no row
+  changed, leaves the row as it was, version and writer included, and
+  writes no audit row. An update that names the
+  version it read (`... WHERE version = :seen`) changes nothing when
+  someone else wrote first. The first acknowledgement stays; an acknowledgement can only
+  name the signed-in user.
+- Audit actions: `created`, `acknowledged`, `status_changed`,
+  `note_added`. `actor_id` is the signed-in user (`db:<role>` for a
+  maintenance write made with no user set); `request_id` is the
+  transaction's `app.request_id` when it is a plain token, otherwise
+  null. An update or delete of an audit row raises an error, also for
+  the owner; rows go only when their workspace is deleted.
+
+### Who may do what
+
+The API connects for triage as `ks_app`, which owns nothing in the
+schema and has no `BYPASSRLS`, and names the user for one transaction:
+
+```sql
+SELECT set_config('app.user_id', :user_id, true),
+       set_config('app.request_id', :request_id, true);
+```
+
+`true` keeps both settings inside the transaction, so a pooled
+connection never carries one user into the next request. With no user
+set, every policy denies. Row-level security then allows:
+
+| Table | Viewer | Analyst |
+|---|---|---|
+| `workspaces` | read own workspaces | read own workspaces |
+| `members` | read own rows | read own rows |
+| `exception_triage` | read | read, insert, update |
+| `exception_notes` | read | read, insert |
+| `audit_log` | read | read |
+
+Every policy also requires a role in the row's workspace, and a demo
+workspace past its expiry counts as no workspace. `ks_app` has column
+grants only: insert of the key, `status` and `acknowledged_by` on
+`exception_triage` and update of `status` and `acknowledged_by`; insert
+of the key and `body` on `exception_notes`. It has no delete anywhere and
+no write to `workspaces`, `members` or `audit_log`. It reads the mart
+through membership of `ks_reader`. The owner's default read grants do
+not cover `triage`, so `ks_reader` and `ks_export` cannot read it.
+
+`ks_app` is created by the owner with SQL, not on the Neon console's
+Roles page: a role made there joins `neon_superuser`, which can read and
+write every table. Neon takes only a plaintext password, so psql's
+`\password` does not work there; set it with
+`ALTER ROLE ks_app PASSWORD '<password>';`. The migration grants to
+`ks_app` only when the role exists. For a role created after the
+migration, run once as the owner:
+
+```sql
+SELECT triage.grant_app_role();
+```
+
+`grant_app_role()`, and so the migration, refuses with `KS005` and
+grants nothing when `ks_app` is, or can act as, a superuser or a role
+with `BYPASSRLS`, or owns, or can act as the owner of, the triage schema
+or anything in it. The API makes the same check before it serves
+triage.
+
+### Demo workspaces
+
+`SELECT triage.start_demo('analyst')`, run as the signed-in user, is the
+only way into a demo. It makes a workspace that expires 24 hours later,
+adds the user as its analyst, and seeds up to five recent flags with
+example statuses and two notes. Called again by the same user while the
+demo is live, it returns the same workspace.
+
+| Limit | Value | When reached |
+|---|---|---|
+| Live demo workspaces | 50 | `start_demo` raises `KS002` |
+| Triage rows per demo | 300 | the insert raises `KS001` |
+| Notes per demo | 100 | the insert raises `KS001` |
+| Audit rows per demo | 500 | the write that would add one raises `KS001` |
+
+`start_demo` also raises `KS004` for a user who already belongs to a
+workspace, `42501` with no user set and `22023` for any mode but
+`analyst`. The main workspace has no limits.
+
+`SELECT triage.demo_seats_left()` returns how many more demos can start
+(0 to 50) and needs no user, so the portal can say the demo is full
+before it creates a sign-in account.
+
+`SELECT * FROM triage.purge_expired_demos()`, run as the owner, deletes
+every demo workspace past its expiry (its members, triage rows, notes
+and audit rows go with it) and returns the user ids that no longer
+belong to any workspace, for deletion at the sign-in provider. It takes
+the same lock as `start_demo`, so a user starting a demo while the purge
+runs waits for it and is not returned. The daily job deletes only
+accounts the demo sign-up made; anyone else is left in place.
+
+### Error codes
+
+| SQLSTATE | Meaning |
+|---|---|
+| `42501` | Not allowed: a policy, a missing grant, or a write to the audit log or a note |
+| `KS001` | A demo workspace is at a limit |
+| `KS002` | All 50 demo workspaces are in use |
+| `KS003` | The mart holds no such flag |
+| `KS004` | The user already belongs to a workspace |
+| `KS005` | `ks_app` could step around row-level security; no grants made |
 
 ## How a load behaves
 

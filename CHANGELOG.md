@@ -11,6 +11,17 @@ any number of them, and a chain id on every run. The canonical files are
 regenerated for the reference chain (re-baseline below).
 
 ### Added
+- The `triage` schema (revision `0008`) for exception triage: workspaces,
+  members (viewer or analyst), a status, acknowledgement and notes per
+  flag of `marts.exception_list`, and an audit log written by triggers.
+  Row-level security limits the API's `ks_app` role to the signed-in
+  user's workspaces; `triage.start_demo` gives a visitor a 24 hour analyst
+  sandbox (at most 50 live, each capped), `triage.demo_seats_left` says
+  how many more can start, `triage.purge_expired_demos` deletes expired
+  ones under the same lock, and `triage.orphaned_triage` lists triage
+  rows whose flag the mart no longer holds. An update that changes
+  nothing is skipped. Grants to `ks_app` are made only when the role
+  exists, and refused when it could step around row-level security.
 - `ops.dbt_builds` and `ops.dbt_test_results` (revision `0007`), and
   `python -m src.dbt_results record`, which writes a warehouse build and
   every test's result from dbt's `run_results.json` (and the model a
