@@ -74,6 +74,42 @@ def test_get_storage_path_format(temp_dirs):
     datetime.strptime(date_str, "%Y_%m_%d")  # raises ValueError if format is wrong
 
 
+def test_snapshot_name_uses_the_chicago_date(temp_dirs, new_year_0300_utc):
+    """The macro side dates its files as the grocery side dates its loads:
+    in America/Chicago, whatever the runner's local clock is."""
+    path = extract.get_storage_path("FRED", "UNRATE")
+    assert path.name == "FRED_UNRATE_2025_12_31.json"
+
+
+@pytest.mark.parametrize("source", ["FRED", "BLS", "ERS"])
+def test_metadata_time_is_the_chicago_time_with_its_offset(
+    source, temp_dirs, new_year_0300_utc, mock_fred_response, mock_bls_response, monkeypatch,
+):
+    _, metadata_dir = temp_dirs
+    monkeypatch.setattr(extract, "FRED_API_KEY", "fake_key")
+    monkeypatch.setattr(extract, "BLS_API_KEY", "fake_key")
+    monkeypatch.setattr(extract, "get_dynamic_ers_url", lambda: "https://fake.url/test.csv")
+    answer = MagicMock()
+    answer.return_value.json.return_value = (
+        mock_fred_response if source == "FRED" else mock_bls_response
+    )
+    answer.return_value.text = "Category,Year,Forecast_Midpoint\nAll food,2024,2.1\n"
+    monkeypatch.setattr("requests.get", answer)
+    monkeypatch.setattr("requests.post", answer)
+
+    if source == "FRED":
+        extract.fetch_fred_data("TEST_SERIES")
+    elif source == "BLS":
+        extract.fetch_bls_data({"TEST": "TEST123"}, 2024, 2024)
+    else:
+        extract.fetch_ers_price_outlook()
+
+    files = sorted(metadata_dir.glob(f"{source}_*_metadata.json"))
+    assert len(files) == 1
+    stamp = json.loads(files[0].read_text(encoding="utf-8"))["last_updated"]
+    assert stamp == "2025-12-31T21:00:00-06:00"
+
+
 # ==========================================================
 # Retry Decorator Tests
 # ==========================================================

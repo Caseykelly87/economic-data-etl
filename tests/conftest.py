@@ -24,6 +24,27 @@ def temp_dirs(tmp_path, monkeypatch):
 
 
 @pytest.fixture
+def new_year_0300_utc(monkeypatch):
+    """Freeze the clock at 03:00 UTC on 1 January 2026, which is 21:00 on
+    31 December 2025 in America/Chicago. A call without a time zone gets
+    the UTC wall time, as on a runner whose local clock is UTC."""
+    import sys
+    from datetime import datetime, timezone
+
+    instant = datetime(2026, 1, 1, 3, 0, tzinfo=timezone.utc)
+
+    class FrozenDatetime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return instant.astimezone(tz) if tz else instant.replace(tzinfo=None)
+
+    for name, module in list(sys.modules.items()):
+        if name.startswith("src.") and getattr(module, "datetime", None) is datetime:
+            monkeypatch.setattr(module, "datetime", FrozenDatetime)
+    return instant
+
+
+@pytest.fixture
 def mock_fred_response():
     """Minimal valid FRED API response."""
     return {

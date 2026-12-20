@@ -6,7 +6,6 @@ import logging
 import random
 import re
 import time
-from datetime import datetime
 from io import StringIO
 
 import requests
@@ -17,6 +16,7 @@ import requests
 # to ship and its log surface is mature; observability.py's structlog
 # stdlib bridge renders these stdlib calls through the same pipeline.
 from src.atomic_io import write_text_atomic
+from src.business_time import business_now
 from src.config import (
     BLS_API_KEY,
     DATA_METADATA_DIR,
@@ -96,8 +96,8 @@ def save_metadata(source: str, identifier: str, metadata: dict):
 
 
 def get_storage_path(source, identifier):
-    """Daily snapshot naming convention."""
-    datestamp = datetime.now().strftime("%Y_%m_%d")
+    """Daily snapshot naming convention; the day is the America/Chicago date."""
+    datestamp = business_now().strftime("%Y_%m_%d")
     filename = f"{source}_{identifier}_{datestamp}.json"
     return DATA_RAW_DIR / filename
 
@@ -245,7 +245,7 @@ def fetch_fred_data(series_id, observation_start=None):
 
     save_metadata("FRED", series_id, {
         "last_hash": new_hash,
-        "last_updated": datetime.now().isoformat()
+        "last_updated": business_now().isoformat()
     })
 
     logging.info(
@@ -310,7 +310,7 @@ def fetch_bls_data(series_dict, start_year, end_year):
 
     save_metadata("BLS", identifier, {
         "last_hash": new_hash,
-        "last_updated": datetime.now().isoformat()
+        "last_updated": business_now().isoformat()
     })
 
     logging.info(
@@ -442,7 +442,7 @@ def fetch_ers_price_outlook():
 
     save_metadata("ERS", identifier, {
         "last_hash": new_hash,
-        "last_updated": datetime.now().isoformat(),
+        "last_updated": business_now().isoformat(),
     })
 
     logging.info(

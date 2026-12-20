@@ -105,6 +105,12 @@ def test_all_sources_load_and_the_run_exits_cleanly(pipeline):
     assert summary == len(FRED_SERIES) + len(BLS_SERIES) + len(ERS_SERIES)
 
 
+def test_bls_end_year_is_the_chicago_year(pipeline, new_year_0300_utc):
+    """At 03:00 UTC on 1 January it is still last year in Chicago."""
+    main.run_pipeline()
+    pipeline["bls"].assert_called_once_with(BLS_SERIES, BLS_START_YEAR, 2025)
+
+
 def test_bls_is_asked_for_the_configured_year_range(pipeline):
     main.run_pipeline()
     pipeline["bls"].assert_called_once_with(

@@ -1,12 +1,12 @@
 import argparse
 import logging
 import sys
-from datetime import datetime
 from typing import NamedTuple
 
 import pandas as pd
 from sqlalchemy import create_engine
 
+from src.business_time import business_now
 from src.config import (
     BLS_SERIES,
     BLS_START_YEAR,
@@ -116,7 +116,7 @@ def extract_and_transform(fred_watermarks: dict[str, str]) -> Extraction:
             _log_source_failure("FRED", f"{name} ({series_id})", e)
 
     try:
-        bls_data = fetch_bls_data(BLS_SERIES, BLS_START_YEAR, datetime.now().year)
+        bls_data = fetch_bls_data(BLS_SERIES, BLS_START_YEAR, business_now().year)
         frames.append(parse_bls_batch(bls_data, BLS_SERIES))
         missing = set(missing_bls_series(bls_data, list(BLS_SERIES.values())))
         for name, series_id in BLS_SERIES.items():
