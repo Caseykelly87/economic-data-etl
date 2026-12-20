@@ -55,6 +55,19 @@ CONTRACT: dict[str, list[tuple[str, str, bool]]] = {
         ("macro_status", T, True), ("detail", T, True), ("trigger", T, True),
         ("chain_id", T, True),
     ],
+    "ops.dbt_builds": [
+        ("build_id", B, False), ("invocation_id", "uuid", False), ("load_id", B, True),
+        ("started_at", "timestamp with time zone", False),
+        ("finished_at", "timestamp with time zone", False), ("status", T, False),
+        ("tests_pass", INT, False), ("tests_warn", INT, False), ("tests_fail", INT, False),
+        ("tests_error", INT, False), ("tests_skipped", INT, False), ("models_ok", INT, False),
+        ("models_error", INT, False), ("models_skipped", INT, False), ("dbt_version", T, False),
+        ("recorded_at", "timestamp with time zone", False),
+    ],
+    "ops.dbt_test_results": [
+        ("build_id", B, False), ("test_id", T, False), ("test_name", T, False),
+        ("model", T, True), ("status", T, False), ("failures", INT, True), ("seconds", F, False),
+    ],
     "raw.fact_economic_observations": [
         ("series_id", T, False), ("series_name", T, False), ("date", T, False),
         ("value", F, True), ("source", T, False),
@@ -190,6 +203,21 @@ def test_chain_columns_come_and_go_with_their_revision(engine):
         assert [c[0] for c in _columns(conn, "ops.pipeline_runs")][-1] == "trigger"
         assert conn.execute(text("SELECT count(*) FROM grocery.dim_stores")).scalar_one() == 1
     upgrade_database(url)
+
+
+def test_dbt_result_tables_come_and_go_with_their_revision(engine):
+    """Rolling back one revision drops only the two dbt tables; the run
+    log they point at stays."""
+    url = engine.url.render_as_string(hide_password=False)
+    upgrade_database(url)
+    downgrade_database(url, "0006")
+    with engine.connect() as conn:
+        assert _columns(conn, "ops.dbt_builds") == []
+        assert _columns(conn, "ops.dbt_test_results") == []
+        assert _columns(conn, "ops.pipeline_runs") == CONTRACT["ops.pipeline_runs"]
+    upgrade_database(url)
+    with engine.connect() as conn:
+        assert _columns(conn, "ops.dbt_builds") == CONTRACT["ops.dbt_builds"]
 
 
 def test_a_store_cannot_close_before_it_opens(engine):

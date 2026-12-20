@@ -1,0 +1,1901 @@
+{
+ "metadata": {
+  "dbt_schema_version": "https://schemas.getdbt.com/dbt/run-results/v6.json",
+  "dbt_version": "1.12.7",
+  "generated_at": "2026-12-19T15:27:24.377209Z",
+  "invocation_id": "ce76523f-451d-4e99-9594-ffeafe59da49",
+  "invocation_started_at": "2026-12-19T15:27:21.496011Z",
+  "env": {}
+ },
+ "results": [
+  {
+   "status": "success",
+   "timing": [
+    {
+     "name": "compile",
+     "started_at": "2026-12-19T15:27:22.217136Z",
+     "completed_at": "2026-12-19T15:27:22.228450Z"
+    },
+    {
+     "name": "execute",
+     "started_at": "2026-12-19T15:27:22.229061Z",
+     "completed_at": "2026-12-19T15:27:22.230866Z"
+    }
+   ],
+   "execution_time": 0.01373,
+   "message": "knot_shore_warehouse.on-run-start.0 passed",
+   "failures": 0,
+   "unique_id": "operation.knot_shore_warehouse.knot_shore_warehouse-on-run-start-0"
+  },
+  {
+   "status": "success",
+   "timing": [
+    {
+     "name": "compile",
+     "started_at": "2026-12-19T15:27:22.250500Z",
+     "completed_at": "2026-12-19T15:27:22.276853Z"
+    },
+    {
+     "name": "execute",
+     "started_at": "2026-12-19T15:27:22.282828Z",
+     "completed_at": "2026-12-19T15:27:22.376031Z"
+    }
+   ],
+   "execution_time": 0.1376786231994629,
+   "message": "CREATE VIEW",
+   "failures": null,
+   "unique_id": "model.knot_shore_warehouse.stg_department_daily_metrics"
+  },
+  {
+   "status": "success",
+   "timing": [
+    {
+     "name": "compile",
+     "started_at": "2026-12-19T15:27:22.248453Z",
+     "completed_at": "2026-12-19T15:27:22.289286Z"
+    },
+    {
+     "name": "execute",
+     "started_at": "2026-12-19T15:27:22.290670Z",
+     "completed_at": "2026-12-19T15:27:22.381804Z"
+    }
+   ],
+   "execution_time": 0.14260220527648926,
+   "message": "CREATE VIEW",
+   "failures": null,
+   "unique_id": "model.knot_shore_warehouse.stg_dim_stores"
+  },
+  {
+   "status": "success",
+   "timing": [
+    {
+     "name": "compile",
+     "started_at": "2026-12-19T15:27:22.243556Z",
+     "completed_at": "2026-12-19T15:27:22.252764Z"
+    },
+    {
+     "name": "execute",
+     "started_at": "2026-12-19T15:27:22.253335Z",
+     "completed_at": "2026-12-19T15:27:22.379174Z"
+    }
+   ],
+   "execution_time": 0.14785051345825195,
+   "message": "CREATE VIEW",
+   "failures": null,
+   "unique_id": "model.knot_shore_warehouse.stg_anomaly_flags"
+  },
+  {
+   "status": "success",
+   "timing": [
+    {
+     "name": "compile",
+     "started_at": "2026-12-19T15:27:22.246565Z",
+     "completed_at": "2026-12-19T15:27:22.290061Z"
+    },
+    {
+     "name": "execute",
+     "started_at": "2026-12-19T15:27:22.293113Z",
+     "completed_at": "2026-12-19T15:27:22.389183Z"
+    }
+   ],
+   "execution_time": 0.15209412574768066,
+   "message": "CREATE VIEW",
+   "failures": null,
+   "unique_id": "model.knot_shore_warehouse.stg_store_daily_metrics"
+  },
+  {
+   "status": "pass",
+   "timing": [
+    {
+     "name": "compile",
+     "started_at": "2026-12-19T15:27:22.421207Z",
+     "completed_at": "2026-12-19T15:27:22.432136Z"
+    },
+    {
+     "name": "execute",
+     "started_at": "2026-12-19T15:27:22.441449Z",
+     "completed_at": "2026-12-19T15:27:22.493005Z"
+    }
+   ],
+   "execution_time": 0.0874941349029541,
+   "message": null,
+   "failures": 0,
+   "unique_id": "test.knot_shore_warehouse.assert_comparison_periods_follow_the_rule"
+  },
+  {
+   "status": "pass",
+   "timing": [
+    {
+     "name": "compile",
+     "started_at": "2026-12-19T15:27:22.432658Z",
+     "completed_at": "2026-12-19T15:27:22.457484Z"
+    },
+    {
+     "name": "execute",
+     "started_at": "2026-12-19T15:27:22.458720Z",
+     "completed_at": "2026-12-19T15:27:22.495574Z"
+    }
+   ],
+   "execution_time": 0.08176445960998535,
+   "message": null,
+   "failures": 0,
+   "unique_id": "test.knot_shore_warehouse.at_least_stg_department_daily_metrics_department_id__1.5f60a61ba1"
+  },
+  {
+   "status": "success",
+   "timing": [
+    {
+     "name": "compile",
+     "started_at": "2026-12-19T15:27:22.420757Z",
+     "completed_at": "2026-12-19T15:27:22.420762Z"
+    },
+    {
+     "name": "execute",
+     "started_at": "2026-12-19T15:27:22.428316Z",
+     "completed_at": "2026-12-19T15:27:22.517366Z"
+    }
+   ],
+   "execution_time": 0.11475181579589844,
+   "message": "INSERT 3",
+   "failures": null,
+   "unique_id": "seed.knot_shore_warehouse.trade_area_profiles"
+  },
+  {
+   "status": "success",
+   "timing": [
+    {
+     "name": "compile",
+     "started_at": "2026-12-19T15:27:22.397841Z",
+     "completed_at": "2026-12-19T15:27:22.397844Z"
+    },
+    {
+     "name": "execute",
+     "started_at": "2026-12-19T15:27:22.398275Z",
+     "completed_at": "2026-12-19T15:27:22.518933Z"
+    }
+   ],
+   "execution_time": 0.12799620628356934,
+   "message": "INSERT 9",
+   "failures": null,
+   "unique_id": "seed.knot_shore_warehouse.detection_rule_groups"
+  },
+  {
+   "status": "pass",
+   "timing": [
+    {
+     "name": "compile",
+     "started_at": "2026-12-19T15:27:22.509418Z",
+     "completed_at": "2026-12-19T15:27:22.526961Z"
+    },
+    {
+     "name": "execute",
+     "started_at": "2026-12-19T15:27:22.529260Z",
+     "completed_at": "2026-12-19T15:27:22.561018Z"
+    }
+   ],
+   "execution_time": 0.05835151672363281,
+   "message": null,
+   "failures": 0,
+   "unique_id": "test.knot_shore_warehouse.not_null_stg_department_daily_metrics_department_id.cd32c3530c"
+  },
+  {
+   "status": "pass",
+   "timing": [
+    {
+     "name": "compile",
+     "started_at": "2026-12-19T15:27:22.535974Z",
+     "completed_at": "2026-12-19T15:27:22.552344Z"
+    },
+    {
+     "name": "execute",
+     "started_at": "2026-12-19T15:27:22.554002Z",
+     "completed_at": "2026-12-19T15:27:22.574341Z"
+    }
+   ],
+   "execution_time": 0.04582619667053223,
+   "message": null,
+   "failures": 0,
+   "unique_id": "test.knot_shore_warehouse.not_null_stg_department_daily_metrics_load_id.7ea74773f8"
+  },
+  {
+   "status": "pass",
+   "timing": [
+    {
+     "name": "compile",
+     "started_at": "2026-12-19T15:27:22.519407Z",
+     "completed_at": "2026-12-19T15:27:22.528198Z"
+    },
+    {
+     "name": "execute",
+     "started_at": "2026-12-19T15:27:22.531505Z",
+     "completed_at": "2026-12-19T15:27:22.578789Z"
+    }
+   ],
+   "execution_time": 0.07275986671447754,
+   "message": null,
+   "failures": 0,
+   "unique_id": "test.knot_shore_warehouse.not_null_stg_department_daily_metrics_gross_margin_pct.499a0f1ed7"
+  },
+  {
+   "status": "pass",
+   "timing": [
+    {
+     "name": "compile",
+     "started_at": "2026-12-19T15:27:22.567932Z",
+     "completed_at": "2026-12-19T15:27:22.574947Z"
+    },
+    {
+     "name": "execute",
+     "started_at": "2026-12-19T15:27:22.575885Z",
+     "completed_at": "2026-12-19T15:27:22.593565Z"
+    }
+   ],
+   "execution_time": 0.03873300552368164,
+   "message": null,
+   "failures": 0,
+   "unique_id": "test.knot_shore_warehouse.not_null_stg_department_daily_metrics_sales_date.0efc9d3286"
+  },
+  {
+   "status": "pass",
+   "timing": [
+    {
+     "name": "compile",
+     "started_at": "2026-12-19T15:27:22.546774Z",
+     "completed_at": "2026-12-19T15:27:22.555865Z"
+    },
+    {
+     "name": "execute",
+     "started_at": "2026-12-19T15:27:22.556469Z",
+     "completed_at": "2026-12-19T15:27:22.596147Z"
+    }
+   ],
+   "execution_time": 0.07233023643493652,
+   "message": null,
+   "failures": 0,
+   "unique_id": "test.knot_shore_warehouse.not_null_stg_department_daily_metrics_net_sales.933e1157ad"
+  },
+  {
+   "status": "pass",
+   "timing": [
+    {
+     "name": "compile",
+     "started_at": "2026-12-19T15:27:22.600615Z",
+     "completed_at": "2026-12-19T15:27:22.612574Z"
+    },
+    {
+     "name": "execute",
+     "started_at": "2026-12-19T15:27:22.614142Z",
+     "completed_at": "2026-12-19T15:27:22.643128Z"
+    }
+   ],
+   "execution_time": 0.04740786552429199,
+   "message": null,
+   "failures": 0,
+   "unique_id": "test.knot_shore_warehouse.not_null_stg_department_daily_metrics_store_id.162dc7e8a4"
+  },
+  {
+   "status": "pass",
+   "timing": [
+    {
+     "name": "compile",
+     "started_at": "2026-12-19T15:27:22.630310Z",
+     "completed_at": "2026-12-19T15:27:22.639739Z"
+    },
+    {
+     "name": "execute",
+     "started_at": "2026-12-19T15:27:22.640196Z",
+     "completed_at": "2026-12-19T15:27:22.656733Z"
+    }
+   ],
+   "execution_time": 0.04085278511047363,
+   "message": null,
+   "failures": 0,
+   "unique_id": "test.knot_shore_warehouse.not_null_stg_dim_stores_open_date.4547782137"
+  },
+  {
+   "status": "pass",
+   "timing": [
+    {
+     "name": "compile",
+     "started_at": "2026-12-19T15:27:22.585122Z",
+     "completed_at": "2026-12-19T15:27:22.594203Z"
+    },
+    {
+     "name": "execute",
+     "started_at": "2026-12-19T15:27:22.596812Z",
+     "completed_at": "2026-12-19T15:27:22.666731Z"
+    }
+   ],
+   "execution_time": 0.0867154598236084,
+   "message": null,
+   "failures": 0,
+   "unique_id": "test.knot_shore_warehouse.not_null_stg_department_daily_metrics_source_row_count.67c6d6c67c"
+  },
+  {
+   "status": "pass",
+   "timing": [
+    {
+     "name": "compile",
+     "started_at": "2026-12-19T15:27:22.660220Z",
+     "completed_at": "2026-12-19T15:27:22.670214Z"
+    },
+    {
+     "name": "execute",
+     "started_at": "2026-12-19T15:27:22.671348Z",
+     "completed_at": "2026-12-19T15:27:22.689064Z"
+    }
+   ],
+   "execution_time": 0.034420013427734375,
+   "message": null,
+   "failures": 0,
+   "unique_id": "test.knot_shore_warehouse.not_null_stg_dim_stores_store_name.ca20fed7a4"
+  },
+  {
+   "status": "pass",
+   "timing": [
+    {
+     "name": "compile",
+     "started_at": "2026-12-19T15:27:22.649839Z",
+     "completed_at": "2026-12-19T15:27:22.667354Z"
+    },
+    {
+     "name": "execute",
+     "started_at": "2026-12-19T15:27:22.667955Z",
+     "completed_at": "2026-12-19T15:27:22.692671Z"
+    }
+   ],
+   "execution_time": 0.04762744903564453,
+   "message": null,
+   "failures": 0,
+   "unique_id": "test.knot_shore_warehouse.not_null_stg_dim_stores_store_id.fcee7185d8"
+  },
+  {
+   "status": "pass",
+   "timing": [
+    {
+     "name": "compile",
+     "started_at": "2026-12-19T15:27:22.676117Z",
+     "completed_at": "2026-12-19T15:27:22.684810Z"
+    },
+    {
+     "name": "execute",
+     "started_at": "2026-12-19T15:27:22.685265Z",
+     "completed_at": "2026-12-19T15:27:22.701447Z"
+    }
+   ],
+   "execution_time": 0.04769301414489746,
+   "message": null,
+   "failures": 0,
+   "unique_id": "test.knot_shore_warehouse.not_null_stg_dim_stores_trade_area_profile.05a8f59fb3"
+  },
+  {
+   "status": "pass",
+   "timing": [
+    {
+     "name": "compile",
+     "started_at": "2026-12-19T15:27:22.618506Z",
+     "completed_at": "2026-12-19T15:27:22.637651Z"
+    },
+    {
+     "name": "execute",
+     "started_at": "2026-12-19T15:27:22.638146Z",
+     "completed_at": "2026-12-19T15:27:22.723813Z"
+    }
+   ],
+   "execution_time": 0.1224052906036377,
+   "message": null,
+   "failures": 0,
+   "unique_id": "test.knot_shore_warehouse.unique_combination_stg_department_daily_metrics_sales_date__store_id__department_id.44661f9249"
+  },
+  {
+   "status": "pass",
+   "timing": [
+    {
+     "name": "compile",
+     "started_at": "2026-12-19T15:27:22.715211Z",
+     "completed_at": "2026-12-19T15:27:22.739110Z"
+    },
+    {
+     "name": "execute",
+     "started_at": "2026-12-19T15:27:22.739670Z",
+     "completed_at": "2026-12-19T15:27:22.782731Z"
+    }
+   ],
+   "execution_time": 0.08629202842712402,
+   "message": null,
+   "failures": 0,
+   "unique_id": "test.knot_shore_warehouse.unique_stg_dim_stores_store_id.2f261a8d2e"
+  },
+  {
+   "status": "pass",
+   "timing": [
+    {
+     "name": "compile",
+     "started_at": "2026-12-19T15:27:22.728053Z",
+     "completed_at": "2026-12-19T15:27:22.776932Z"
+    },
+    {
+     "name": "execute",
+     "started_at": "2026-12-19T15:27:22.778816Z",
+     "completed_at": "2026-12-19T15:27:22.795261Z"
+    }
+   ],
+   "execution_time": 0.07680249214172363,
+   "message": null,
+   "failures": 0,
+   "unique_id": "test.knot_shore_warehouse.accepted_values_stg_anomaly_flags_rule_id__revenue_band__labor_pct_band__avg_ticket_band__transactions_band__yoy_comp__revenue_zscore_28d__department_coverage__gross_margin_band__department_reconciliation.d79b494410"
+  },
+  {
+   "status": "pass",
+   "timing": [
+    {
+     "name": "compile",
+     "started_at": "2026-12-19T15:27:22.765223Z",
+     "completed_at": "2026-12-19T15:27:22.781206Z"
+    },
+    {
+     "name": "execute",
+     "started_at": "2026-12-19T15:27:22.783886Z",
+     "completed_at": "2026-12-19T15:27:22.811703Z"
+    }
+   ],
+   "execution_time": 0.05158376693725586,
+   "message": null,
+   "failures": 0,
+   "unique_id": "test.knot_shore_warehouse.accepted_values_stg_anomaly_flags_severity_level__info__warning__critical.2240f68ff9"
+  },
+  {
+   "status": "pass",
+   "timing": [
+    {
+     "name": "compile",
+     "started_at": "2026-12-19T15:27:22.703637Z",
+     "completed_at": "2026-12-19T15:27:22.741237Z"
+    },
+    {
+     "name": "execute",
+     "started_at": "2026-12-19T15:27:22.748541Z",
+     "completed_at": "2026-12-19T15:27:22.820029Z"
+    }
+   ],
+   "execution_time": 0.1280214786529541,
+   "message": null,
+   "failures": 0,
+   "unique_id": "test.knot_shore_warehouse.relationships_stg_department_daily_metrics_store_id__store_id__ref_stg_dim_stores_.7881f2ce2c"
+  },
+  {
+   "status": "pass",
+   "timing": [
+    {
+     "name": "compile",
+     "started_at": "2026-12-19T15:27:22.805794Z",
+     "completed_at": "2026-12-19T15:27:22.815203Z"
+    },
+    {
+     "name": "execute",
+     "started_at": "2026-12-19T15:27:22.816301Z",
+     "completed_at": "2026-12-19T15:27:22.845141Z"
+    }
+   ],
+   "execution_time": 0.04732775688171387,
+   "message": null,
+   "failures": 0,
+   "unique_id": "test.knot_shore_warehouse.not_null_stg_anomaly_flags_load_id.b5c6e97cd3"
+  },
+  {
+   "status": "pass",
+   "timing": [
+    {
+     "name": "compile",
+     "started_at": "2026-12-19T15:27:22.823188Z",
+     "completed_at": "2026-12-19T15:27:22.832963Z"
+    },
+    {
+     "name": "execute",
+     "started_at": "2026-12-19T15:27:22.834817Z",
+     "completed_at": "2026-12-19T15:27:22.849413Z"
+    }
+   ],
+   "execution_time": 0.030873537063598633,
+   "message": null,
+   "failures": 0,
+   "unique_id": "test.knot_shore_warehouse.not_null_stg_anomaly_flags_rule_id.f22d62080d"
+  },
+  {
+   "status": "pass",
+   "timing": [
+    {
+     "name": "compile",
+     "started_at": "2026-12-19T15:27:22.795977Z",
+     "completed_at": "2026-12-19T15:27:22.812249Z"
+    },
+    {
+     "name": "execute",
+     "started_at": "2026-12-19T15:27:22.813510Z",
+     "completed_at": "2026-12-19T15:27:22.847417Z"
+    }
+   ],
+   "execution_time": 0.06221818923950195,
+   "message": null,
+   "failures": 0,
+   "unique_id": "test.knot_shore_warehouse.not_null_stg_anomaly_flags_flag_date.5c829e2eb5"
+  },
+  {
+   "status": "pass",
+   "timing": [
+    {
+     "name": "compile",
+     "started_at": "2026-12-19T15:27:22.837081Z",
+     "completed_at": "2026-12-19T15:27:22.851574Z"
+    },
+    {
+     "name": "execute",
+     "started_at": "2026-12-19T15:27:22.856889Z",
+     "completed_at": "2026-12-19T15:27:22.900134Z"
+    }
+   ],
+   "execution_time": 0.06807684898376465,
+   "message": null,
+   "failures": 0,
+   "unique_id": "test.knot_shore_warehouse.not_null_stg_anomaly_flags_severity_level.64d6d1c8e9"
+  },
+  {
+   "status": "pass",
+   "timing": [
+    {
+     "name": "compile",
+     "started_at": "2026-12-19T15:27:22.863434Z",
+     "completed_at": "2026-12-19T15:27:22.889253Z"
+    },
+    {
+     "name": "execute",
+     "started_at": "2026-12-19T15:27:22.890082Z",
+     "completed_at": "2026-12-19T15:27:22.903930Z"
+    }
+   ],
+   "execution_time": 0.04832601547241211,
+   "message": null,
+   "failures": 0,
+   "unique_id": "test.knot_shore_warehouse.not_null_stg_anomaly_flags_store_id.80e147aad3"
+  },
+  {
+   "status": "pass",
+   "timing": [
+    {
+     "name": "compile",
+     "started_at": "2026-12-19T15:27:22.876761Z",
+     "completed_at": "2026-12-19T15:27:22.893907Z"
+    },
+    {
+     "name": "execute",
+     "started_at": "2026-12-19T15:27:22.895991Z",
+     "completed_at": "2026-12-19T15:27:22.925376Z"
+    }
+   ],
+   "execution_time": 0.06038212776184082,
+   "message": null,
+   "failures": 0,
+   "unique_id": "test.knot_shore_warehouse.unique_combination_stg_anomaly_flags_flag_date__store_id__rule_id.30c5691322"
+  },
+  {
+   "status": "pass",
+   "timing": [
+    {
+     "name": "compile",
+     "started_at": "2026-12-19T15:27:22.871575Z",
+     "completed_at": "2026-12-19T15:27:22.894813Z"
+    },
+    {
+     "name": "execute",
+     "started_at": "2026-12-19T15:27:22.897509Z",
+     "completed_at": "2026-12-19T15:27:22.927554Z"
+    }
+   ],
+   "execution_time": 0.07352781295776367,
+   "message": null,
+   "failures": 0,
+   "unique_id": "test.knot_shore_warehouse.relationships_stg_anomaly_flags_store_id__store_id__ref_stg_dim_stores_.e437c40973"
+  },
+  {
+   "status": "pass",
+   "timing": [
+    {
+     "name": "compile",
+     "started_at": "2026-12-19T15:27:22.918796Z",
+     "completed_at": "2026-12-19T15:27:22.930536Z"
+    },
+    {
+     "name": "execute",
+     "started_at": "2026-12-19T15:27:22.932645Z",
+     "completed_at": "2026-12-19T15:27:22.969213Z"
+    }
+   ],
+   "execution_time": 0.05281186103820801,
+   "message": null,
+   "failures": 0,
+   "unique_id": "test.knot_shore_warehouse.not_null_stg_store_daily_metrics_load_id.265dd59073"
+  },
+  {
+   "status": "pass",
+   "timing": [
+    {
+     "name": "compile",
+     "started_at": "2026-12-19T15:27:22.939476Z",
+     "completed_at": "2026-12-19T15:27:22.947262Z"
+    },
+    {
+     "name": "execute",
+     "started_at": "2026-12-19T15:27:22.949184Z",
+     "completed_at": "2026-12-19T15:27:22.980887Z"
+    }
+   ],
+   "execution_time": 0.04912400245666504,
+   "message": null,
+   "failures": 0,
+   "unique_id": "test.knot_shore_warehouse.not_null_stg_store_daily_metrics_net_sales.c08e723ed4"
+  },
+  {
+   "status": "pass",
+   "timing": [
+    {
+     "name": "compile",
+     "started_at": "2026-12-19T15:27:22.950623Z",
+     "completed_at": "2026-12-19T15:27:22.960612Z"
+    },
+    {
+     "name": "execute",
+     "started_at": "2026-12-19T15:27:22.961075Z",
+     "completed_at": "2026-12-19T15:27:22.984016Z"
+    }
+   ],
+   "execution_time": 0.042315006256103516,
+   "message": null,
+   "failures": 0,
+   "unique_id": "test.knot_shore_warehouse.not_null_stg_store_daily_metrics_sales_date.158cb1ce59"
+  },
+  {
+   "status": "pass",
+   "timing": [
+    {
+     "name": "compile",
+     "started_at": "2026-12-19T15:27:22.973048Z",
+     "completed_at": "2026-12-19T15:27:22.982225Z"
+    },
+    {
+     "name": "execute",
+     "started_at": "2026-12-19T15:27:22.984581Z",
+     "completed_at": "2026-12-19T15:27:23.010780Z"
+    }
+   ],
+   "execution_time": 0.039713144302368164,
+   "message": null,
+   "failures": 0,
+   "unique_id": "test.knot_shore_warehouse.not_null_stg_store_daily_metrics_store_id.d53dbcef12"
+  },
+  {
+   "status": "pass",
+   "timing": [
+    {
+     "name": "compile",
+     "started_at": "2026-12-19T15:27:23.001167Z",
+     "completed_at": "2026-12-19T15:27:23.019701Z"
+    },
+    {
+     "name": "execute",
+     "started_at": "2026-12-19T15:27:23.020250Z",
+     "completed_at": "2026-12-19T15:27:23.031406Z"
+    }
+   ],
+   "execution_time": 0.04119420051574707,
+   "message": null,
+   "failures": 0,
+   "unique_id": "test.knot_shore_warehouse.not_null_stg_store_daily_metrics_transactions.46b92becd5"
+  },
+  {
+   "status": "pass",
+   "timing": [
+    {
+     "name": "compile",
+     "started_at": "2026-12-19T15:27:22.995166Z",
+     "completed_at": "2026-12-19T15:27:23.021680Z"
+    },
+    {
+     "name": "execute",
+     "started_at": "2026-12-19T15:27:23.022284Z",
+     "completed_at": "2026-12-19T15:27:23.045944Z"
+    }
+   ],
+   "execution_time": 0.05312156677246094,
+   "message": null,
+   "failures": 0,
+   "unique_id": "test.knot_shore_warehouse.relationships_stg_store_daily_metrics_store_id__store_id__ref_stg_dim_stores_.9909dfd9fd"
+  },
+  {
+   "status": "pass",
+   "timing": [
+    {
+     "name": "compile",
+     "started_at": "2026-12-19T15:27:23.015026Z",
+     "completed_at": "2026-12-19T15:27:23.026129Z"
+    },
+    {
+     "name": "execute",
+     "started_at": "2026-12-19T15:27:23.026678Z",
+     "completed_at": "2026-12-19T15:27:23.052930Z"
+    }
+   ],
+   "execution_time": 0.047153472900390625,
+   "message": null,
+   "failures": 0,
+   "unique_id": "test.knot_shore_warehouse.unique_combination_stg_store_daily_metrics_sales_date__store_id.2169f21515"
+  },
+  {
+   "status": "pass",
+   "timing": [
+    {
+     "name": "compile",
+     "started_at": "2026-12-19T15:27:23.039982Z",
+     "completed_at": "2026-12-19T15:27:23.049109Z"
+    },
+    {
+     "name": "execute",
+     "started_at": "2026-12-19T15:27:23.049480Z",
+     "completed_at": "2026-12-19T15:27:23.074247Z"
+    }
+   ],
+   "execution_time": 0.04324054718017578,
+   "message": null,
+   "failures": 0,
+   "unique_id": "test.knot_shore_warehouse.not_null_trade_area_profiles_display_order.3bcb876679"
+  },
+  {
+   "status": "pass",
+   "timing": [
+    {
+     "name": "compile",
+     "started_at": "2026-12-19T15:27:23.055331Z",
+     "completed_at": "2026-12-19T15:27:23.065216Z"
+    },
+    {
+     "name": "execute",
+     "started_at": "2026-12-19T15:27:23.070824Z",
+     "completed_at": "2026-12-19T15:27:23.081147Z"
+    }
+   ],
+   "execution_time": 0.031319618225097656,
+   "message": null,
+   "failures": 0,
+   "unique_id": "test.knot_shore_warehouse.not_null_trade_area_profiles_trade_area_profile.1309132ab9"
+  },
+  {
+   "status": "pass",
+   "timing": [
+    {
+     "name": "compile",
+     "started_at": "2026-12-19T15:27:23.066006Z",
+     "completed_at": "2026-12-19T15:27:23.076489Z"
+    },
+    {
+     "name": "execute",
+     "started_at": "2026-12-19T15:27:23.077074Z",
+     "completed_at": "2026-12-19T15:27:23.105397Z"
+    }
+   ],
+   "execution_time": 0.04953408241271973,
+   "message": null,
+   "failures": 0,
+   "unique_id": "test.knot_shore_warehouse.unique_trade_area_profiles_display_order.717ca7a7ae"
+  },
+  {
+   "status": "pass",
+   "timing": [
+    {
+     "name": "compile",
+     "started_at": "2026-12-19T15:27:23.091827Z",
+     "completed_at": "2026-12-19T15:27:23.110801Z"
+    },
+    {
+     "name": "execute",
+     "started_at": "2026-12-19T15:27:23.111894Z",
+     "completed_at": "2026-12-19T15:27:23.133792Z"
+    }
+   ],
+   "execution_time": 0.050658464431762695,
+   "message": null,
+   "failures": 0,
+   "unique_id": "test.knot_shore_warehouse.unique_trade_area_profiles_trade_area_profile.a6fc63bf22"
+  },
+  {
+   "status": "pass",
+   "timing": [
+    {
+     "name": "compile",
+     "started_at": "2026-12-19T15:27:23.099293Z",
+     "completed_at": "2026-12-19T15:27:23.121875Z"
+    },
+    {
+     "name": "execute",
+     "started_at": "2026-12-19T15:27:23.122679Z",
+     "completed_at": "2026-12-19T15:27:23.135968Z"
+    }
+   ],
+   "execution_time": 0.050004005432128906,
+   "message": null,
+   "failures": 0,
+   "unique_id": "test.knot_shore_warehouse.accepted_values_detection_rule_groups_rule_group__scored__unscored.8f7a4e664f"
+  },
+  {
+   "status": "pass",
+   "timing": [
+    {
+     "name": "compile",
+     "started_at": "2026-12-19T15:27:23.117182Z",
+     "completed_at": "2026-12-19T15:27:23.126768Z"
+    },
+    {
+     "name": "execute",
+     "started_at": "2026-12-19T15:27:23.127243Z",
+     "completed_at": "2026-12-19T15:27:23.137892Z"
+    }
+   ],
+   "execution_time": 0.025721311569213867,
+   "message": null,
+   "failures": 0,
+   "unique_id": "test.knot_shore_warehouse.not_null_detection_rule_groups_rule_id.a10c63a9a1"
+  },
+  {
+   "status": "pass",
+   "timing": [
+    {
+     "name": "compile",
+     "started_at": "2026-12-19T15:27:22.913788Z",
+     "completed_at": "2026-12-19T15:27:22.931566Z"
+    },
+    {
+     "name": "execute",
+     "started_at": "2026-12-19T15:27:22.934736Z",
+     "completed_at": "2026-12-19T15:27:23.143857Z"
+    }
+   ],
+   "execution_time": 0.2382802963256836,
+   "message": null,
+   "failures": 0,
+   "unique_id": "test.knot_shore_warehouse.assert_staging_casts_are_lossless"
+  },
+  {
+   "status": "pass",
+   "timing": [
+    {
+     "name": "compile",
+     "started_at": "2026-12-19T15:27:23.152773Z",
+     "completed_at": "2026-12-19T15:27:23.174063Z"
+    },
+    {
+     "name": "execute",
+     "started_at": "2026-12-19T15:27:23.175099Z",
+     "completed_at": "2026-12-19T15:27:23.272180Z"
+    }
+   ],
+   "execution_time": 0.14089107513427734,
+   "message": null,
+   "failures": 0,
+   "unique_id": "test.knot_shore_warehouse.unique_detection_rule_groups_rule_id.ac9b7fac3b"
+  },
+  {
+   "status": "success",
+   "timing": [
+    {
+     "name": "compile",
+     "started_at": "2026-12-19T15:27:23.159487Z",
+     "completed_at": "2026-12-19T15:27:23.176966Z"
+    },
+    {
+     "name": "execute",
+     "started_at": "2026-12-19T15:27:23.178000Z",
+     "completed_at": "2026-12-19T15:27:23.368952Z"
+    }
+   ],
+   "execution_time": 0.21892738342285156,
+   "message": "INSERT 0 8",
+   "failures": null,
+   "unique_id": "model.knot_shore_warehouse.dim_store"
+  },
+  {
+   "status": "success",
+   "timing": [
+    {
+     "name": "compile",
+     "started_at": "2026-12-19T15:27:23.162517Z",
+     "completed_at": "2026-12-19T15:27:23.177504Z"
+    },
+    {
+     "name": "execute",
+     "started_at": "2026-12-19T15:27:23.183159Z",
+     "completed_at": "2026-12-19T15:27:23.363092Z"
+    }
+   ],
+   "execution_time": 0.21527814865112305,
+   "message": "INSERT 0 731",
+   "failures": null,
+   "unique_id": "model.knot_shore_warehouse.dim_fiscal_date"
+  },
+  {
+   "status": "success",
+   "timing": [
+    {
+     "name": "compile",
+     "started_at": "2026-12-19T15:27:23.166116Z",
+     "completed_at": "2026-12-19T15:27:23.208821Z"
+    },
+    {
+     "name": "execute",
+     "started_at": "2026-12-19T15:27:23.218354Z",
+     "completed_at": "2026-12-19T15:27:23.480649Z"
+    }
+   ],
+   "execution_time": 0.3195149898529053,
+   "message": "INSERT 0 79",
+   "failures": null,
+   "unique_id": "model.knot_shore_warehouse.department_day"
+  },
+  {
+   "status": "success",
+   "timing": [
+    {
+     "name": "compile",
+     "started_at": "2026-12-19T15:27:23.302379Z",
+     "completed_at": "2026-12-19T15:27:23.328880Z"
+    },
+    {
+     "name": "execute",
+     "started_at": "2026-12-19T15:27:23.332152Z",
+     "completed_at": "2026-12-19T15:27:23.525508Z"
+    }
+   ],
+   "execution_time": 0.23339104652404785,
+   "message": "INSERT 0 2",
+   "failures": null,
+   "unique_id": "model.knot_shore_warehouse.exception_list"
+  },
+  {
+   "status": "success",
+   "timing": [
+    {
+     "name": "compile",
+     "started_at": "2026-12-19T15:27:23.386981Z",
+     "completed_at": "2026-12-19T15:27:23.403535Z"
+    },
+    {
+     "name": "execute",
+     "started_at": "2026-12-19T15:27:23.404147Z",
+     "completed_at": "2026-12-19T15:27:23.532269Z"
+    }
+   ],
+   "execution_time": 0.1496412754058838,
+   "message": "INSERT 0 383",
+   "failures": null,
+   "unique_id": "model.knot_shore_warehouse.fct_anomaly_summary"
+  },
+  {
+   "status": "pass",
+   "timing": [
+    {
+     "name": "compile",
+     "started_at": "2026-12-19T15:27:23.509105Z",
+     "completed_at": "2026-12-19T15:27:23.523948Z"
+    },
+    {
+     "name": "execute",
+     "started_at": "2026-12-19T15:27:23.525993Z",
+     "completed_at": "2026-12-19T15:27:23.558439Z"
+    }
+   ],
+   "execution_time": 0.05969834327697754,
+   "message": null,
+   "failures": 0,
+   "unique_id": "test.knot_shore_warehouse.not_null_dim_store_store_id.8cb7c6ace0"
+  },
+  {
+   "status": "success",
+   "timing": [
+    {
+     "name": "compile",
+     "started_at": "2026-12-19T15:27:23.376241Z",
+     "completed_at": "2026-12-19T15:27:23.409844Z"
+    },
+    {
+     "name": "execute",
+     "started_at": "2026-12-19T15:27:23.415798Z",
+     "completed_at": "2026-12-19T15:27:23.576699Z"
+    }
+   ],
+   "execution_time": 0.21100425720214844,
+   "message": "INSERT 0 224",
+   "failures": null,
+   "unique_id": "model.knot_shore_warehouse.store_day"
+  },
+  {
+   "status": "pass",
+   "timing": [
+    {
+     "name": "compile",
+     "started_at": "2026-12-19T15:27:23.550215Z",
+     "completed_at": "2026-12-19T15:27:23.560254Z"
+    },
+    {
+     "name": "execute",
+     "started_at": "2026-12-19T15:27:23.561323Z",
+     "completed_at": "2026-12-19T15:27:23.588708Z"
+    }
+   ],
+   "execution_time": 0.056817054748535156,
+   "message": null,
+   "failures": 0,
+   "unique_id": "test.knot_shore_warehouse.unique_dim_store_store_id.90e408e197"
+  },
+  {
+   "status": "pass",
+   "timing": [
+    {
+     "name": "compile",
+     "started_at": "2026-12-19T15:27:23.544214Z",
+     "completed_at": "2026-12-19T15:27:23.563617Z"
+    },
+    {
+     "name": "execute",
+     "started_at": "2026-12-19T15:27:23.564275Z",
+     "completed_at": "2026-12-19T15:27:23.592398Z"
+    }
+   ],
+   "execution_time": 0.05509471893310547,
+   "message": null,
+   "failures": 0,
+   "unique_id": "test.knot_shore_warehouse.accepted_values_dim_fiscal_date_fiscal_period__False__1__2__3__4__5__6__7__8__9__10__11__12.e8cebe56ee"
+  },
+  {
+   "status": "pass",
+   "timing": [
+    {
+     "name": "compile",
+     "started_at": "2026-12-19T15:27:23.577189Z",
+     "completed_at": "2026-12-19T15:27:23.586509Z"
+    },
+    {
+     "name": "execute",
+     "started_at": "2026-12-19T15:27:23.589893Z",
+     "completed_at": "2026-12-19T15:27:23.611514Z"
+    }
+   ],
+   "execution_time": 0.0538332462310791,
+   "message": null,
+   "failures": 0,
+   "unique_id": "test.knot_shore_warehouse.not_null_dim_fiscal_date_calendar_date.aed6f5150f"
+  },
+  {
+   "status": "pass",
+   "timing": [
+    {
+     "name": "compile",
+     "started_at": "2026-12-19T15:27:23.602547Z",
+     "completed_at": "2026-12-19T15:27:23.613399Z"
+    },
+    {
+     "name": "execute",
+     "started_at": "2026-12-19T15:27:23.620259Z",
+     "completed_at": "2026-12-19T15:27:23.653492Z"
+    }
+   ],
+   "execution_time": 0.057875871658325195,
+   "message": null,
+   "failures": 0,
+   "unique_id": "test.knot_shore_warehouse.not_null_dim_fiscal_date_fiscal_period.ac4af09396"
+  },
+  {
+   "status": "no-op",
+   "timing": [
+    {
+     "name": "compile",
+     "started_at": "2026-12-19T15:27:23.660793Z",
+     "completed_at": "2026-12-19T15:27:23.660800Z"
+    },
+    {
+     "name": "execute",
+     "started_at": "2026-12-19T15:27:23.663347Z",
+     "completed_at": "2026-12-19T15:27:23.663358Z"
+    }
+   ],
+   "execution_time": 0.004814863204956055,
+   "message": "NO-OP",
+   "failures": 0,
+   "unique_id": "exposure.knot_shore_warehouse.api_summary_exceptions"
+  },
+  {
+   "status": "pass",
+   "timing": [
+    {
+     "name": "compile",
+     "started_at": "2026-12-19T15:27:23.615054Z",
+     "completed_at": "2026-12-19T15:27:23.637963Z"
+    },
+    {
+     "name": "execute",
+     "started_at": "2026-12-19T15:27:23.639116Z",
+     "completed_at": "2026-12-19T15:27:23.656064Z"
+    }
+   ],
+   "execution_time": 0.0540158748626709,
+   "message": null,
+   "failures": 0,
+   "unique_id": "test.knot_shore_warehouse.not_null_dim_fiscal_date_fiscal_year.ea8572ce8e"
+  },
+  {
+   "status": "pass",
+   "timing": [
+    {
+     "name": "compile",
+     "started_at": "2026-12-19T15:27:23.621980Z",
+     "completed_at": "2026-12-19T15:27:23.638615Z"
+    },
+    {
+     "name": "execute",
+     "started_at": "2026-12-19T15:27:23.641172Z",
+     "completed_at": "2026-12-19T15:27:23.662228Z"
+    }
+   ],
+   "execution_time": 0.05675101280212402,
+   "message": null,
+   "failures": 0,
+   "unique_id": "test.knot_shore_warehouse.unique_dim_fiscal_date_calendar_date.3c54483a91"
+  },
+  {
+   "status": "pass",
+   "timing": [
+    {
+     "name": "compile",
+     "started_at": "2026-12-19T15:27:23.630133Z",
+     "completed_at": "2026-12-19T15:27:23.643275Z"
+    },
+    {
+     "name": "execute",
+     "started_at": "2026-12-19T15:27:23.644568Z",
+     "completed_at": "2026-12-19T15:27:23.665362Z"
+    }
+   ],
+   "execution_time": 0.04151177406311035,
+   "message": null,
+   "failures": 0,
+   "unique_id": "test.knot_shore_warehouse.relationships_department_day_store_id__store_id__ref_dim_store_.0c06f1c42c"
+  },
+  {
+   "status": "pass",
+   "timing": [
+    {
+     "name": "compile",
+     "started_at": "2026-12-19T15:27:23.676820Z",
+     "completed_at": "2026-12-19T15:27:23.695506Z"
+    },
+    {
+     "name": "execute",
+     "started_at": "2026-12-19T15:27:23.701285Z",
+     "completed_at": "2026-12-19T15:27:23.716874Z"
+    }
+   ],
+   "execution_time": 0.0469357967376709,
+   "message": null,
+   "failures": 0,
+   "unique_id": "test.knot_shore_warehouse.accepted_values_exception_list_severity_level__info__warning__critical.07c89d660f"
+  },
+  {
+   "status": "pass",
+   "timing": [
+    {
+     "name": "compile",
+     "started_at": "2026-12-19T15:27:23.690641Z",
+     "completed_at": "2026-12-19T15:27:23.705474Z"
+    },
+    {
+     "name": "execute",
+     "started_at": "2026-12-19T15:27:23.705972Z",
+     "completed_at": "2026-12-19T15:27:23.723320Z"
+    }
+   ],
+   "execution_time": 0.050158023834228516,
+   "message": null,
+   "failures": 0,
+   "unique_id": "test.knot_shore_warehouse.not_null_fct_anomaly_summary_flag_month.c0a90ad930"
+  },
+  {
+   "status": "pass",
+   "timing": [
+    {
+     "name": "compile",
+     "started_at": "2026-12-19T15:27:23.696089Z",
+     "completed_at": "2026-12-19T15:27:23.708428Z"
+    },
+    {
+     "name": "execute",
+     "started_at": "2026-12-19T15:27:23.710029Z",
+     "completed_at": "2026-12-19T15:27:23.734973Z"
+    }
+   ],
+   "execution_time": 0.05463433265686035,
+   "message": null,
+   "failures": 0,
+   "unique_id": "test.knot_shore_warehouse.not_null_fct_anomaly_summary_rule_group.7ac468b7d1"
+  },
+  {
+   "status": "pass",
+   "timing": [
+    {
+     "name": "compile",
+     "started_at": "2026-12-19T15:27:23.684055Z",
+     "completed_at": "2026-12-19T15:27:23.709419Z"
+    },
+    {
+     "name": "execute",
+     "started_at": "2026-12-19T15:27:23.712250Z",
+     "completed_at": "2026-12-19T15:27:23.737576Z"
+    }
+   ],
+   "execution_time": 0.06746411323547363,
+   "message": null,
+   "failures": 0,
+   "unique_id": "test.knot_shore_warehouse.accepted_values_fct_anomaly_summary_rule_group__scored__unscored.342bf4801a"
+  },
+  {
+   "status": "pass",
+   "timing": [
+    {
+     "name": "compile",
+     "started_at": "2026-12-19T15:27:23.727542Z",
+     "completed_at": "2026-12-19T15:27:23.738667Z"
+    },
+    {
+     "name": "execute",
+     "started_at": "2026-12-19T15:27:23.739172Z",
+     "completed_at": "2026-12-19T15:27:23.767173Z"
+    }
+   ],
+   "execution_time": 0.051445722579956055,
+   "message": null,
+   "failures": 0,
+   "unique_id": "test.knot_shore_warehouse.not_null_fct_anomaly_summary_rule_id.6b64004cc1"
+  },
+  {
+   "status": "pass",
+   "timing": [
+    {
+     "name": "compile",
+     "started_at": "2026-12-19T15:27:23.756757Z",
+     "completed_at": "2026-12-19T15:27:23.775660Z"
+    },
+    {
+     "name": "execute",
+     "started_at": "2026-12-19T15:27:23.776171Z",
+     "completed_at": "2026-12-19T15:27:23.797899Z"
+    }
+   ],
+   "execution_time": 0.054051876068115234,
+   "message": null,
+   "failures": 0,
+   "unique_id": "test.knot_shore_warehouse.relationships_fct_anomaly_summary_store_id__store_id__ref_dim_store_.534c9a18ea"
+  },
+  {
+   "status": "pass",
+   "timing": [
+    {
+     "name": "compile",
+     "started_at": "2026-12-19T15:27:23.750957Z",
+     "completed_at": "2026-12-19T15:27:23.780374Z"
+    },
+    {
+     "name": "execute",
+     "started_at": "2026-12-19T15:27:23.782096Z",
+     "completed_at": "2026-12-19T15:27:23.804172Z"
+    }
+   ],
+   "execution_time": 0.06101274490356445,
+   "message": null,
+   "failures": 0,
+   "unique_id": "test.knot_shore_warehouse.not_null_fct_anomaly_summary_store_id.c285552dff"
+  },
+  {
+   "status": "pass",
+   "timing": [
+    {
+     "name": "compile",
+     "started_at": "2026-12-19T15:27:23.768278Z",
+     "completed_at": "2026-12-19T15:27:23.781550Z"
+    },
+    {
+     "name": "execute",
+     "started_at": "2026-12-19T15:27:23.784674Z",
+     "completed_at": "2026-12-19T15:27:23.801405Z"
+    }
+   ],
+   "execution_time": 0.04405617713928223,
+   "message": null,
+   "failures": 0,
+   "unique_id": "test.knot_shore_warehouse.unique_combination_fct_anomaly_summary_rule_id__store_id__flag_month.5c0bf2428d"
+  },
+  {
+   "status": "pass",
+   "timing": [
+    {
+     "name": "compile",
+     "started_at": "2026-12-19T15:27:23.824202Z",
+     "completed_at": "2026-12-19T15:27:23.832745Z"
+    },
+    {
+     "name": "execute",
+     "started_at": "2026-12-19T15:27:23.833807Z",
+     "completed_at": "2026-12-19T15:27:23.851787Z"
+    }
+   ],
+   "execution_time": 0.03545117378234863,
+   "message": null,
+   "failures": 0,
+   "unique_id": "test.knot_shore_warehouse.assert_store_days_follow_open_dates"
+  },
+  {
+   "status": "pass",
+   "timing": [
+    {
+     "name": "compile",
+     "started_at": "2026-12-19T15:27:23.786798Z",
+     "completed_at": "2026-12-19T15:27:23.793873Z"
+    },
+    {
+     "name": "execute",
+     "started_at": "2026-12-19T15:27:23.794307Z",
+     "completed_at": "2026-12-19T15:27:23.873709Z"
+    }
+   ],
+   "execution_time": 0.09388041496276855,
+   "message": null,
+   "failures": 0,
+   "unique_id": "test.knot_shore_warehouse.assert_daily_marts_match_landing_per_date"
+  },
+  {
+   "status": "fail",
+   "timing": [
+    {
+     "name": "compile",
+     "started_at": "2026-12-19T15:27:23.857135Z",
+     "completed_at": "2026-12-19T15:27:23.862894Z"
+    },
+    {
+     "name": "execute",
+     "started_at": "2026-12-19T15:27:23.863349Z",
+     "completed_at": "2026-12-19T15:27:23.876926Z"
+    }
+   ],
+   "execution_time": 0.029746294021606445,
+   "message": "Got 1 result, configured to fail if != 0",
+   "failures": 1,
+   "unique_id": "test.knot_shore_warehouse.assert_store_sales_match_canonical_totals"
+  },
+  {
+   "status": "pass",
+   "timing": [
+    {
+     "name": "compile",
+     "started_at": "2026-12-19T15:27:23.889731Z",
+     "completed_at": "2026-12-19T15:27:23.900908Z"
+    },
+    {
+     "name": "execute",
+     "started_at": "2026-12-19T15:27:23.901353Z",
+     "completed_at": "2026-12-19T15:27:23.909793Z"
+    }
+   ],
+   "execution_time": 0.023789644241333008,
+   "message": null,
+   "failures": 0,
+   "unique_id": "test.knot_shore_warehouse.relationships_store_day_date__calendar_date__ref_dim_fiscal_date_.f437135863"
+  },
+  {
+   "status": "pass",
+   "timing": [
+    {
+     "name": "compile",
+     "started_at": "2026-12-19T15:27:23.880430Z",
+     "completed_at": "2026-12-19T15:27:23.883965Z"
+    },
+    {
+     "name": "execute",
+     "started_at": "2026-12-19T15:27:23.884415Z",
+     "completed_at": "2026-12-19T15:27:23.912094Z"
+    }
+   ],
+   "execution_time": 0.036224365234375,
+   "message": null,
+   "failures": 0,
+   "unique_id": "test.knot_shore_warehouse.assert_trailing_28d_average_matches_its_window"
+  },
+  {
+   "status": "pass",
+   "timing": [
+    {
+     "name": "compile",
+     "started_at": "2026-12-19T15:27:23.815631Z",
+     "completed_at": "2026-12-19T15:27:23.827077Z"
+    },
+    {
+     "name": "execute",
+     "started_at": "2026-12-19T15:27:23.827695Z",
+     "completed_at": "2026-12-19T15:27:23.918508Z"
+    }
+   ],
+   "execution_time": 0.1201634407043457,
+   "message": null,
+   "failures": 0,
+   "unique_id": "test.knot_shore_warehouse.assert_department_sales_reconcile_to_store_sales"
+  },
+  {
+   "status": "pass",
+   "timing": [
+    {
+     "name": "compile",
+     "started_at": "2026-12-19T15:27:23.920235Z",
+     "completed_at": "2026-12-19T15:27:23.935348Z"
+    },
+    {
+     "name": "execute",
+     "started_at": "2026-12-19T15:27:23.942838Z",
+     "completed_at": "2026-12-19T15:27:23.964799Z"
+    }
+   ],
+   "execution_time": 0.06039071083068848,
+   "message": null,
+   "failures": 0,
+   "unique_id": "test.knot_shore_warehouse.relationships_store_day_store_id__store_id__ref_dim_store_.fd4cbdf12d"
+  },
+  {
+   "status": "skipped",
+   "timing": [],
+   "execution_time": 0,
+   "message": null,
+   "failures": null,
+   "unique_id": "model.knot_shore_warehouse.dashboard_summary"
+  },
+  {
+   "status": "skipped",
+   "timing": [],
+   "execution_time": 0,
+   "message": null,
+   "failures": null,
+   "unique_id": "exposure.knot_shore_warehouse.api_summary_dashboard"
+  },
+  {
+   "status": "skipped",
+   "timing": [],
+   "execution_time": 0,
+   "message": null,
+   "failures": null,
+   "unique_id": "test.knot_shore_warehouse.accepted_values_dashboard_summary_section__window__period__day__store__trade_area.5d074b0257"
+  },
+  {
+   "status": "skipped",
+   "timing": [],
+   "execution_time": 0,
+   "message": null,
+   "failures": null,
+   "unique_id": "test.knot_shore_warehouse.unique_combination_dashboard_summary_section__period__date__store_id__trade_area_profile.cfd95f0248"
+  },
+  {
+   "status": "success",
+   "timing": [
+    {
+     "name": "compile",
+     "started_at": "2026-12-19T15:27:23.929374Z",
+     "completed_at": "2026-12-19T15:27:23.944968Z"
+    },
+    {
+     "name": "execute",
+     "started_at": "2026-12-19T15:27:23.945855Z",
+     "completed_at": "2026-12-19T15:27:24.064089Z"
+    }
+   ],
+   "execution_time": 0.13870453834533691,
+   "message": "INSERT 0 250",
+   "failures": null,
+   "unique_id": "model.knot_shore_warehouse.fct_department_margin_by_fiscal_period"
+  },
+  {
+   "status": "pass",
+   "timing": [
+    {
+     "name": "compile",
+     "started_at": "2026-12-19T15:27:24.073326Z",
+     "completed_at": "2026-12-19T15:27:24.078702Z"
+    },
+    {
+     "name": "execute",
+     "started_at": "2026-12-19T15:27:24.079182Z",
+     "completed_at": "2026-12-19T15:27:24.137040Z"
+    }
+   ],
+   "execution_time": 0.06766915321350098,
+   "message": null,
+   "failures": 0,
+   "unique_id": "test.knot_shore_warehouse.assert_margin_mart_keeps_all_department_sales"
+  },
+  {
+   "status": "pass",
+   "timing": [
+    {
+     "name": "compile",
+     "started_at": "2026-12-19T15:27:24.143149Z",
+     "completed_at": "2026-12-19T15:27:24.149039Z"
+    },
+    {
+     "name": "execute",
+     "started_at": "2026-12-19T15:27:24.149472Z",
+     "completed_at": "2026-12-19T15:27:24.157403Z"
+    }
+   ],
+   "execution_time": 0.017592906951904297,
+   "message": null,
+   "failures": 0,
+   "unique_id": "test.knot_shore_warehouse.not_null_fct_department_margin_by_fiscal_period_department_id.594c56b8ac"
+  },
+  {
+   "status": "pass",
+   "timing": [
+    {
+     "name": "compile",
+     "started_at": "2026-12-19T15:27:24.068303Z",
+     "completed_at": "2026-12-19T15:27:24.076213Z"
+    },
+    {
+     "name": "execute",
+     "started_at": "2026-12-19T15:27:24.076856Z",
+     "completed_at": "2026-12-19T15:27:24.163832Z"
+    }
+   ],
+   "execution_time": 0.10947799682617188,
+   "message": null,
+   "failures": 0,
+   "unique_id": "test.knot_shore_warehouse.assert_department_margin_gap_is_confined_to_reconciliation_breaks"
+  },
+  {
+   "status": "success",
+   "timing": [
+    {
+     "name": "compile",
+     "started_at": "2026-12-19T15:27:23.935864Z",
+     "completed_at": "2026-12-19T15:27:23.949877Z"
+    },
+    {
+     "name": "execute",
+     "started_at": "2026-12-19T15:27:23.950385Z",
+     "completed_at": "2026-12-19T15:27:24.212799Z"
+    }
+   ],
+   "execution_time": 0.2798171043395996,
+   "message": "INSERT 0 7430",
+   "failures": null,
+   "unique_id": "model.knot_shore_warehouse.department_summary"
+  },
+  {
+   "status": "pass",
+   "timing": [
+    {
+     "name": "compile",
+     "started_at": "2026-12-19T15:27:24.183848Z",
+     "completed_at": "2026-12-19T15:27:24.194008Z"
+    },
+    {
+     "name": "execute",
+     "started_at": "2026-12-19T15:27:24.194651Z",
+     "completed_at": "2026-12-19T15:27:24.208326Z"
+    }
+   ],
+   "execution_time": 0.03354167938232422,
+   "message": null,
+   "failures": 0,
+   "unique_id": "test.knot_shore_warehouse.not_null_fct_department_margin_by_fiscal_period_fiscal_year.9c221ace4e"
+  },
+  {
+   "status": "pass",
+   "timing": [
+    {
+     "name": "compile",
+     "started_at": "2026-12-19T15:27:24.168782Z",
+     "completed_at": "2026-12-19T15:27:24.182855Z"
+    },
+    {
+     "name": "execute",
+     "started_at": "2026-12-19T15:27:24.188815Z",
+     "completed_at": "2026-12-19T15:27:24.211366Z"
+    }
+   ],
+   "execution_time": 0.05400681495666504,
+   "message": null,
+   "failures": 0,
+   "unique_id": "test.knot_shore_warehouse.not_null_fct_department_margin_by_fiscal_period_fiscal_period.9ab31cc362"
+  },
+  {
+   "status": "no-op",
+   "timing": [
+    {
+     "name": "compile",
+     "started_at": "2026-12-19T15:27:24.239352Z",
+     "completed_at": "2026-12-19T15:27:24.239358Z"
+    },
+    {
+     "name": "execute",
+     "started_at": "2026-12-19T15:27:24.240500Z",
+     "completed_at": "2026-12-19T15:27:24.240516Z"
+    }
+   ],
+   "execution_time": 0.01264643669128418,
+   "message": "NO-OP",
+   "failures": 0,
+   "unique_id": "exposure.knot_shore_warehouse.api_summary_department"
+  },
+  {
+   "status": "no-op",
+   "timing": [
+    {
+     "name": "compile",
+     "started_at": "2026-12-19T15:27:24.244719Z",
+     "completed_at": "2026-12-19T15:27:24.244722Z"
+    },
+    {
+     "name": "execute",
+     "started_at": "2026-12-19T15:27:24.245071Z",
+     "completed_at": "2026-12-19T15:27:24.245079Z"
+    }
+   ],
+   "execution_time": 0.0014297962188720703,
+   "message": "NO-OP",
+   "failures": 0,
+   "unique_id": "exposure.knot_shore_warehouse.api_summary_departments"
+  },
+  {
+   "status": "pass",
+   "timing": [
+    {
+     "name": "compile",
+     "started_at": "2026-12-19T15:27:24.221413Z",
+     "completed_at": "2026-12-19T15:27:24.239874Z"
+    },
+    {
+     "name": "execute",
+     "started_at": "2026-12-19T15:27:24.241174Z",
+     "completed_at": "2026-12-19T15:27:24.269471Z"
+    }
+   ],
+   "execution_time": 0.055205583572387695,
+   "message": null,
+   "failures": 0,
+   "unique_id": "test.knot_shore_warehouse.not_null_fct_department_margin_by_fiscal_period_net_sales.d757da6e02"
+  },
+  {
+   "status": "pass",
+   "timing": [
+    {
+     "name": "compile",
+     "started_at": "2026-12-19T15:27:24.229730Z",
+     "completed_at": "2026-12-19T15:27:24.245723Z"
+    },
+    {
+     "name": "execute",
+     "started_at": "2026-12-19T15:27:24.246729Z",
+     "completed_at": "2026-12-19T15:27:24.280521Z"
+    }
+   ],
+   "execution_time": 0.054897308349609375,
+   "message": null,
+   "failures": 0,
+   "unique_id": "test.knot_shore_warehouse.unique_combination_fct_department_margin_by_fiscal_period_fiscal_year__fiscal_period__department_id.b38aa2fba5"
+  },
+  {
+   "status": "pass",
+   "timing": [
+    {
+     "name": "compile",
+     "started_at": "2026-12-19T15:27:24.253657Z",
+     "completed_at": "2026-12-19T15:27:24.270327Z"
+    },
+    {
+     "name": "execute",
+     "started_at": "2026-12-19T15:27:24.270851Z",
+     "completed_at": "2026-12-19T15:27:24.297753Z"
+    }
+   ],
+   "execution_time": 0.04908943176269531,
+   "message": null,
+   "failures": 0,
+   "unique_id": "test.knot_shore_warehouse.accepted_values_department_summary_period_grain__window__period__store__day.f773e0a76f"
+  },
+  {
+   "status": "pass",
+   "timing": [
+    {
+     "name": "compile",
+     "started_at": "2026-12-19T15:27:24.276481Z",
+     "completed_at": "2026-12-19T15:27:24.284264Z"
+    },
+    {
+     "name": "execute",
+     "started_at": "2026-12-19T15:27:24.285167Z",
+     "completed_at": "2026-12-19T15:27:24.309638Z"
+    }
+   ],
+   "execution_time": 0.035704851150512695,
+   "message": null,
+   "failures": 0,
+   "unique_id": "test.knot_shore_warehouse.assert_department_summary_rows_add_up_to_the_window"
+  },
+  {
+   "status": "pass",
+   "timing": [
+    {
+     "name": "compile",
+     "started_at": "2026-12-19T15:27:24.286989Z",
+     "completed_at": "2026-12-19T15:27:24.301456Z"
+    },
+    {
+     "name": "execute",
+     "started_at": "2026-12-19T15:27:24.301932Z",
+     "completed_at": "2026-12-19T15:27:24.312934Z"
+    }
+   ],
+   "execution_time": 0.02930140495300293,
+   "message": null,
+   "failures": 0,
+   "unique_id": "test.knot_shore_warehouse.unique_combination_department_summary_period_grain__period__department_id__date__store_id.612bc8d6ac"
+  },
+  {
+   "status": "pass",
+   "timing": [
+    {
+     "name": "compile",
+     "started_at": "2026-12-19T15:27:23.820662Z",
+     "completed_at": "2026-12-19T15:27:23.829409Z"
+    },
+    {
+     "name": "execute",
+     "started_at": "2026-12-19T15:27:23.829918Z",
+     "completed_at": "2026-12-19T15:27:24.340936Z"
+    }
+   ],
+   "execution_time": 0.5239386558532715,
+   "message": null,
+   "failures": 0,
+   "unique_id": "test.knot_shore_warehouse.assert_incremental_marts_equal_a_full_rebuild"
+  },
+  {
+   "status": "skipped",
+   "timing": [],
+   "execution_time": 0,
+   "message": null,
+   "failures": null,
+   "unique_id": "model.knot_shore_warehouse.store_summary"
+  },
+  {
+   "status": "skipped",
+   "timing": [],
+   "execution_time": 0,
+   "message": null,
+   "failures": null,
+   "unique_id": "exposure.knot_shore_warehouse.api_summary_stores"
+  },
+  {
+   "status": "skipped",
+   "timing": [],
+   "execution_time": 0,
+   "message": null,
+   "failures": null,
+   "unique_id": "exposure.knot_shore_warehouse.api_summary_store"
+  },
+  {
+   "status": "skipped",
+   "timing": [],
+   "execution_time": 0,
+   "message": null,
+   "failures": null,
+   "unique_id": "test.knot_shore_warehouse.assert_summaries_match_landing"
+  },
+  {
+   "status": "skipped",
+   "timing": [],
+   "execution_time": 0,
+   "message": null,
+   "failures": null,
+   "unique_id": "test.knot_shore_warehouse.accepted_values_store_summary_section__store__day__department__flag.b314122f22"
+  },
+  {
+   "status": "skipped",
+   "timing": [],
+   "execution_time": 0,
+   "message": null,
+   "failures": null,
+   "unique_id": "test.knot_shore_warehouse.unique_combination_store_summary_section__store_id__date__department_id__rule_id.da1046af36"
+  },
+  {
+   "status": "success",
+   "timing": [
+    {
+     "name": "compile",
+     "started_at": "2026-12-19T15:27:24.364472Z",
+     "completed_at": "2026-12-19T15:27:24.367097Z"
+    },
+    {
+     "name": "execute",
+     "started_at": "2026-12-19T15:27:24.367617Z",
+     "completed_at": "2026-12-19T15:27:24.367622Z"
+    }
+   ],
+   "execution_time": 0.00315,
+   "message": "knot_shore_warehouse.on-run-end.0 passed",
+   "failures": 0,
+   "unique_id": "operation.knot_shore_warehouse.knot_shore_warehouse-on-run-end-0"
+  },
+  {
+   "status": "success",
+   "timing": [
+    {
+     "name": "compile",
+     "started_at": "2026-12-19T15:27:24.368123Z",
+     "completed_at": "2026-12-19T15:27:24.370247Z"
+    },
+    {
+     "name": "execute",
+     "started_at": "2026-12-19T15:27:24.370797Z",
+     "completed_at": "2026-12-19T15:27:24.370800Z"
+    }
+   ],
+   "execution_time": 0.002677,
+   "message": "knot_shore_warehouse.on-run-end.1 passed",
+   "failures": 0,
+   "unique_id": "operation.knot_shore_warehouse.knot_shore_warehouse-on-run-end-1"
+  },
+  {
+   "status": "success",
+   "timing": [
+    {
+     "name": "compile",
+     "started_at": "2026-12-19T15:27:24.371262Z",
+     "completed_at": "2026-12-19T15:27:24.373226Z"
+    },
+    {
+     "name": "execute",
+     "started_at": "2026-12-19T15:27:24.373734Z",
+     "completed_at": "2026-12-19T15:27:24.373737Z"
+    }
+   ],
+   "execution_time": 0.002475,
+   "message": "knot_shore_warehouse.on-run-end.2 passed",
+   "failures": 0,
+   "unique_id": "operation.knot_shore_warehouse.knot_shore_warehouse-on-run-end-2"
+  }
+ ],
+ "elapsed_time": 2.238065242767334,
+ "args": {
+  "which": "build"
+ }
+}

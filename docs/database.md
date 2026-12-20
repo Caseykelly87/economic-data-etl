@@ -26,6 +26,8 @@ rolling it back never drops data it did not create. Revision `0002` creates the
 following; `0003`, `0004` and `0005` add an index and columns, noted below.
 Revision `0006` adds `raw.dim_series.frequency` (`monthly`, `quarterly`
 or `annual`), which the macro pipeline fills for every configured series.
+Revision `0007` adds `ops.dbt_builds` and `ops.dbt_test_results`
+([dbt build results](#dbt-build-results)).
 
 `ops.pipeline_runs`, one row per command run:
 
@@ -86,6 +88,61 @@ or `annual`), which the macro pipeline fills for every configured series.
 
 "Data through" is `max(date)` in `grocery.store_daily_metrics`; the
 last run is the row with the highest `run_id`.
+
+## dbt build results
+
+Revision `0007`. `python -m src.dbt_results record` writes them from the
+`run_results.json` dbt leaves in `warehouse/target/` after a build.
+
+`ops.dbt_builds`, one row per recorded build:
+
+| Column | Type | Meaning |
+|---|---|---|
+| `build_id` | bigserial, primary key | |
+| `invocation_id` | uuid, unique | dbt's id for the build, so a build is recorded once |
+| `load_id` | bigint, nullable, references `ops.pipeline_runs` | Newest landing load (`max(load_id)` of `store_daily_metrics`) when the build started; null when the landing tables were empty |
+| `started_at`, `finished_at` | timestamptz | dbt's `invocation_started_at` and `generated_at` |
+| `status` | text | `succeeded`, or `failed` when a test failed or errored or a model errored. A warning alone does not fail a build |
+| `tests_pass`, `tests_warn`, `tests_fail`, `tests_error`, `tests_skipped` | integer | Tests by status |
+| `models_ok`, `models_error`, `models_skipped` | integer | Models by status |
+| `dbt_version` | text | |
+| `recorded_at` | timestamptz | When the row was written |
+
+`ops.dbt_test_results`, one row per test of a build:
+
+| Column | Type | Meaning |
+|---|---|---|
+| `build_id` | bigint, references `ops.dbt_builds`, deleted with it | |
+| `test_id` | text | dbt's unique id without `test.<project>.`; with `build_id`, the primary key |
+| `test_name` | text | The test's name |
+| `model` | text, nullable | The model a generic test is attached to (from `manifest.json`); null for a singular test or without the manifest |
+| `status` | text | `pass`, `warn`, `fail`, `error` or `skipped` (a test downstream of a failure) |
+| `failures` | integer, nullable | Failing rows as dbt counts them; null for a skipped test |
+| `seconds` | double precision | How long the test ran |
+
+- dbt's message text is not stored: for an errored test it can carry SQL
+  and database text. It stays in the build's log.
+- Checks hold the names to letters, digits, underscores (and dots in
+  `test_id`), the statuses to their lists and the counts to zero or more,
+  so a reader can show them without escaping.
+- Each record deletes the test rows of builds that finished more than
+  90 days before (`RETENTION_DAYS`); build rows are kept.
+
+```bash
+python -m src.dbt_results record --results warehouse/target/run_results.json \
+    [--manifest warehouse/target/manifest.json] [--load-id N] [--not-before 2026-12-19T04:07:00Z]
+```
+
+- `--not-before` refuses a results file written before that time, so a
+  file an earlier build left is never recorded as this one. The daily
+  job passes the time the build started.
+- `--load-id` is the newest load when the build started (the daily job
+  reads it before the build); without it, the newest load now.
+- A build already recorded (same invocation id) is left as it is: exit 0.
+- Exit 1, with one `dbt_results_not_recorded` log event giving the
+  reason: no results file, one that cannot be read or is not dbt's, one
+  from an earlier build, tables not migrated yet, or a database error
+  (logged as its class and SQLSTATE only). Exit 2 for a usage error.
 
 ## How a load behaves
 

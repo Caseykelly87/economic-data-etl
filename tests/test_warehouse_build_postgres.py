@@ -198,6 +198,67 @@ def test_a_build_stopped_by_a_store_day_test_leaves_its_serving_marts_behind(
         assert _source_load_ids(engine, mart) == {reloaded}, mart
 
 
+def _record_last_build(engine, not_before):
+    """Record the build that just ran from the files dbt wrote, as the
+    daily job does after every build."""
+    from src.dbt_results import read_build, record_build
+
+    target = WAREHOUSE / "target"
+    build = read_build(target / "run_results.json", target / "manifest.json", not_before)
+    return build, record_build(engine, build)
+
+
+def test_the_recorder_records_a_passing_build_and_one_failed_on_purpose(engine, tmp_path):
+    """A real build that passes, then one in which a test fails on
+    purpose (store 1's sales raised, so the canonical totals test fails):
+    the recorder reads what dbt wrote after each and records both, the
+    second as failed with the failing test named and the tests of the
+    skipped marts counted as skipped."""
+    from datetime import datetime, timezone
+
+    load_canonical_files(engine, macro_runner=_no_macro)
+    started = datetime.now(timezone.utc)
+    assert _build(engine).returncode == 0
+    passed, first = _record_last_build(engine, started)
+    assert passed.status == "succeeded"
+    assert passed.test_counts["fail"] == passed.test_counts["error"] == 0
+    assert first.build_id is not None
+
+    _reload_with_store_one_raised(engine, tmp_path, 1000.0)
+    started = datetime.now(timezone.utc)
+    result = _build(engine)
+    assert result.returncode != 0
+    failed, second = _record_last_build(engine, started)
+    assert failed.status == "failed"
+    assert second.build_id is not None and second.build_id != first.build_id
+
+    with engine.connect() as conn:
+        builds = conn.execute(text(
+            "SELECT status, tests_fail, tests_skipped, load_id "
+            "FROM ops.dbt_builds ORDER BY build_id"
+        )).all()
+        failing = conn.execute(text(
+            "SELECT test_name, failures FROM ops.dbt_test_results "
+            "WHERE build_id = :b AND status = 'fail'"
+        ), {"b": second.build_id}).all()
+    assert [b[0] for b in builds] == ["succeeded", "failed"]
+    assert builds[1][1] >= 1 and builds[1][2] >= 1
+    assert builds[1][3] == _landing_load_id(engine)
+    assert ("assert_store_sales_match_canonical_totals", 1) in [tuple(r) for r in failing]
+
+
+def test_the_recorder_refuses_the_results_of_an_earlier_build(engine):
+    """A results file left by an earlier build is not recorded as this one."""
+    from datetime import datetime, timedelta, timezone
+
+    from src.dbt_results import ResultsFileError
+
+    load_canonical_files(engine, macro_runner=_no_macro)
+    assert _build(engine).returncode == 0
+    with pytest.raises(ResultsFileError, match="from an earlier build"):
+        _record_last_build(engine, datetime.now(timezone.utc) + timedelta(seconds=5))
+
+
 def _tree_with_openings(root: Path, dates: list[date], opens: dict[int, date]) -> Path:
     """A canonical tree in which each store in ``opens`` opens on its date:
     its dimension row says so and it has no rows before it."""
