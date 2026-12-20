@@ -13,7 +13,7 @@ Two Python pipelines that share config, logging and CI:
   output in `data/processed/canonical/` is the frozen two-year reference
   that the [API](https://github.com/Caseykelly87/economic-data-api)
   bundles as its fixture data. The public
-  [portal](https://knot-shore-portal.vercel.app) is live on Vercel,
+  [portal](https://knotshore.caseykelly.dev) is live on Vercel,
   reading the Cloud Run API and Neon Postgres, which the daily job in
   [knot-shore-platform](https://github.com/Caseykelly87/knot-shore-platform)
   loads. That job uses the same code to write each business date to
