@@ -54,12 +54,12 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Callable
-from zoneinfo import ZoneInfo
 
 import structlog
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import SQLAlchemyError
 
+from src.business_time import BUSINESS_TIMEZONE
 from src.db import (
     DatabaseUrlError,
     create_db_engine,
@@ -86,7 +86,6 @@ from src.grocery_load import (
 from src.observability import configure_logging
 from src.sim_ingest import date_range, load_chain_identity
 
-BUSINESS_TIMEZONE = ZoneInfo("America/Chicago")
 REPO_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_CANONICAL_DIR = REPO_ROOT / "data" / "processed" / "canonical"
 MACRO_TIMEOUT_SECONDS = 900

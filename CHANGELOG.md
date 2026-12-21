@@ -47,6 +47,9 @@ regenerated for the reference chain (re-baseline below).
   address.
 
 ### Changed
+- `combine_fact_tables` takes `frames` and `extra_frames`; the old names
+  `fred_frames` and `bls_frame` no longer matched how the pipeline calls
+  it.
 - README: the portal link points at https://knotshore.caseykelly.dev, the
   portal's public address.
 - Trade area profiles are data: the rules file declares the profiles it
@@ -93,6 +96,11 @@ regenerated for the reference chain (re-baseline below).
   `openpyxl` and `et_xmlfile`, which only it needed.
 
 ### Fixed
+- The macro refresh takes its dates in America/Chicago, as the grocery
+  side does: the BLS end year, the date in a snapshot file name and the
+  time in a series metadata file. Before, it used the runner's local
+  clock, so on a UTC runner the two sides disagreed for six hours a day.
+  The metadata time now carries its UTC offset.
 - `run-daily` with no dates to load refreshes `dim_stores` from the sim
   output's store file when its manifest names a chain, after the same
   chain check as a load, and records that chain, so columns revision
