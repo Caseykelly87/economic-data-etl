@@ -109,6 +109,20 @@ SHA-256 comparison of repeat runs for determinism.
   table of the database contract with the exact columns, types, order,
   nullability and indexes (read from `information_schema`), adopts macro
   tables that already hold rows, and is a no-op the second time.
+- `test_triage_postgres.py`: the triage schema (revision `0008`) as the
+  API reaches it, under `SET LOCAL ROLE ks_app` with the user set for one
+  transaction: a matrix of viewer, analyst, non-member and no user against
+  every read and write of the five tables; the user setting not outliving
+  its transaction; one audit row per write with actor and request id; the
+  audit log and notes refusing changes, also from the owner; the version
+  bump and a stale update matching nothing; acknowledgements and writers
+  that cannot be forged; a date rebuild of the mart keeping triage rows
+  and `orphaned_triage()` listing the missing flag; demo sandboxes (seed,
+  50 live, the 300, 100 and 500 caps, expiry, purge returning only users
+  left with no workspace); `ks_reader` unable to read the schema; and the
+  revision rolling back on its own. A table with the mart's contract
+  columns stands in for `marts.exception_list`. It creates `ks_reader` and
+  `ks_app` when missing.
 - `test_grocery_load_postgres.py`: the grocery database load. The
   database slice equals the canonical files to the bit after a one-batch
   load, after daily runs that need both detection look-backs, and (with

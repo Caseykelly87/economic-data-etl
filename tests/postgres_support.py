@@ -31,6 +31,7 @@ ENV_VAR = "TEST_DATABASE_URL"
 # Every schema the migrations, the macro code and dbt create.
 OWNED_SCHEMAS: tuple[str, ...] = (
     "raw", "staging", "public_analytics", "grocery", "ops", "grocery_staging", "marts",
+    "triage",
 )
 
 

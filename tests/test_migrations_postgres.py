@@ -68,6 +68,33 @@ CONTRACT: dict[str, list[tuple[str, str, bool]]] = {
         ("build_id", B, False), ("test_id", T, False), ("test_name", T, False),
         ("model", T, True), ("status", T, False), ("failures", INT, True), ("seconds", F, False),
     ],
+    "triage.workspaces": [
+        ("workspace_id", "uuid", False), ("kind", T, False), ("created_by", T, False),
+        ("created_at", "timestamp with time zone", False),
+        ("expires_at", "timestamp with time zone", True),
+    ],
+    "triage.members": [
+        ("workspace_id", "uuid", False), ("user_id", T, False), ("role", T, False),
+        ("added_at", "timestamp with time zone", False),
+    ],
+    "triage.exception_triage": [
+        ("workspace_id", "uuid", False), ("flag_date", D, False), ("store_id", INT, False),
+        ("rule_id", T, False), ("status", T, False), ("acknowledged_by", T, True),
+        ("acknowledged_at", "timestamp with time zone", True), ("updated_by", T, False),
+        ("updated_at", "timestamp with time zone", False), ("version", INT, False),
+    ],
+    "triage.exception_notes": [
+        ("note_id", B, False), ("workspace_id", "uuid", False), ("flag_date", D, False),
+        ("store_id", INT, False), ("rule_id", T, False), ("author_id", T, False),
+        ("body", T, False), ("created_at", "timestamp with time zone", False),
+    ],
+    "triage.audit_log": [
+        ("audit_id", B, False), ("workspace_id", "uuid", False),
+        ("occurred_at", "timestamp with time zone", False), ("actor_id", T, False),
+        ("action", T, False), ("flag_date", D, False), ("store_id", INT, False),
+        ("rule_id", T, False), ("old_value", "jsonb", True), ("new_value", "jsonb", True),
+        ("request_id", T, True),
+    ],
     "raw.fact_economic_observations": [
         ("series_id", T, False), ("series_name", T, False), ("date", T, False),
         ("value", F, True), ("source", T, False),

@@ -600,7 +600,9 @@ load, the grocery load) are skipped unless `TEST_DATABASE_URL` names a
 database whose name ends in `_test` or starts with `test_`, so a plain
 `pytest` needs no database. Under `-n`, each worker uses a database
 named after the one in `TEST_DATABASE_URL` and creates it on first use,
-so the role needs `CREATEDB`; `--dist loadfile` keeps each file on one
+so the role needs `CREATEDB`. The triage tests create the roles
+`ks_reader` and `ks_app` when they are missing, so the role also needs
+`CREATEROLE`, or to be a superuser as in CI; `--dist loadfile` keeps each file on one
 worker, which keeps the two dbt build tests from sharing
 `warehouse/target` at the same time. `ETL_FULL_DAILY_TEST=1` adds the test that
 loads all 731 days one at a time (about 60 seconds); CI leaves it out and runs the shorter daily-load test that
