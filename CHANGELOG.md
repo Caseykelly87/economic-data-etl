@@ -11,6 +11,19 @@ any number of them, and a chain id on every run. The canonical files are
 regenerated for the reference chain (re-baseline below).
 
 ### Added
+- Unique keys on the landing tables (revision `0009`): `(date, store_id)`
+  on store rows, `(date, store_id, rule_id)` on flags and
+  `(date, line_no)` on all three daily tables, so a date written twice is
+  refused. Department rows keep no natural key, because the sim's exact
+  duplicates land as they arrive. The revision deletes nothing and fails
+  on a database that already holds a duplicate.
+- Reloading a date inside the loaded window detects again the later dates
+  whose look-back windows read it (each store's next 28 rows, and the
+  dates 364 days on) in the same transaction, and rewrites only the dates
+  whose flags change, so the stored flags always equal one batch run.
+  `python -m src.grocery_cli redetect --start D --end D` does the same
+  for a range on purpose and prints the flag counts per rule before and
+  after; `--dry-run` keeps nothing. The daily job never runs it.
 - The `triage` schema (revision `0008`) for exception triage: workspaces,
   members (viewer or analyst), a status, acknowledgement and notes per
   flag of `marts.exception_list`, and an audit log written by triggers.

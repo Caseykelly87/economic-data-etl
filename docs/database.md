@@ -29,7 +29,8 @@ or `annual`), which the macro pipeline fills for every configured series.
 Revision `0007` adds `ops.dbt_builds` and `ops.dbt_test_results`
 ([dbt build results](#dbt-build-results)).
 Revision `0008` adds the `triage` schema
-([Exception triage](#exception-triage)).
+([Exception triage](#exception-triage)). Revision `0009` adds the
+unique keys of the three daily tables, noted below.
 
 `ops.pipeline_runs`, one row per command run:
 
@@ -66,13 +67,22 @@ Revision `0008` adds the `triage` schema
   same float the parquet file holds. NaN (`avg_basket_size` on a day with
   no transactions, `labor_cost_pct` on a day with no sales) is stored as
   NULL.
-- The three daily tables have no primary key and no uniqueness on
-  `(date, store_id, ...)`: the sim injects exact duplicate department
-  rows on purpose and detection is measured on finding them. Each has
-  an index on `(date)` and on `(store_id, date)`; revision `0003` adds
-  `(department_id, date)` on `department_daily_metrics` for reads of one
-  department across every date. `load_id` references
-  `ops.pipeline_runs`.
+- Unique keys (revision `0009`): `(date, store_id)` on
+  `store_daily_metrics`, `(date, store_id, rule_id)` on `anomaly_flags`
+  (the key triage uses for a flag), and `(date, line_no)` on all three
+  daily tables, so a date written twice is refused. Department rows have
+  no natural key: the sim injects exact duplicate department rows on
+  purpose, landing keeps rows as they arrive and detection is measured
+  on finding them; staging keeps one copy and tests its key. The
+  platform's decision record on landing keys gives the reasoning. A
+  duplicate is refused with the key's index named, and the load rolls
+  back; the revision itself deletes nothing, so it fails on a database
+  that already holds a duplicate, and reloading that date with
+  `backfill` replaces its rows.
+- Each daily table also has an index on `(date)` and on
+  `(store_id, date)`; revision `0003` adds `(department_id, date)` on
+  `department_daily_metrics` for reads of one department across every
+  date. `load_id` references `ops.pipeline_runs`.
 - `line_no` is the row's 0-based position within its date in the order
   the batch transform emits rows (store rows by store; department rows
   by store and department, duplicates in file order; flags by store and
@@ -320,8 +330,17 @@ For a range of business dates, `src/grocery_load.py`:
 A range that starts before the first loaded date, or after the day
 after the last one, is refused: either would change the history that
 dates already loaded were detected with, or leave a hole in it.
-Replacing dates inside the loaded window is allowed; later dates are
-not re-detected, which matters only if the replaced values differ.
+Replacing dates inside the loaded window is allowed. The later dates
+whose look-back windows read a replaced date (each store's next 28
+rows, and the dates 364 days on) are then detected again from the
+database in the same transaction (`src/redetect.py`), and only the
+dates whose flags change are rewritten: their flags are replaced and
+every row of those dates takes the run's `load_id`, so the incremental
+marts rebuild them, while store and department values stay. The run's
+`detail` says how many dates changed and how many flags were added and
+removed. After any sequence of loads the stored flags therefore equal
+one batch detection over the stored rows. An append, which is what the
+daily run does, has no later dates and does no extra work.
 
 The commands record themselves in `ops.pipeline_runs`. The run row is
 written and closed in its own transactions, so a failed load is
@@ -352,6 +371,7 @@ python -m src.grocery_cli load-canonical [--canonical-dir data/processed/canonic
 python -m src.grocery_cli backfill --sim-output-root R --start 2024-01-01 --end 2025-12-31 [--trigger NAME]
 python -m src.grocery_cli run-daily --sim-output-root R [--through YYYY-MM-DD] [--with-macro] [--trigger NAME]
 python -m src.grocery_cli pending-dates [--through YYYY-MM-DD]
+python -m src.grocery_cli redetect --start YYYY-MM-DD --end YYYY-MM-DD [--dry-run] [--rules-path P] [--trigger NAME]
 ```
 
 - `load-canonical` loads the four committed parquet files as they are,
@@ -372,11 +392,27 @@ python -m src.grocery_cli pending-dates [--through YYYY-MM-DD]
 - `pending-dates` prints the dates `run-daily` would load as one JSON
   line, `{"start": "2026-11-30", "end": "2026-12-01", "days": 2}`, or
   nulls and 0, so a caller can generate them with the sim first.
+- `redetect` detects a loaded date range again from the rows in the
+  database, with the rules of the chain the database holds (or
+  `--rules-path`), and rewrites the dates whose flags change, as a
+  reload does for its later dates. It loads no store or department
+  values, so its run row has no business dates; `rows_flags` is the
+  flag rows it wrote and `detail` names the range and the changes. It
+  prints one JSON line: the dates changed, flags added and removed, the
+  flag count per rule before and after, and how many triage rows of the
+  range no longer have their flag (they are kept, and show as orphans
+  once the marts are rebuilt). `--dry-run` does the same inside one
+  transaction that is rolled back, run row included, so nothing is
+  kept. The range must lie inside the loaded dates, and a database
+  without the promotion schedule (seeded only with `load-canonical`) is
+  refused, because `gross_margin_band` cannot be judged without it. The
+  daily job never runs it; it is started on purpose, for example after
+  a change to the rules, and the marts are rebuilt afterwards.
 - `--with-macro` runs the macro refresh (`python -m src.main`) after the
   grocery load and records its result in `macro_status`. A macro failure
   does not change the exit code. Without the flag `macro_status` is
   `skipped`.
-- `--trigger NAME` (`backfill`, `run-daily`) records what started the
+- `--trigger NAME` (`backfill`, `run-daily`, `redetect`) records what started the
   run in the row's `trigger` column, written when the run starts so a
   failed run keeps it. Without the argument, or with a blank one, the
   command reads `KS_RUN_TRIGGER`; an empty value in both means no
@@ -395,8 +431,9 @@ python -m src.grocery_cli pending-dates [--through YYYY-MM-DD]
   | `compose-rehearsal` | the local stack rehearsal |
 
 Exit codes: 0 success, 1 a pipeline or database error (one
-`grocery_load_failed`, `pending_dates_failed`, `database_config_failed`,
-`run_in_progress` or `run_bookkeeping_failed` log event names it), 2 a usage error. A database error is logged, and stored in `detail`, as its error class,
+`grocery_load_failed`, `pending_dates_failed`, `redetect_failed`,
+`database_config_failed`, `run_in_progress` or `run_bookkeeping_failed`
+log event names it), 2 a usage error. A database error is logged, and stored in `detail`, as its error class,
 the driver's class and the SQLSTATE only, never the driver's text (it
 names the host and role and can carry the statement); `detail` is cut
 to 500 characters. Logs

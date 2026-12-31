@@ -108,7 +108,10 @@ SHA-256 comparison of repeat runs for determinism.
 - `test_migrations_postgres.py`: `alembic upgrade head` creates every
   table of the database contract with the exact columns, types, order,
   nullability and indexes (read from `information_schema`), adopts macro
-  tables that already hold rows, and is a no-op the second time.
+  tables that already hold rows, and is a no-op the second time. The
+  unique keys of revision `0009` refuse a second row on each key, keep
+  exact duplicate department rows, come and go with their revision, and
+  an upgrade over an existing duplicate fails and stays at `0008`.
 - `test_triage_postgres.py`: the triage schema (revision `0008`) as the
   API reaches it, under `SET LOCAL ROLE ks_app` with the user set for one
   transaction: a matrix of viewer, analyst, non-member and no user against
@@ -123,6 +126,16 @@ SHA-256 comparison of repeat runs for determinism.
   revision rolling back on its own. A table with the mart's contract
   columns stands in for `marts.exception_list`. It creates `ks_reader` and
   `ks_app` when missing.
+- `test_redetect_postgres.py`: re-detection. A reload with one store's
+  sales raised leaves the window's flags equal to one batch detection
+  over the final rows, to the bit, and rewrites only the later dates
+  whose flags change (with every row of those dates under the run's id);
+  an unchanged reload or an append rewrites none; the dependent dates are
+  each store's next 28 rows and the dates 364 days on, cut at the last
+  loaded date and merged; `redetect` restores stale flags once, records
+  its run, counts triage rows that lose their flag without deleting
+  them, refuses a range outside the loaded dates and a database without
+  the promotion schedule; `--dry-run` keeps nothing.
 - `test_grocery_load_postgres.py`: the grocery database load. The
   database slice equals the canonical files to the bit after a one-batch
   load, after daily runs that need both detection look-backs, and (with
