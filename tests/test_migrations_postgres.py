@@ -154,15 +154,137 @@ def test_upgrade_creates_every_contract_table_exactly(engine):
             assert _columns(conn, qualified) == expected, qualified
 
 
-def test_daily_tables_are_indexed_on_date_and_store_date_without_uniqueness(engine):
+def _unique_indexes(conn, qualified: str) -> set[str]:
+    schema, table = qualified.split(".")
+    rows = conn.execute(text(
+        "SELECT indexdef FROM pg_indexes WHERE schemaname = :s AND tablename = :t "
+        "AND indexdef LIKE 'CREATE UNIQUE INDEX%'"
+    ), {"s": schema, "t": table}).fetchall()
+    return {r[0].split(" USING btree ")[1] for r in rows}
+
+
+# The unique keys revision 0009 adds. Department rows have no natural
+# key: the sim's exact duplicates land as they are.
+UNIQUE_KEYS = {
+    "grocery.store_daily_metrics": {"(date, store_id)", "(date, line_no)"},
+    "grocery.department_daily_metrics": {"(date, line_no)"},
+    "grocery.anomaly_flags": {"(date, store_id, rule_id)", "(date, line_no)"},
+}
+
+
+def test_daily_tables_are_indexed_on_date_and_store_date(engine):
     upgrade_database(engine.url.render_as_string(hide_password=False))
     with engine.connect() as conn:
         for table in ("store_daily_metrics", "anomaly_flags"):
-            assert _indexes(conn, f"grocery.{table}") == {"(date)", "(store_id, date)"}, table
+            qualified = f"grocery.{table}"
+            assert _indexes(conn, qualified) == {
+                "(date)", "(store_id, date)", *UNIQUE_KEYS[qualified],
+            }, table
+        assert _indexes(conn, "grocery.department_daily_metrics") == {
+            "(date)", "(store_id, date)", "(department_id, date)", "(date, line_no)",
+        }
+        assert _indexes(conn, "grocery.dim_stores") == {"(store_id)"}
+
+
+def test_unique_keys_are_exactly_the_contract_keys(engine):
+    upgrade_database(engine.url.render_as_string(hide_password=False))
+    with engine.connect() as conn:
+        for qualified, keys in UNIQUE_KEYS.items():
+            assert _unique_indexes(conn, qualified) == keys, qualified
+        assert _unique_indexes(conn, "grocery.promotions") == set()
+
+
+def test_unique_keys_come_and_go_with_their_revision(engine):
+    """Rolling back revision 0009 removes the five unique indexes and
+    nothing else; upgrading again restores them."""
+    url = engine.url.render_as_string(hide_password=False)
+    upgrade_database(url)
+    downgrade_database(url, "0008")
+    with engine.connect() as conn:
+        for qualified in UNIQUE_KEYS:
+            assert _unique_indexes(conn, qualified) == set(), qualified
         assert _indexes(conn, "grocery.department_daily_metrics") == {
             "(date)", "(store_id, date)", "(department_id, date)",
         }
-        assert _indexes(conn, "grocery.dim_stores") == {"(store_id)"}
+    upgrade_database(url)
+    with engine.connect() as conn:
+        for qualified, keys in UNIQUE_KEYS.items():
+            assert _unique_indexes(conn, qualified) == keys, qualified
+
+
+def _run_id(conn) -> int:
+    return int(conn.execute(text(
+        "INSERT INTO ops.pipeline_runs (started_at, status) "
+        "VALUES (now(), 'running') RETURNING run_id"
+    )).scalar_one())
+
+
+STORE_ROW = (
+    "INSERT INTO grocery.store_daily_metrics VALUES "
+    "('2024-01-01', :store, 100.0, 10, 10.0, 0.1, :run, :line)"
+)
+FLAG_ROW = (
+    "INSERT INTO grocery.anomaly_flags VALUES "
+    "('2024-01-01', :store, :rule, 1.0, 2.0, 3.0, 1.0, 1.0, 'info', :run, :line)"
+)
+
+
+@pytest.mark.parametrize(
+    ("statement", "first", "second", "key"),
+    [
+        (STORE_ROW, {"store": 1, "line": 0}, {"store": 1, "line": 1},
+         "store_daily_metrics_date_store_key"),
+        (STORE_ROW, {"store": 1, "line": 0}, {"store": 2, "line": 0},
+         "store_daily_metrics_date_line_key"),
+        (FLAG_ROW, {"store": 1, "rule": "revenue_band", "line": 0},
+         {"store": 1, "rule": "revenue_band", "line": 1}, "anomaly_flags_date_store_rule_key"),
+        (FLAG_ROW, {"store": 1, "rule": "revenue_band", "line": 0},
+         {"store": 2, "rule": "yoy_comp", "line": 0}, "anomaly_flags_date_line_key"),
+    ],
+)
+def test_a_second_row_with_the_same_key_is_refused(engine, statement, first, second, key):
+    upgrade_database(engine.url.render_as_string(hide_password=False))
+    with pytest.raises(Exception, match=key):
+        with engine.begin() as conn:
+            run = _run_id(conn)
+            conn.execute(text(statement), {**first, "run": run})
+            conn.execute(text(statement), {**second, "run": run})
+
+
+def test_a_date_written_twice_is_refused_in_the_department_table(engine):
+    """Department rows have no natural key, but a second copy of a whole
+    date repeats its line numbers."""
+    upgrade_database(engine.url.render_as_string(hide_password=False))
+    with pytest.raises(Exception, match="department_daily_metrics_date_line_key"):
+        with engine.begin() as conn:
+            run = _run_id(conn)
+            for _copy in range(2):
+                conn.execute(text(
+                    "INSERT INTO grocery.department_daily_metrics VALUES "
+                    "('2024-01-01', 1, 3, 10.5, 2, 4, 0.3, :run, 0)"
+                ), {"run": run})
+
+
+def test_upgrade_refuses_existing_duplicates_and_rolls_back(engine):
+    """Revision 0009 deletes nothing: with a duplicate store-day in place
+    the upgrade fails on that key and the database stays at 0008."""
+    url = engine.url.render_as_string(hide_password=False)
+    upgrade_database(url, "0008")
+    with engine.begin() as conn:
+        run = _run_id(conn)
+        for line in (0, 1):
+            conn.execute(text(STORE_ROW), {"store": 1, "line": line, "run": run})
+    with pytest.raises(Exception, match="store_daily_metrics_date_store_key"):
+        upgrade_database(url)
+    with engine.connect() as conn:
+        assert conn.execute(text(
+            "SELECT version_num FROM alembic_version"
+        )).scalar_one() == "0008"
+        for qualified in UNIQUE_KEYS:
+            assert _unique_indexes(conn, qualified) == set(), qualified
+        assert conn.execute(text(
+            "SELECT count(*) FROM grocery.store_daily_metrics"
+        )).scalar_one() == 2
 
 
 def test_department_date_index_comes_and_goes_with_its_revision(engine):
