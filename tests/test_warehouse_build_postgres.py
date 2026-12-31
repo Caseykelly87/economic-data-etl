@@ -27,9 +27,11 @@ import pytest
 from sqlalchemy import text
 
 from src.db import create_db_engine
-from src.grocery_cli import backfill, load_canonical_files
+from src.grocery_cli import backfill, load_canonical_files, redetect
+from src.grocery_load import sync_promotions
 from src.migrate import upgrade_database
-from tests.canonical_tree import write_tree
+from src.sim_ingest import load_promotions
+from tests.canonical_tree import PROMOTIONS, write_tree
 from tests.postgres_support import reset_database, url_or_skip
 
 pytestmark = pytest.mark.postgres
@@ -154,6 +156,49 @@ def test_an_incremental_build_leaves_the_rows_of_unchanged_dates_alone(engine, t
     assert after == before
     assert _source_load_ids(engine, "exception_list") == {reloaded}
     assert _is_current(engine, "exception_list")
+
+
+def test_a_redetect_run_is_rebuilt_by_the_next_build_and_reads_as_current(engine):
+    """``redetect`` rewrites flags and moves the run id of every row of
+    the dates it changes, without loading store or department values.
+    The next build rebuilds those dates, and every serving mart reads as
+    current again."""
+    load_canonical_files(engine, macro_runner=_no_macro)
+    # The canonical files hold no promotion schedule; detection needs it.
+    with engine.begin() as conn:
+        sync_promotions(conn, 1, load_promotions(PROMOTIONS))
+    # A date whose flags are all store-grain rules, so the warehouse's
+    # department tests still pass while its flags are missing.
+    with engine.begin() as conn:
+        stale = conn.execute(text(
+            "SELECT date FROM grocery.anomaly_flags GROUP BY date "
+            "HAVING count(*) >= 2 AND bool_and(rule_id NOT IN "
+            "('department_coverage', 'department_reconciliation', 'gross_margin_band')) "
+            "ORDER BY date LIMIT 1"
+        )).scalar_one()
+        expected = conn.execute(text(
+            "SELECT count(*) FROM grocery.anomaly_flags WHERE date = :d"
+        ), {"d": stale}).scalar_one()
+        conn.execute(text("DELETE FROM grocery.anomaly_flags WHERE date = :d"), {"d": stale})
+    result = _build(engine)
+    assert result.returncode == 0, result.stdout[-2000:]
+    mart_flags = "SELECT count(*) FROM marts.exception_list WHERE date = :d"
+    with engine.connect() as conn:
+        assert conn.execute(text(mart_flags), {"d": stale}).scalar_one() == 0
+
+    outcome, report = redetect(engine, stale, stale)
+    assert outcome.status == "succeeded"
+    assert report is not None and report.counts.flags_added == expected
+    for mart in SERVING_MARTS:
+        assert not _is_current(engine, mart), mart
+
+    result = _build(engine)
+    assert result.returncode == 0, result.stdout[-2000:]
+    with engine.connect() as conn:
+        assert conn.execute(text(mart_flags), {"d": stale}).scalar_one() == expected
+    for mart in SERVING_MARTS:
+        assert _source_load_ids(engine, mart) == {outcome.run_id}, mart
+        assert _is_current(engine, mart), mart
 
 
 def test_a_build_stopped_by_a_store_day_test_leaves_its_serving_marts_behind(

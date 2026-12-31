@@ -19,7 +19,8 @@ macro warehouse tables and the error and logging conventions.
 | `src/exceptions.py` | `SimIngestError` and `DetectionError` families, and `DatabaseLoadError`. |
 | `src/db.py` | Reads `DATABASE_URL` and moves every accepted Postgres spelling onto the psycopg2 driver. |
 | `src/grocery_load.py` | Database sink: reads a date range from the sim tree, refuses a chain other than the database's, detects it with the loaded rows of the 364 days before as history, and replaces those dates in the `grocery` landing tables in one transaction (delete, then `COPY`). |
-| `src/grocery_cli.py` | Database CLI: `load-canonical`, `backfill`, `run-daily`, `pending-dates`; picks the chain's rules, records each run, what triggered it and its chain in `ops.pipeline_runs`. |
+| `src/grocery_cli.py` | Database CLI: `load-canonical`, `backfill`, `run-daily`, `pending-dates`, `redetect`; picks the chain's rules, records each run, what triggered it and its chain in `ops.pipeline_runs`. |
+| `src/redetect.py` | Detects again the later dates whose look-back windows read a reloaded date, and any range `redetect` is given, rewriting only the dates whose flags change. |
 | `src/migrate.py`, `migrations/` | Alembic migrations for every Postgres table, and a helper to run them from Python. |
 | `scripts/build_canonical_fixtures.py` | Runs `sim_cli`, `detect_cli` and the evaluation into a staging folder, then publishes all files. |
 | `scripts/evaluate_detection.py` | Scores the department rules against the sim's `anomaly_log.csv` and counts the value rules' flags as unlabelled outliers, for the training seed and, when given, a holdout seed scored with the same thresholds. |

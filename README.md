@@ -123,7 +123,11 @@ chain's rules, and is refused if the database already holds another
 chain. History loaded before runs recorded their chain counts as
 `reference-8`, the only chain loaded then; only a database with no
 grocery history takes any chain. Detection reads only the 364 days of store rows before the dates
-it loads, which is all the look-back rules use. `backfill` and `run-daily` take `--trigger NAME` (or
+it loads, which is all the look-back rules use. Reloading a date inside the loaded window
+also detects again the later dates whose look-backs read it, so the stored flags always equal
+one batch run; `redetect --start D --end D` does the same for a range on purpose (with
+`--dry-run`, it only reports). The landing tables have unique keys on store-day, flag and
+row position; department rows keep the sim's duplicates. `backfill` and `run-daily` take `--trigger NAME` (or
 `KS_RUN_TRIGGER`) and record what started the run in
 `ops.pipeline_runs.trigger`: `cloud-scheduler`, `github-schedule`,
 `manual` or `compose-rehearsal` from the daily job. Rows go in with `COPY`; on the frozen

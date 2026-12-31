@@ -280,8 +280,9 @@ contract constraints. The pytest tests in the repository's
 `tests/test_warehouse_build_postgres.py` (run when `KS_DBT_PYTHON` names
 this environment's python and `TEST_DATABASE_URL` a throwaway database)
 run real builds and check `marts.mart_builds`, that an incremental build
-leaves unchanged dates' rows untouched, and the figures when stores open
-part-way through. Twelve singular tests in
+leaves unchanged dates' rows untouched, that a `redetect` run's dates are
+rebuilt by the next build and every serving mart then reads as current,
+and the figures when stores open part-way through. Twelve singular tests in
 `tests/` here state business rules; each returns the rows that break the
 rule:
 
