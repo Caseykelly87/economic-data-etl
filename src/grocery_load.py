@@ -28,7 +28,7 @@ import io
 import math
 import re
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterator
@@ -55,6 +55,7 @@ from sqlalchemy.exc import DBAPIError
 
 from src.detect_rules import HISTORY_DAYS, detect_range
 from src.exceptions import DatabaseLoadError
+from src.redetect import RedetectCounts, redetect_dependents
 from src.schemas import (
     ANOMALY_FLAG_COLUMNS,
     DEPARTMENT_DAILY_METRICS_COLUMNS,
@@ -138,16 +139,19 @@ DAILY_TABLES = (store_daily_metrics, department_daily_metrics, anomaly_flags)
 
 @dataclass
 class LoadCounts:
-    """Rows written by one load."""
+    """Rows written by one load, and what re-detecting later dates
+    changed (:mod:`src.redetect`)."""
 
     store: int = 0
     department: int = 0
     flags: int = 0
+    redetected: RedetectCounts = field(default_factory=RedetectCounts)
 
     def __iadd__(self, other: LoadCounts) -> LoadCounts:
         self.store += other.store
         self.department += other.department
         self.flags += other.flags
+        self.redetected += other.redetected
         return self
 
 
@@ -408,7 +412,7 @@ def landing_csv(df: pd.DataFrame, columns: tuple[str, ...], run_id: int) -> str:
     return out.to_csv(index=False, header=False, na_rep=COPY_NULL, lineterminator="\n")
 
 
-def _copy_rows(
+def copy_rows(
     conn: Connection, table: Table, df: pd.DataFrame, columns: tuple[str, ...], run_id: int,
 ) -> int:
     """Stream ``df`` into ``table`` with one ``COPY`` on the transaction's
@@ -441,7 +445,8 @@ def _copy_rows(
     return len(df)
 
 
-def _lock(conn: Connection) -> None:
+def take_load_lock(conn: Connection) -> None:
+    """Take the transaction-level advisory lock that serialises loads."""
     conn.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": ADVISORY_LOCK_KEY})
 
 
@@ -492,7 +497,7 @@ def replace_dates(
         (department_daily_metrics, department_df, DEPARTMENT_DAILY_METRICS_COLUMNS),
         (anomaly_flags, flags_df, ANOMALY_FLAG_COLUMNS),
     )
-    written = [_copy_rows(conn, table, df, columns, run_id) for table, df, columns in batches]
+    written = [copy_rows(conn, table, df, columns, run_id) for table, df, columns in batches]
     return LoadCounts(store=written[0], department=written[1], flags=written[2])
 
 
@@ -593,7 +598,7 @@ def load_sim_range(
     """
     dates = date_range(start, end)
     with engine.begin() as conn:
-        _lock(conn)
+        take_load_lock(conn)
         check_chain_allowed(conn, chain_id)
         check_range_allowed(conn, start, end)
         outputs = build_outputs(sim_output_root, dates=dates)
@@ -615,6 +620,9 @@ def load_sim_range(
         upsert_dim_stores(conn, dim_df)
         sync_promotions(conn, run_id, promotions_df)
         counts = replace_dates(conn, run_id, start, end, store_df, department_df, flags)
+        # A range inside the loaded window changes the look-back windows
+        # of later dates; detect those again in the same transaction.
+        counts.redetected = redetect_dependents(conn, run_id, start, end, rules_config)
     log.info(
         "dates_loaded", run_id=run_id, start=start.isoformat(), end=end.isoformat(),
         rows_store=counts.store, rows_department=counts.department, rows_flags=counts.flags,
@@ -643,7 +651,7 @@ def refresh_dim_stores(engine: Engine, sim_output_root: Path, chain_id: str) -> 
     """
     dim_df = build_dim_stores_frame(load_dim_stores(sim_output_root))
     with engine.begin() as conn:
-        _lock(conn)
+        take_load_lock(conn)
         check_chain_allowed(conn, chain_id)
         upsert_dim_stores(conn, dim_df)
     log.info("dim_stores_refreshed", stores=len(dim_df), chain_id=chain_id)
@@ -679,7 +687,7 @@ def load_canonical(
     store_df = frames["store"]
     start, end = min(store_df["date"]), max(store_df["date"])
     with engine.begin() as conn:
-        _lock(conn)
+        take_load_lock(conn)
         check_chain_allowed(conn, CANONICAL_CHAIN_ID)
         check_range_allowed(conn, start, end)
         upsert_dim_stores(conn, frames["dim_stores"])

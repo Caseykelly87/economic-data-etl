@@ -401,7 +401,7 @@ def test_copy_writes_exactly_what_a_row_by_row_insert_writes(engine, monkeypatch
         reset_database(engine)
         upgrade_database(engine.url.render_as_string(hide_password=False))
         if writer is not None:
-            monkeypatch.setattr(grocery_load, "_copy_rows", writer)
+            monkeypatch.setattr(grocery_load, "copy_rows", writer)
         with engine.begin() as conn:
             run_id = conn.execute(text(
                 "INSERT INTO ops.pipeline_runs (started_at, status) "
@@ -517,14 +517,14 @@ def test_a_failure_part_way_through_a_date_rolls_the_date_back(
     the date keeps its earlier rows and the run is recorded as failed."""
     day = date(2024, 2, 1)
     first = backfill(engine, window_tree, WINDOW_START, day, macro_runner=_no_macro)
-    original_copy = grocery_load._copy_rows
+    original_copy = grocery_load.copy_rows
 
     def failing_copy(conn, table, df, columns, run_id):
         if columns == ANOMALY_FLAG_COLUMNS:
             raise grocery_load.DatabaseLoadError("simulated failure while writing flags")
         return original_copy(conn, table, df, columns, run_id)
 
-    monkeypatch.setattr(grocery_load, "_copy_rows", failing_copy)
+    monkeypatch.setattr(grocery_load, "copy_rows", failing_copy)
     outcome = backfill(engine, window_tree, day, day, macro_runner=_no_macro)
 
     assert outcome.status == "failed"

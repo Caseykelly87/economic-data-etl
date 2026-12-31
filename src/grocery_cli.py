@@ -15,6 +15,13 @@ Subcommands
 ``pending-dates [--through D]``
     Print, as one JSON line, the dates ``run-daily`` would load, so the
     caller can generate them with the sim first.
+``redetect --start D --end D [--dry-run]``
+    Detect the flags of ``D..D`` again from the rows in the database and
+    rewrite the dates whose flags change (:mod:`src.redetect`), for
+    example after a change to the rules. Never run by the daily job; it
+    is started on purpose. Prints, as one JSON line, the flag counts per
+    rule before and after. With ``--dry-run`` nothing is kept: the run
+    row and every change are rolled back.
 
 Every subcommand reads ``DATABASE_URL`` (see :mod:`src.db`) and every
 load records itself in ``ops.pipeline_runs``. ``--with-macro`` runs the
@@ -56,6 +63,7 @@ from pathlib import Path
 from typing import Callable
 
 import structlog
+from sqlalchemy import text
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -77,13 +85,16 @@ from src.grocery_load import (
     finish_run,
     load_canonical,
     load_sim_range,
+    loaded_chain_id,
     loaded_date_bounds,
     record_run_progress,
     refresh_dim_stores,
     run_lock,
     start_run,
+    take_load_lock,
 )
 from src.observability import configure_logging
+from src.redetect import RedetectReport, redetect_window
 from src.sim_ingest import date_range, load_chain_identity
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -360,6 +371,8 @@ def backfill(
             engine, run_id, sim_output_root, start, end, rules, chain_id=result.chain_id,
         )
         result.date_from, result.date_to = start, end
+        if result.counts.redetected.dates:
+            result.detail = result.counts.redetected.describe()
 
     return _run(
         engine, work, with_macro=with_macro, macro_runner=macro_runner, trigger=trigger,
@@ -383,6 +396,72 @@ def load_canonical_files(
         result.detail = "canonical files"
 
     return _run(engine, work, with_macro=with_macro, macro_runner=macro_runner)
+
+
+def _rules_for_database(engine: Engine, rules_path: Path | None) -> tuple[str | None, dict]:
+    """The chain the database holds, and the rules to judge it by:
+    ``rules_path`` when given, else the chain's own rules file."""
+    with engine.connect() as conn:
+        chain_id = loaded_chain_id(conn)
+    path = rules_path or rules_path_for_chain(chain_id)
+    log.info("detection_rules", chain_id=chain_id, rules_path=str(path))
+    return chain_id, load_rules_config(path)
+
+
+def redetect(
+    engine: Engine,
+    start: date,
+    end: date,
+    *,
+    rules_path: Path | None = None,
+    trigger: str | None = None,
+) -> tuple[RunOutcome, RedetectReport | None]:
+    """Detect ``start..end`` again and keep the result, as a recorded run.
+
+    The run row names the range and the changes in ``detail`` and the
+    flag rows written in ``rows_flags``; its business dates stay empty,
+    because no store or department row was loaded.
+    """
+    reports: list[RedetectReport] = []
+
+    def work(run_id: int, result: WorkResult) -> None:
+        result.chain_id, rules = _rules_for_database(engine, rules_path)
+        with engine.begin() as conn:
+            take_load_lock(conn)
+            report = redetect_window(conn, run_id, start, end, rules, result.chain_id)
+        reports.append(report)
+        result.counts.flags = report.flags_written
+        result.counts.redetected = report.counts
+        result.detail = (
+            f"redetect {start.isoformat()}..{end.isoformat()}: "
+            f"{report.counts.dates} date(s) changed, {report.counts.flags_added} flag(s) "
+            f"added, {report.counts.flags_removed} removed"
+        )
+
+    outcome = _run(engine, work, with_macro=False, macro_runner=run_macro_refresh,
+                   trigger=trigger)
+    return outcome, (reports[0] if reports else None)
+
+
+def redetect_dry_run(
+    engine: Engine, start: date, end: date, *, rules_path: Path | None = None,
+) -> RedetectReport:
+    """What :func:`redetect` would change, with nothing kept: the run row
+    and every change are made inside one transaction that is rolled back.
+    Holds the run lock like any command."""
+    chain_id, rules = _rules_for_database(engine, rules_path)
+    with run_lock(engine):
+        with engine.connect() as conn:
+            transaction = conn.begin()
+            try:
+                take_load_lock(conn)
+                run_id = conn.execute(text(
+                    "INSERT INTO ops.pipeline_runs (started_at, status) "
+                    "VALUES (now(), 'running') RETURNING run_id"
+                )).scalar_one()
+                return redetect_window(conn, int(run_id), start, end, rules, chain_id)
+            finally:
+                transaction.rollback()
 
 
 def _iso_date(value: str) -> date:
@@ -456,16 +535,28 @@ def build_parser() -> argparse.ArgumentParser:
 
     pending = sub.add_parser("pending-dates", help="Print the dates run-daily would load.")
     pending.add_argument("--through", type=_iso_date, default=None)
+
+    again = sub.add_parser(
+        "redetect", help="Detect a loaded date range again from the database.",
+    )
+    again.add_argument("--start", type=_iso_date, required=True)
+    again.add_argument("--end", type=_iso_date, required=True)
+    again.add_argument(
+        "--dry-run", action="store_true",
+        help="Print what would change and keep nothing.",
+    )
+    add_rules(again)
+    add_trigger(again)
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
-    if args.command == "backfill" and args.end < args.start:
+    if args.command in ("backfill", "redetect") and args.end < args.start:
         parser.error("--end is before --start")
     trigger = None
-    if args.command in ("backfill", "run-daily"):
+    if args.command in ("backfill", "run-daily", "redetect"):
         source = "--trigger" if (args.trigger or "").strip() else TRIGGER_ENV_VAR
         try:
             trigger = resolve_trigger(args.trigger)
@@ -499,6 +590,23 @@ def main(argv: list[str] | None = None) -> int:
             }))
             return 0
 
+        if args.command == "redetect" and args.dry_run:
+            try:
+                report = redetect_dry_run(
+                    engine, args.start, args.end, rules_path=args.rules_path,
+                )
+            except RunInProgressError:
+                log.error("run_in_progress", detail="another grocery load holds the run lock")
+                return 1
+            except LOAD_ERRORS as exc:
+                log.error(
+                    "redetect_failed", error=error_text(exc),
+                    error_type=type(exc).__name__, sqlstate=sqlstate(exc),
+                )
+                return 1
+            print(json.dumps({**report.as_dict(), "dry_run": True}))
+            return 0
+
         try:
             if args.command == "load-canonical":
                 outcome = load_canonical_files(
@@ -510,6 +618,12 @@ def main(argv: list[str] | None = None) -> int:
                     rules_path=args.rules_path, with_macro=args.with_macro,
                     trigger=trigger,
                 )
+            elif args.command == "redetect":
+                outcome, kept = redetect(
+                    engine, args.start, args.end, rules_path=args.rules_path, trigger=trigger,
+                )
+                if kept is not None:
+                    print(json.dumps({**kept.as_dict(), "dry_run": False}))
             else:
                 through = args.through or yesterday_in_business_timezone()
                 outcome = run_daily(
