@@ -8,6 +8,12 @@ store-day, rule and severity, and a flag's numbers may differ only in
 their last bits. The store dimension may change only in its address
 fields. The values before the chain change are pinned in
 ``tests/fixtures/canonical_pre_chain``.
+
+One change since then is by design: department_reconciliation counts an
+exact duplicate department row once, so it no longer fires on the 29
+store-days whose only fault is a duplicated row (department_coverage
+flags them). Those pinned flags are left out of the comparison, and the
+test checks that exactly those 29 left.
 """
 
 from __future__ import annotations
@@ -57,7 +63,27 @@ def _flags() -> tuple[pd.DataFrame, pd.DataFrame]:
     for column in FLAG_VALUES:
         pinned[column] = [float(v) for v in pinned[column]]
     pinned["date"] = pd.to_datetime(pinned["date"]).dt.date
-    return current.reset_index(drop=True), pinned
+    return current.reset_index(drop=True), _without_duplicate_reconciliation(pinned)
+
+
+# Store-days of the canonical department file that hold an exact duplicate row.
+def _duplicate_store_days() -> set[tuple[str, int]]:
+    departments = pd.read_parquet(CANONICAL / "department_daily_metrics.parquet")
+    repeated = departments[departments.duplicated(keep="first")]
+    return {(str(d), int(s)) for d, s in zip(repeated["date"], repeated["store_id"])}
+
+
+DUPLICATE_RECONCILIATION_FLAGS = 29
+
+
+def _without_duplicate_reconciliation(pinned: pd.DataFrame) -> pd.DataFrame:
+    days = _duplicate_store_days()
+    on_duplicate = [
+        rule == "department_reconciliation" and (str(d), int(s)) in days
+        for d, s, rule in zip(pinned["date"], pinned["store_id"], pinned["rule_id"])
+    ]
+    assert sum(on_duplicate) == DUPLICATE_RECONCILIATION_FLAGS
+    return pinned[[not x for x in on_duplicate]].reset_index(drop=True)
 
 
 def test_every_flag_fires_on_the_same_store_day_rule_and_severity():

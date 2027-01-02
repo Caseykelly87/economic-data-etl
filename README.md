@@ -79,9 +79,26 @@ python scripts/build_canonical_fixtures.py \
     --output-dir data/processed/canonical
 ```
 
-The holdout tree is read, never copied into the repository. Without the
-holdout options the four parquet files come out the same and
-`detection_quality.json` has no `holdout` block.
+The committed files also carry a time-based holdout: a third tree,
+generated with the training seed from 2025-12-02 (so the look-back
+rules have a year of history) to 2027-11-30, scored on 2026-12-01 to
+2027-11-30:
+
+```bash
+# in the sim engine checkout
+python -m knot_shore init --seed 42 --output ./later-seed42
+python -m knot_shore backfill --seed 42 --start-date 2025-12-02 --days 729 \
+    --output ./later-seed42
+
+# in this repository, added to the command above
+    --time-holdout-sim-output-root /path/to/later-seed42 \
+    --time-holdout-start 2026-12-01 --time-holdout-end 2027-11-30 \
+    --fitted-through 2026-11-30
+```
+
+The holdout trees are read, never copied into the repository. Without
+the holdout options the four parquet files come out the same and
+`detection_quality.json` has no `holdout` or `time_holdout` block.
 
 The two steps it runs can also be run on their own:
 
@@ -230,8 +247,8 @@ sim engine's default backfill of the `reference-8` chain (seed 42,
 | `store_daily_metrics.parquet` | store-day | 5,848 |
 | `department_daily_metrics.parquet` | store-day-department | 58,421 |
 | `dim_stores.parquet` | store | 8 |
-| `anomaly_flags.parquet` | one row per rule firing on a store-day | 476 |
-| `detection_quality.json` | evaluation summary, training and holdout | |
+| `anomaly_flags.parquet` | one row per rule firing on a store-day | 447 |
+| `detection_quality.json` | evaluation summary: training, seed holdout, time-based holdout and per-rule floors | |
 
 Net sales: $225,516,853.87 in 2024, $231,189,103.51 in 2025,
 $456,705,957.38 for both years. The department file is 59 rows short of
@@ -413,15 +430,16 @@ targets; "other" counts injected store-days of another type it flagged.
 | Rule | Targets | Target store-days | True positives | Recall | False positives | Other |
 |---|---|---:|---:|---:|---:|---:|
 | `department_coverage` | missing_department, duplicate_row | 117 | 117 | 1.000 | 0 | 0 |
-| `department_reconciliation` | integrity_breach | 111 | 111 | 1.000 | 0 | 29 |
+| `department_reconciliation` | integrity_breach | 111 | 111 | 1.000 | 0 | 0 |
 | `gross_margin_band` | margin_outlier | 69 | 67 | 0.971 | 0 | 0 |
 
 Together they flag 295 of the 297 injected store-days (recall 0.993)
 and none of the 5,551 clean ones. The thresholds were set knowing which
 store-days were injected and how large the injections are, so this is
 a regression check on this sim, not an accuracy estimate for real data.
-The regression floor (recall at least 0.35, false-positive rate at most
-0.10) applies to these three rules only.
+`department_reconciliation` counts an exact duplicate department row
+once, so the 29 duplicated store-days are flagged by
+`department_coverage` alone.
 
 **Rules with nothing to score against.** The sim injects no store-day
 value anomalies, so the six value rules have no true positives to
@@ -470,6 +488,44 @@ nothing about other anomaly types, rates or sizes. Both sets of
 figures are a regression check on this sim, not an accuracy estimate
 for real data.
 
+**Time-based holdout.** The bands were last fitted on data through
+2026-11-30. The sim generated 2025-12-02 to 2027-11-30 with the training
+seed; detection ran over the whole tree, so the look-back rules have
+their history, and only 2026-12-01 to 2027-11-30 is scored. It is
+stored under `time_holdout` in `detection_quality.json`, with the seed,
+the window and `fitted_through`. The same rules, not refitted, flag all
+147 injected store-days (57 coverage, 55 reconciliation, 35 margin) and
+none of the 2,773 clean ones.
+
+`labor_pct_band` flags 36 clean store-days, 13.0 per 1,000, above its
+ceiling of 6. The sim raises labor cost 1.5% every January, so mean
+labor share steps up in January 2027, and the band fitted on 2026 does
+not include that step. The rule is left unrefit on purpose: refitting
+it on the sim's 2027 would use up the holdout, and the live chain gets
+its refit once real 2027 data exists. The other five value rules stay
+between 0.0 and 4.0 per 1,000. This year tests the rules against the
+sim's own drift (its yearly labor step, the realism fixture held flat
+after April 2026), not against unknown real behaviour.
+
+**Per-rule floors.** Each rule has its own floor, stored under `floors`
+in `detection_quality.json` and checked for every data set under
+`floor_checks`:
+
+| Rule | Floor |
+|---|---|
+| `department_coverage`, `department_reconciliation` | recall at least 0.99, false-positive rate at most 0.001 |
+| `gross_margin_band` | recall at least 0.95, false-positive rate at most 0.001 |
+| each of the six value rules | at most 6 clean-day flags per 1,000 clean store-days |
+
+The value rules' bands aim at about 2 per 1,000, so 6 catches a broken
+or drifted rule, not normal noise. A scored rule with no injected
+target in a data set has no recall to check and passes. A floor broken
+on the training data or the seed holdout fails the build
+(`build_canonical_fixtures.py` exits 4 and publishes nothing). The
+time-based holdout is checked and shown as pass or fail but never fails
+the build, because that year is where drift is expected to show; today
+it fails on `labor_pct_band` only.
+
 ### Re-runs and failures
 
 - Same input, same pinned dependencies: byte-identical parquet files.
@@ -478,8 +534,9 @@ for real data.
 - `sim_cli` runs every check before it writes, and each file goes to a
   temp name first and is then moved into place.
 - `build_canonical_fixtures.py` builds everything in a hidden staging
-  folder inside the output folder and moves the files in only after all
-  three steps pass. A failed step leaves the existing files untouched.
+  folder inside the output folder and moves the files in only after
+  every step passes and every blocking floor holds. A failed step or a
+  broken floor leaves the existing files untouched.
 
 ## Macro pipeline
 

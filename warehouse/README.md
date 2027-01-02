@@ -301,13 +301,13 @@ rule:
 | `assert_department_margin_gap_is_confined_to_reconciliation_breaks` | The gap between `store_day`'s and the margin mart's net sales equals the department-versus-store differences on the flagged store-days, and nothing else |
 | `assert_trailing_28d_average_matches_its_window` | The trailing 28-day average equals a direct mean over the day and the 27 days before it, for every store on four probe days taken from the data; fails if the probes do not resolve |
 
-The reconciliation exception covers all 140 store-days in the frozen
-window flagged `department_reconciliation`: the 111 injected integrity
-breaches, which are the only ones that fail the rule, and the 29
-store-days with a duplicated department row. The duplicates reconcile
-once staging removes the extra copy. This test cannot catch a lost
-deduplication; the uniqueness test on `stg_department_daily_metrics`
-does.
+The reconciliation exception covers all 111 store-days in the frozen
+window flagged `department_reconciliation`, the injected integrity
+breaches. The 29 store-days with a duplicated department row are not
+flagged by that rule (it counts an exact duplicate once, as staging
+does) and reconcile once staging removes the extra copy. This test
+cannot catch a lost deduplication; the uniqueness test on
+`stg_department_daily_metrics` does.
 
 Over the frozen window the margin mart's net sales total
 $456,705,055.34 and `store_day` totals $456,705,957.38. The $902.04

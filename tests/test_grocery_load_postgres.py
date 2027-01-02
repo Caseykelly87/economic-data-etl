@@ -129,13 +129,13 @@ def test_backfill_of_the_window_in_one_batch_equals_the_canonical_files(engine, 
 
     assert outcome.status == "succeeded"
     assert (outcome.counts.store, outcome.counts.department, outcome.counts.flags) == (
-        5848, 58421, 476,
+        5848, 58421, 447,
     )
     assert_database_equals_canonical(engine, WINDOW_START, WINDOW_END)
     run = _last_run(engine)
     assert run["status"] == "succeeded" and run["macro_status"] == "skipped"
     assert (run["business_date_from"], run["business_date_to"]) == (WINDOW_START, WINDOW_END)
-    assert (run["rows_store"], run["rows_department"], run["rows_flags"]) == (5848, 58421, 476)
+    assert (run["rows_store"], run["rows_department"], run["rows_flags"]) == (5848, 58421, 447)
     assert _scalar(engine, "SELECT count(DISTINCT load_id) FROM grocery.anomaly_flags") == 1
 
 
@@ -481,7 +481,7 @@ def test_every_day_of_the_window_loaded_one_at_a_time_equals_the_canonical_files
     backfill(engine, window_tree, WINDOW_START, WINDOW_START, macro_runner=_no_macro)
     outcome = run_daily(engine, window_tree, WINDOW_END, macro_runner=_no_macro)
     assert outcome.status == "succeeded"
-    assert _scalar(engine, "SELECT count(*) FROM grocery.anomaly_flags") == 476
+    assert _scalar(engine, "SELECT count(*) FROM grocery.anomaly_flags") == 447
     assert_database_equals_canonical(engine, WINDOW_START, WINDOW_END)
 
 

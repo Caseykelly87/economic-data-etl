@@ -79,7 +79,7 @@ def _batch(start: date, end: date) -> pd.DataFrame:
 
 
 def test_one_range_over_the_window_equals_the_committed_flags():
-    assert len(BATCH) == 476
+    assert len(BATCH) == 447
     _assert_same(BATCH, COMMITTED)
 
 

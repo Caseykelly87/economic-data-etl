@@ -953,6 +953,13 @@ def _department_reconciliation(
     ``expected_low`` / ``expected_high`` the store total, so the direction
     and size of the mismatch stay legible. Skipped cleanly when no
     department frame is supplied.
+
+    Exact duplicate rows (every column equal) are counted once, as staging
+    does. The sim injects such duplicates on purpose and
+    :func:`_department_coverage` already flags them; summing both copies
+    would double one department and raise a second flag for the same
+    fault. A repeated key whose values differ is not an exact duplicate,
+    so it still counts twice and still fires here.
     """
     if department_metrics_df is None or len(department_metrics_df) == 0:
         return []
@@ -965,7 +972,7 @@ def _department_reconciliation(
         for row in _rows(enriched)
     }
 
-    dept_sums = department_metrics_df.groupby(
+    dept_sums = department_metrics_df.drop_duplicates().groupby(
         ["date", "store_id"], sort=True,
     )["net_sales"].sum()
 

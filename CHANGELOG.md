@@ -11,6 +11,20 @@ any number of them, and a chain id on every run. The canonical files are
 regenerated for the reference chain (re-baseline below).
 
 ### Added
+- A time-based holdout: `build_canonical_fixtures.py` and
+  `evaluate_detection.py` take a tree generated with the training seed
+  past the last fitted date (`--time-holdout-sim-output-root`,
+  `--time-holdout-start`, `--time-holdout-end`, `--fitted-through`),
+  detect over the whole tree and score only the window.
+  `detection_quality.json` gains a `time_holdout` block (2026-12-01 to
+  2027-11-30, fitted through 2026-11-30, thresholds not refit) beside
+  the seed-43 holdout.
+- Per-rule floors, stored under `floors` and checked under
+  `floor_checks` for every data set: recall at least 0.99 for
+  `department_coverage` and `department_reconciliation` and 0.95 for
+  `gross_margin_band`, a false-positive rate at most 0.001 for each, and
+  at most 6 clean-day flags per 1,000 clean store-days for each value
+  rule.
 - Unique keys on the landing tables (revision `0009`): `(date, store_id)`
   on store rows, `(date, store_id, rule_id)` on flags and
   `(date, line_no)` on all three daily tables, so a date written twice is
@@ -71,6 +85,13 @@ regenerated for the reference chain (re-baseline below).
   address.
 
 ### Changed
+- The per-rule floors replace the one global floor (recall at least
+  0.35, false-positive rate at most 0.10). A floor broken on the training
+  data or the seed holdout now fails the canonical build (exit 4, nothing
+  published); the time-based holdout is shown as pass or fail and never
+  fails it. Today it fails on `labor_pct_band` (13.0 clean-day flags per
+  1,000), because the sim raises labor cost 1.5% each January; the rule
+  is left unrefit until real 2027 data exists.
 - `combine_fact_tables` takes `frames` and `extra_frames`; the old names
   `fred_frames` and `bls_frame` no longer matched how the pipeline calls
   it.
@@ -120,6 +141,10 @@ regenerated for the reference chain (re-baseline below).
   `openpyxl` and `et_xmlfile`, which only it needed.
 
 ### Fixed
+- `department_reconciliation` counts an exact duplicate department row
+  once, as staging does, so a duplicated row raises only the
+  `department_coverage` flag instead of two. A repeated department whose
+  values differ still counts twice and still fires.
 - The macro refresh takes its dates in America/Chicago, as the grocery
   side does: the BLS end year, the date in a snapshot file name and the
   time in a series metadata file. Before, it used the runner's local
@@ -171,6 +196,13 @@ regenerated for the reference chain (re-baseline below).
   the check and reached the landing tables.
 
 ### Re-baseline
+- Duplicate rows and detection floors: `anomaly_flags.parquet` drops the
+  29 `department_reconciliation` flags on duplicated store-days (476 to
+  447 flags, no other flag changes) and `detection_quality.json` gains
+  `time_holdout`, `floors` and `floor_checks`; the reconciliation rule's
+  other injected count goes from 29 to 0. Recall and false positives do
+  not move. The store, department and store dimension files are
+  byte-identical.
 - The canonical files come from the simulator's `reference-8` chain.
   `dim_stores.parquet` has the new columns (`07bde615`);
   `anomaly_flags.parquet` (`793c9c11`) has the same 476 flags with 37

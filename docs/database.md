@@ -462,13 +462,13 @@ back to the same bits) and checks, reading the tables back with
 `ORDER BY date, line_no`:
 
 - a one-batch backfill of 2024-01-01 to 2025-12-31 equals the store,
-  department and flag files exactly: 5,848, 58,421 and 476 rows;
+  department and flag files exactly: 5,848, 58,421 and 447 rows;
 - `load-canonical` equals them too;
 - 2024 in one batch, then 2025-01-01 to 2025-02-15 through `run-daily`
   one day at a time, equals them over the whole span; those days need
   both look-backs and both rules fire in them;
 - with `ETL_FULL_DAILY_TEST=1`, all 731 days loaded one at a time
-  produce exactly the 476 committed flags and equal the files (about 60
+  produce exactly the 447 committed flags and equal the files (about 60
   seconds);
 - the `COPY` path leaves the same text in every column as a row-by-row
   insert of the whole window, including a flag with infinity and a
@@ -498,7 +498,7 @@ bulk load and the array band rules:
 
 | Step | Row inserts, looped rules | `COPY`, array rules |
 |---|---|---|
-| `load-canonical` (5,848 + 58,421 + 476 rows) | 1.73 s | 0.58 s |
+| `load-canonical` (5,848 + 58,421 + 476 rows, before the duplicate-row fix) | 1.73 s | 0.58 s |
 | `backfill` of the window in one batch (ingest, detect, write) | 3.20 s | 1.74 s |
 | Detection of the whole window in one pass | 0.71 s | 0.39 s |
 | `run-daily` over the last 30 days, one transaction per date | 4.37 s | 3.46 s |
