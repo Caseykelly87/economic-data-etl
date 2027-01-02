@@ -23,13 +23,24 @@ the result to ``evaluate_detection`` so ``detection_quality.json`` gains a
 its files are never published, so the four parquets are the same with or
 without it.
 
+With ``--time-holdout-sim-output-root``, ``--time-holdout-start``,
+``--time-holdout-end`` and ``--fitted-through`` it does the same for a tree
+generated with the training seed that runs past the last date any threshold
+was fitted on. Detection runs over the whole tree, so the look-back rules
+have their history, and only the window is scored: ``detection_quality.json``
+gains a ``time_holdout`` block, whose floor checks are shown without failing
+the build. This tree is never published either.
+
 Usage
 -----
     python scripts/build_canonical_fixtures.py \\
         --sim-output-root /path/to/sim/engine/output \\
         --output-dir data/processed/canonical/ \\
         [--training-seed 42 \\
-         --holdout-sim-output-root /path/to/seed-43/output --holdout-seed 43]
+         --holdout-sim-output-root /path/to/seed-43/output --holdout-seed 43 \\
+         --time-holdout-sim-output-root /path/to/seed-42-later/output \\
+         --time-holdout-start 2026-12-01 --time-holdout-end 2027-11-30 \\
+         --fitted-through 2026-11-30]
 
 Exit codes
 ----------
@@ -37,9 +48,12 @@ Exit codes
     All files written. detection_quality.json is written when the sim
     tree holds daily anomaly_log.csv files; otherwise any existing
     detection_quality.json is removed, because it would describe other
-    data. A broken regression floor is logged as a warning and does not
-    fail the build.
-nonzero
+    data. A floor broken only on the time-based holdout is logged as a
+    warning and does not fail the build.
+4
+    A per-rule floor broke on the training data or the seed holdout.
+    The report is logged and the existing files are left unchanged.
+other nonzero
     The wrapped sim_cli or detect_cli failed, or evaluate_detection
     failed in a way that prevented the JSON artifact from being
     written; their stderr is surfaced to this script's stderr.
@@ -48,12 +62,14 @@ nonzero
 from __future__ import annotations
 
 import argparse
+import json
 import logging
 import os
 import shutil
 import subprocess
 import sys
 import tempfile
+from datetime import date
 from pathlib import Path
 from typing import NamedTuple
 
@@ -65,6 +81,7 @@ PARQUET_FILES = (
 )
 DETECTION_QUALITY_FILE = "detection_quality.json"
 STAGING_PREFIX = ".staging-"
+EXIT_FLOOR_BROKEN = 4
 
 logging.basicConfig(
     level=logging.INFO,
@@ -125,6 +142,21 @@ def build_parser() -> argparse.ArgumentParser:
         type=int,
         help="Seed the holdout tree was generated with.",
     )
+    parser.add_argument(
+        "--time-holdout-sim-output-root",
+        type=Path,
+        help=(
+            "Optional sim output tree generated with the training seed that runs "
+            "past --fitted-through. Only --time-holdout-start to "
+            "--time-holdout-end is scored; never published."
+        ),
+    )
+    parser.add_argument("--time-holdout-start", type=date.fromisoformat,
+                        help="First date of the time-based holdout, YYYY-MM-DD.")
+    parser.add_argument("--time-holdout-end", type=date.fromisoformat,
+                        help="Last date of the time-based holdout, YYYY-MM-DD.")
+    parser.add_argument("--fitted-through", type=date.fromisoformat,
+                        help="Last date any threshold was fitted on, YYYY-MM-DD.")
     return parser
 
 
@@ -136,6 +168,24 @@ def _check_holdout_args(parser: argparse.ArgumentParser, args: argparse.Namespac
     if args.holdout_seed is None or args.training_seed is None:
         parser.error(
             "--holdout-sim-output-root needs --holdout-seed and --training-seed"
+        )
+
+
+def _check_time_holdout_args(
+    parser: argparse.ArgumentParser, args: argparse.Namespace,
+) -> None:
+    given = (args.time_holdout_start, args.time_holdout_end, args.fitted_through)
+    if args.time_holdout_sim_output_root is None:
+        if any(v is not None for v in given):
+            parser.error(
+                "--time-holdout-start, --time-holdout-end and --fitted-through "
+                "need --time-holdout-sim-output-root"
+            )
+        return
+    if any(v is None for v in given) or args.training_seed is None:
+        parser.error(
+            "--time-holdout-sim-output-root needs --time-holdout-start, "
+            "--time-holdout-end, --fitted-through and --training-seed"
         )
 
 
@@ -166,27 +216,42 @@ def run(
     training_seed: int | None = None,
     holdout_root: Path | None = None,
     holdout_seed: int | None = None,
+    time_holdout: TimeHoldoutTree | None = None,
 ) -> None:
     """Build every file in a staging folder, then move them into place."""
     _validate_input_root(sim_output_root)
     if holdout_root is not None:
         _validate_input_root(holdout_root)
+    if time_holdout is not None:
+        _validate_input_root(time_holdout.sim_output_root)
     output_dir.mkdir(parents=True, exist_ok=True)
     staging = Path(tempfile.mkdtemp(prefix=STAGING_PREFIX, dir=output_dir))
     try:
-        log.info("Step 1/3: sim_cli and detect_cli on the training tree")
+        log.info("Step 1/4: sim_cli and detect_cli on the training tree")
         flags_path, metrics_path = _ingest_and_detect(sim_output_root, staging, rules_path)
         holdout = None
         if holdout_root is not None:
-            log.info("Step 2/3: sim_cli and detect_cli on the holdout tree (seed %s)",
+            log.info("Step 2/4: sim_cli and detect_cli on the holdout tree (seed %s)",
                      holdout_seed)
             holdout_dir = staging / "holdout"
             holdout_dir.mkdir()
             h_flags, h_metrics = _ingest_and_detect(holdout_root, holdout_dir, rules_path)
             holdout = _Holdout(holdout_root, h_flags, h_metrics, holdout_seed)
         else:
-            log.info("Step 2/3: no holdout tree given; skipped")
-        log.info("Step 3/3: evaluate_detection (detection_quality.json)")
+            log.info("Step 2/4: no holdout tree given; skipped")
+        scored_time = None
+        if time_holdout is not None:
+            log.info("Step 3/4: sim_cli and detect_cli on the time-based holdout tree "
+                     "(%s to %s)", time_holdout.start, time_holdout.end)
+            time_dir = staging / "time-holdout"
+            time_dir.mkdir()
+            t_flags, t_metrics = _ingest_and_detect(
+                time_holdout.sim_output_root, time_dir, rules_path,
+            )
+            scored_time = _ScoredTimeHoldout(time_holdout, t_flags, t_metrics)
+        else:
+            log.info("Step 3/4: no time-based holdout tree given; skipped")
+        log.info("Step 4/4: evaluate_detection (detection_quality.json)")
         produced = _run_evaluate_detection(
             sim_output_root=sim_output_root,
             metrics_path=metrics_path,
@@ -194,6 +259,7 @@ def run(
             output_dir=staging,
             training_seed=training_seed,
             holdout=holdout,
+            time_holdout=scored_time,
         )
         _publish(staging, output_dir, produced is not None)
     finally:
@@ -205,6 +271,21 @@ class _Holdout(NamedTuple):
     flags_path: Path
     metrics_path: Path
     seed: int | None
+
+
+class TimeHoldoutTree(NamedTuple):
+    """A tree generated with the training seed past the last fitted date."""
+
+    sim_output_root: Path
+    start: date
+    end: date
+    fitted_through: date
+
+
+class _ScoredTimeHoldout(NamedTuple):
+    tree: TimeHoldoutTree
+    flags_path: Path
+    metrics_path: Path
 
 
 def _ingest_and_detect(
@@ -278,6 +359,7 @@ def _run_evaluate_detection(
     output_dir: Path,
     training_seed: int | None = None,
     holdout: _Holdout | None = None,
+    time_holdout: _ScoredTimeHoldout | None = None,
 ) -> Path | None:
     """Aggregate the sim engine's daily anomaly_log.csv files and run
     evaluate_detection.py, writing detection_quality.json into output_dir.
@@ -334,10 +416,27 @@ def _run_evaluate_detection(
                 "--holdout-anomaly-log-path", str(holdout_log),
                 "--holdout-seed", str(holdout.seed),
             ]
+        if time_holdout is not None:
+            tree = time_holdout.tree
+            time_logs = sorted(tree.sim_output_root.glob("daily/*/*/*/anomaly_log.csv"))
+            if not time_logs:
+                log.error("The time-based holdout tree %s has no daily anomaly_log.csv "
+                          "files", tree.sim_output_root)
+                sys.exit(2)
+            time_log = Path(tmpdir) / "time_holdout_anomaly_log.csv"
+            _concatenate_csvs(time_logs, time_log)
+            command += [
+                "--time-holdout-flags-path", str(time_holdout.flags_path),
+                "--time-holdout-metrics-path", str(time_holdout.metrics_path),
+                "--time-holdout-anomaly-log-path", str(time_log),
+                "--time-holdout-start", tree.start.isoformat(),
+                "--time-holdout-end", tree.end.isoformat(),
+                "--fitted-through", tree.fitted_through.isoformat(),
+            ]
 
         eval_result = subprocess.run(command, capture_output=True, text=True)
 
-    if not detection_quality_path.is_file():
+    if eval_result.returncode not in (0, 1) or not detection_quality_path.is_file():
         log.error(
             "evaluate_detection failed (exit %d) and did not write %s",
             eval_result.returncode,
@@ -348,14 +447,23 @@ def _run_evaluate_detection(
 
     log.info("evaluate_detection output:\n%s", eval_result.stdout.strip())
 
-    # A broken regression floor is exit code 1 with the JSON still
-    # written. It is reported, not treated as a build failure.
-    if eval_result.returncode != 0:
-        log.warning(
-            "Detection regression floor broken (evaluate_detection exit %d); "
-            "detection_quality.json was written with the figures.",
-            eval_result.returncode,
+    # Exit 1 is a floor broken on the training data or the seed holdout,
+    # with the JSON still written. The build stops before anything is
+    # published. A floor broken only on the time-based holdout exits 0 and
+    # is reported inside the JSON.
+    if eval_result.returncode == 1:
+        log.error(
+            "A per-rule detection floor broke on the training data or the seed "
+            "holdout (the report above names it); existing files left unchanged."
         )
+        sys.exit(EXIT_FLOOR_BROKEN)
+    if time_holdout is not None:
+        report = json.loads(detection_quality_path.read_text(encoding="utf-8"))
+        if not report["floor_checks"]["time_holdout"]["passes"]:
+            log.warning(
+                "A per-rule floor broke on the time-based holdout; it is shown in "
+                "detection_quality.json and does not fail the build."
+            )
 
     return detection_quality_path
 
@@ -384,6 +492,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
     _check_holdout_args(parser, args)
+    _check_time_holdout_args(parser, args)
     run(
         sim_output_root=args.sim_output_root.resolve(),
         output_dir=args.output_dir.resolve(),
@@ -392,6 +501,13 @@ def main(argv: list[str] | None = None) -> int:
         holdout_root=(args.holdout_sim_output_root.resolve()
                       if args.holdout_sim_output_root else None),
         holdout_seed=args.holdout_seed,
+        time_holdout=(
+            TimeHoldoutTree(
+                args.time_holdout_sim_output_root.resolve(),
+                args.time_holdout_start, args.time_holdout_end, args.fitted_through,
+            )
+            if args.time_holdout_sim_output_root else None
+        ),
     )
     return 0
 

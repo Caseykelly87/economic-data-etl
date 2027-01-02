@@ -254,6 +254,26 @@ class TestDetectionQualityJsonShape:
         assert "false_positive_rate" in report
         assert isinstance(report["by_anomaly_type"], dict)
 
+    def test_committed_report_carries_floors_and_both_holdouts(self):
+        """The API and portal read the verdict from floor_checks and show
+        the time-based holdout, so the committed report must carry them."""
+        report = json.loads(
+            (CANONICAL_DIR / "detection_quality.json").read_text(encoding="utf-8")
+        )
+        assert report["floors"]["blocking_data_sets"] == ["training", "holdout"]
+        checks = report["floor_checks"]
+        assert list(checks) == ["training", "holdout", "time_holdout"]
+        assert checks["training"]["passes"] and checks["holdout"]["passes"]
+        assert checks["training"]["blocks_build"] and checks["holdout"]["blocks_build"]
+        assert checks["time_holdout"]["blocks_build"] is False
+        assert report["holdout"]["seed"] == 43
+        time_holdout = report["time_holdout"]
+        assert time_holdout["seed"] == report["scope"]["training_seed"] == 42
+        assert time_holdout["window"] == {"start": "2026-12-01", "end": "2027-11-30"}
+        assert time_holdout["fitted_through"] == "2026-11-30"
+        assert time_holdout["thresholds_refit"] is False
+        assert "2026-11-30" in report["scope"]["limits"]
+
 
 class TestEvaluateDetectionScoring:
     """Business rules for the scoring itself, on hand-built inputs."""
@@ -375,7 +395,8 @@ class TestEvaluateDetectionScoring:
         text = module.render_report(report)
         assert "Rules scored against injected anomalies:" in text
         assert "Rules with nothing to score against" in text
-        assert "Regression floor, scored rules only" in text
+        assert "Per-rule floors:" in text
+        assert "Floors on training (blocks the build): holds" in text
         assert "PASS" not in text
         assert "\u2014" not in text and "\u2013" not in text
 
@@ -508,7 +529,9 @@ class TestHoldoutEvaluation:
         )
         report = module.attach_holdout(training, holdout, training_seed=42)
         assert not module.floor_holds(report)
-        assert "Regression floor on the holdout" in module.render_report(report)
+        text = module.render_report(report)
+        assert "Floors on holdout (blocks the build): BROKEN" in text
+        assert "department_reconciliation recall 0 < 0.99" in text
 
 
 
@@ -525,6 +548,38 @@ def _tree_with_log(source: Path, destination: Path, log_line: str) -> Path:
     return destination
 
 
+# The happy fixture has two departments per store-day, so the department
+# rules flag every one of its 24 store-days. A log that labels every
+# store-day with a type each of those rules targets leaves no clean day and
+# a recall of 1, so the per-rule floors hold and the build publishes.
+_HAPPY_DAYS = ("2024-06-15", "2024-06-16", "2024-06-17")
+
+
+def _tree_with_full_log(
+    source: Path, destination: Path, types: tuple[str, ...],
+    days: tuple[str, ...] = _HAPPY_DAYS,
+) -> Path:
+    import shutil
+
+    shutil.copytree(source, destination)
+    for day in days:
+        y, m, d = day.split("-")
+        lines = [
+            f"{day},{store},1,{atype},synthetic"
+            for store in range(1, 9) for atype in types
+        ]
+        (destination / "daily" / y / m / d / "anomaly_log.csv").write_text(
+            "date_key,store_id,department_id,anomaly_type,description\n"
+            + "\n".join(lines) + "\n",
+            encoding="utf-8",
+        )
+    return destination
+
+
+_PARQUETS = ("store_daily_metrics.parquet", "department_daily_metrics.parquet",
+             "dim_stores.parquet", "anomaly_flags.parquet")
+
+
 class TestBuildWithHoldout:
     def _run(self, *args: str) -> subprocess.CompletedProcess:
         return subprocess.run(
@@ -533,36 +588,35 @@ class TestBuildWithHoldout:
         )
 
     def test_holdout_adds_a_block_and_leaves_the_parquets_unchanged(self, tmp_path: Path):
-        training = _tree_with_log(
-            HAPPY_FIXTURE, tmp_path / "train",
-            "2024-06-16,2,3,integrity_breach,net_sales adjusted by +80.00",
+        training = _tree_with_full_log(
+            HAPPY_FIXTURE, tmp_path / "train", ("missing_department", "integrity_breach"),
         )
-        holdout = _tree_with_log(
-            HAPPY_FIXTURE, tmp_path / "hold",
-            "2024-06-16,5,1,missing_department,Department 1 row omitted",
+        holdout = _tree_with_full_log(
+            HAPPY_FIXTURE, tmp_path / "hold", ("duplicate_row", "integrity_breach"),
         )
         plain, with_holdout = tmp_path / "plain", tmp_path / "with_holdout"
-        assert self._run("--sim-output-root", str(training),
-                         "--output-dir", str(plain)).returncode == 0
+        result = self._run("--sim-output-root", str(training), "--output-dir", str(plain))
+        assert result.returncode == 0, result.stderr
         result = self._run(
             "--sim-output-root", str(training), "--output-dir", str(with_holdout),
             "--training-seed", "42",
             "--holdout-sim-output-root", str(holdout), "--holdout-seed", "43",
         )
-        assert result.returncode in (0,), result.stderr
-        for name in ("store_daily_metrics.parquet", "department_daily_metrics.parquet",
-                     "dim_stores.parquet", "anomaly_flags.parquet"):
+        assert result.returncode == 0, result.stderr
+        for name in _PARQUETS:
             assert (plain / name).read_bytes() == (with_holdout / name).read_bytes(), name
         assert sorted(p.name for p in with_holdout.iterdir()) == sorted(
             p.name for p in plain.iterdir()
         )
         report = json.loads((with_holdout / "detection_quality.json").read_text("utf-8"))
         assert report["holdout"]["seed"] == 43
-        assert report["holdout"]["global"]["injected_pairs"] == 1
+        assert report["holdout"]["global"]["injected_pairs"] == 24
         # Each dataset is scored against its own log only.
-        assert list(report["holdout"]["by_anomaly_type"]) == ["missing_department"]
-        assert list(report["by_anomaly_type"]) == ["integrity_breach"]
-        assert report["global"]["injected_pairs"] == 1
+        assert list(report["holdout"]["by_anomaly_type"]) == [
+            "duplicate_row", "integrity_breach",
+        ]
+        assert list(report["by_anomaly_type"]) == ["integrity_breach", "missing_department"]
+        assert list(report["floor_checks"]) == ["training", "holdout"]
 
     def test_holdout_root_needs_both_seeds(self, tmp_path: Path):
         result = self._run(
@@ -571,3 +625,238 @@ class TestBuildWithHoldout:
         )
         assert result.returncode == 2
         assert "--holdout-seed" in result.stderr
+
+    def test_a_floor_broken_on_training_fails_and_publishes_nothing(self, tmp_path: Path):
+        """Every store-day is flagged but only one is labelled, so the
+        department rules' false-positive rates break their floors."""
+        out = tmp_path / "out"
+        out.mkdir()
+        (out / "detection_quality.json").write_text("{}", encoding="utf-8")
+        training = _tree_with_log(
+            HAPPY_FIXTURE, tmp_path / "train",
+            "2024-06-16,2,3,integrity_breach,net_sales adjusted by +80.00",
+        )
+        result = self._run("--sim-output-root", str(training), "--output-dir", str(out))
+        assert result.returncode == 4
+        assert "Floors on training (blocks the build): BROKEN" in result.stderr
+        assert "existing files left unchanged" in result.stderr
+        assert sorted(p.name for p in out.iterdir()) == ["detection_quality.json"]
+        assert (out / "detection_quality.json").read_text(encoding="utf-8") == "{}"
+
+    def test_a_floor_broken_on_the_seed_holdout_fails_too(self, tmp_path: Path):
+        training = _tree_with_full_log(
+            HAPPY_FIXTURE, tmp_path / "train", ("missing_department", "integrity_breach"),
+        )
+        holdout = _tree_with_log(
+            HAPPY_FIXTURE, tmp_path / "hold",
+            "2024-06-16,5,1,missing_department,Department 1 row omitted",
+        )
+        result = self._run(
+            "--sim-output-root", str(training), "--output-dir", str(tmp_path / "out"),
+            "--training-seed", "42",
+            "--holdout-sim-output-root", str(holdout), "--holdout-seed", "43",
+        )
+        assert result.returncode == 4
+        assert "Floors on holdout (blocks the build): BROKEN" in result.stderr
+        assert not (tmp_path / "out" / "anomaly_flags.parquet").exists()
+
+
+def _training_tree_through(source: Path, destination: Path, last_day: str) -> Path:
+    """A copy of a sim tree with every day after ``last_day`` removed."""
+    import shutil
+
+    shutil.copytree(source, destination)
+    for day_dir in sorted((destination / "daily").glob("*/*/*")):
+        if "-".join(day_dir.parts[-3:]) > last_day:
+            shutil.rmtree(day_dir)
+    return destination
+
+
+class TestBuildWithTimeHoldout:
+    """A tree generated with the training seed past the last fitted date is
+    detected whole and scored on its window only."""
+
+    def _run(self, *args: str) -> subprocess.CompletedProcess:
+        return subprocess.run(
+            [sys.executable, str(SCRIPT), *args],
+            capture_output=True, text=True, cwd=str(REPO_ROOT),
+        )
+
+    def _trees(self, tmp_path: Path) -> tuple[Path, Path]:
+        training = _training_tree_through(
+            _tree_with_full_log(
+                HAPPY_FIXTURE, tmp_path / "full-train",
+                ("missing_department", "integrity_breach"),
+            ),
+            tmp_path / "train", "2024-06-15",
+        )
+        # The later tree labels 06-15 and 06-16 but leaves 06-17 clean.
+        later = _tree_with_full_log(
+            HAPPY_FIXTURE, tmp_path / "later", ("missing_department",),
+            days=("2024-06-15", "2024-06-16"),
+        )
+        return training, later
+
+    def test_time_holdout_adds_a_block_scored_on_its_window(self, tmp_path: Path):
+        training, later = self._trees(tmp_path)
+        plain, out = tmp_path / "plain", tmp_path / "out"
+        assert self._run("--sim-output-root", str(training),
+                         "--output-dir", str(plain)).returncode == 0
+        result = self._run(
+            "--sim-output-root", str(training), "--output-dir", str(out),
+            "--training-seed", "42", "--time-holdout-sim-output-root", str(later),
+            "--time-holdout-start", "2024-06-16", "--time-holdout-end", "2024-06-17",
+            "--fitted-through", "2024-06-15",
+        )
+        assert result.returncode == 0, result.stderr
+        for name in _PARQUETS:
+            assert (plain / name).read_bytes() == (out / name).read_bytes(), name
+        report = json.loads((out / "detection_quality.json").read_text("utf-8"))
+        block = report["time_holdout"]
+        assert block["seed"] == 42
+        assert block["window"] == {"start": "2024-06-16", "end": "2024-06-17"}
+        assert block["fitted_through"] == "2024-06-15"
+        assert block["thresholds_refit"] is False
+        # Only the window's 16 store-days are scored, though detection ran on 24.
+        assert block["total_metric_rows"] == 16
+        assert block["global"]["injected_pairs"] == 8
+        assert block["negative_universe"] == 8
+        assert block["total_flags"] == 32
+        # The department rules flag the 8 clean store-days of 06-17: shown as
+        # broken, and the build still passes.
+        checks = report["floor_checks"]["time_holdout"]
+        assert checks["blocks_build"] is False and checks["passes"] is False
+        assert checks["rules"]["department_coverage"]["false_positive_rate"] == {
+            "value": 1.0, "at_most": 0.001, "passes": False,
+        }
+        assert "does not fail the build" in result.stderr
+        assert "2024-06-15" in report["scope"]["limits"]
+
+    def test_time_holdout_needs_its_dates_and_the_training_seed(self, tmp_path: Path):
+        result = self._run(
+            "--sim-output-root", str(HAPPY_FIXTURE), "--output-dir", str(tmp_path / "o"),
+            "--time-holdout-sim-output-root", str(HAPPY_FIXTURE),
+            "--time-holdout-start", "2024-06-16",
+        )
+        assert result.returncode == 2
+        assert "--fitted-through" in result.stderr
+        result = self._run(
+            "--sim-output-root", str(HAPPY_FIXTURE), "--output-dir", str(tmp_path / "o"),
+            "--fitted-through", "2024-06-15",
+        )
+        assert result.returncode == 2
+
+    def test_a_window_inside_the_fitted_dates_is_refused(self, tmp_path: Path):
+        training, later = self._trees(tmp_path)
+        result = self._run(
+            "--sim-output-root", str(training), "--output-dir", str(tmp_path / "out"),
+            "--training-seed", "42", "--time-holdout-sim-output-root", str(later),
+            "--time-holdout-start", "2024-06-16", "--time-holdout-end", "2024-06-17",
+            "--fitted-through", "2024-06-16",
+        )
+        assert result.returncode == 2
+        assert not (tmp_path / "out" / "anomaly_flags.parquet").exists()
+
+
+class TestFloorChecks:
+    """Per-rule floors, on hand-built figures."""
+
+    def test_each_rule_is_checked_against_its_own_floor(self):
+        module = _load_evaluate_module()
+        report = module.compute_metrics(*_frames(
+            [("2024-01-01", 1, "department_coverage"),
+             ("2024-01-02", 1, "labor_pct_band")],
+            _TWO_DAYS,
+            [("2024-01-01", 1, "missing_department")],
+        ))
+        checks = module.rule_checks(report)
+        coverage = checks["department_coverage"]
+        assert coverage["recall"] == {"value": 1.0, "at_least": 0.99, "passes": True}
+        assert coverage["false_positive_rate"] == {
+            "value": 0.0, "at_most": 0.001, "passes": True,
+        }
+        # No margin outliers injected: recall has nothing to measure and passes.
+        assert checks["gross_margin_band"]["recall"] == {
+            "value": None, "at_least": 0.95, "passes": True,
+        }
+        # One clean store-day, flagged by the labor band: 1,000 per 1,000.
+        labor = checks["labor_pct_band"]["clean_flags_per_1000"]
+        assert (labor["value"], labor["at_most"], labor["passes"]) == (1000.0, 6.0, False)
+        assert not module.floor_holds(report)
+
+    def test_the_time_holdout_is_shown_but_never_blocks(self):
+        module = _load_evaluate_module()
+        from datetime import date
+
+        training = module.compute_metrics(*_frames(
+            [("2024-01-01", 1, "department_coverage")],
+            _TWO_DAYS,
+            [("2024-01-01", 1, "missing_department")],
+        ))
+        later = module.compute_time_holdout(
+            *_frames(
+                [("2024-01-03", 1, "department_coverage"),
+                 ("2024-01-04", 1, "department_reconciliation")],
+                [("2024-01-03", 1), ("2024-01-04", 1)],
+                [("2024-01-03", 1, "missing_department")],
+            ),
+            seed=42, start=date(2024, 1, 3), end=date(2024, 1, 4),
+            fitted_through=date(2024, 1, 2),
+        )
+        report = module.attach_time_holdout(training, later, training_seed=42)
+        module.attach_floor_checks(report)
+        assert report["floor_checks"]["time_holdout"]["passes"] is False
+        assert report["floor_checks"]["time_holdout"]["blocks_build"] is False
+        assert module.floor_holds(report)
+        text = module.render_report(report)
+        assert "Time-based holdout, seed 42, after the last fitted date 2024-01-02" in text
+        assert "Floors on time holdout (shown only): BROKEN" in text
+
+    def test_only_the_window_is_scored(self):
+        module = _load_evaluate_module()
+        from datetime import date
+
+        block = module.compute_time_holdout(
+            *_frames(
+                [("2024-01-01", 1, "department_coverage"),
+                 ("2024-01-02", 1, "department_coverage")],
+                _TWO_DAYS,
+                [("2024-01-01", 1, "missing_department"),
+                 ("2024-01-02", 1, "missing_department")],
+            ),
+            seed=42, start=date(2024, 1, 2), end=date(2024, 1, 2),
+            fitted_through=date(2024, 1, 1),
+        )
+        assert block["total_metric_rows"] == 1
+        assert block["total_flags"] == 1
+        assert block["global"]["injected_pairs"] == 1
+
+    @pytest.mark.parametrize("start, end, fitted, message", [
+        ("2024-01-02", "2024-01-02", "2024-01-02", "on or before"),
+        ("2024-01-02", "2024-01-01", "2023-12-31", "before it starts"),
+        ("2024-01-02", "2024-01-05", "2024-01-01", "cover"),
+    ])
+    def test_a_bad_window_is_refused(self, start, end, fitted, message):
+        module = _load_evaluate_module()
+        from datetime import date
+
+        with pytest.raises(ValueError, match=message):
+            module.compute_time_holdout(
+                *_frames([], _TWO_DAYS, []), seed=42,
+                start=date.fromisoformat(start), end=date.fromisoformat(end),
+                fitted_through=date.fromisoformat(fitted),
+            )
+
+    def test_the_time_holdout_must_use_the_training_seed_and_follow_its_window(self):
+        module = _load_evaluate_module()
+        from datetime import date
+
+        training = module.compute_metrics(*_frames([], _TWO_DAYS, []))
+        inside = module.compute_time_holdout(
+            *_frames([], _TWO_DAYS, []), seed=42,
+            start=date(2024, 1, 2), end=date(2024, 1, 2), fitted_through=date(2024, 1, 1),
+        )
+        with pytest.raises(ValueError, match="inside the training window"):
+            module.attach_time_holdout(training, inside, training_seed=42)
+        with pytest.raises(ValueError, match="not the training seed"):
+            module.attach_time_holdout(training, {**inside, "seed": 7}, training_seed=42)
