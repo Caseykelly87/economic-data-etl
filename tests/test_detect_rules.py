@@ -1017,6 +1017,77 @@ def test_department_reconciliation_within_tolerance_no_flag(
     assert (result["rule_id"] == "department_reconciliation").sum() == 0
 
 
+def _reconciliation_and_coverage(result) -> tuple[int, int]:
+    rules = result["rule_id"]
+    return (
+        int((rules == "department_reconciliation").sum()),
+        int((rules == "department_coverage").sum()),
+    )
+
+
+def test_exact_duplicate_row_is_flagged_by_coverage_only(
+    sample_metrics_df, sample_dim_stores_df, detection_rules_config
+):
+    """An exact duplicate department row is one fault, flagged once.
+
+    Business-correctness: the sim repeats a department row exactly (every
+    column equal). department_coverage flags the eleventh row; the
+    reconciliation counts the repeated row once, so the department sum
+    still equals the store total and no second flag is raised.
+    """
+    rows = _balanced_departments(date(2024, 6, 15), 1, _STORE_1_TOTAL)
+    rows.append(dict(rows[3]))
+    result = detect_rules.run_all_rules(
+        sample_metrics_df, sample_dim_stores_df, detection_rules_config,
+        department_metrics_df=_dept_df(rows), promotions_df=_promos(),
+    )
+    assert _reconciliation_and_coverage(result) == (0, 1)
+
+
+def test_exact_duplicate_with_a_breach_still_fires_reconciliation(
+    sample_metrics_df, sample_dim_stores_df, detection_rules_config
+):
+    """A duplicate row does not hide an integrity breach on the same day.
+
+    Business-correctness: with one row repeated exactly and another
+    department off by $100, the sum over distinct rows is still $100 from
+    the store total, so both rules fire.
+    """
+    rows = _balanced_departments(date(2024, 6, 15), 1, _STORE_1_TOTAL)
+    rows[0]["net_sales"] += 100.0
+    rows.append(dict(rows[3]))
+    result = detect_rules.run_all_rules(
+        sample_metrics_df, sample_dim_stores_df, detection_rules_config,
+        department_metrics_df=_dept_df(rows), promotions_df=_promos(),
+    )
+    assert _reconciliation_and_coverage(result) == (1, 1)
+    flag = result[result["rule_id"] == "department_reconciliation"].iloc[0]
+    assert flag["distance_from_band"] == pytest.approx(100.0)
+
+
+def test_repeated_department_with_different_values_still_fires(
+    sample_metrics_df, sample_dim_stores_df, detection_rules_config
+):
+    """A second row for a department that differs in any value is not an
+    exact duplicate, so both rows count and the sum breaks.
+
+    Business-correctness: the repeat carries its own net_sales of 8740.0
+    plus one unit sold, so it is kept and the department sum runs $8,740
+    over the store total.
+    """
+    rows = _balanced_departments(date(2024, 6, 15), 1, _STORE_1_TOTAL)
+    repeat = dict(rows[3])
+    repeat["units_sold"] += 1
+    rows.append(repeat)
+    result = detect_rules.run_all_rules(
+        sample_metrics_df, sample_dim_stores_df, detection_rules_config,
+        department_metrics_df=_dept_df(rows), promotions_df=_promos(),
+    )
+    assert _reconciliation_and_coverage(result) == (1, 1)
+    flag = result[result["rule_id"] == "department_reconciliation"].iloc[0]
+    assert flag["distance_from_band"] == pytest.approx(_STORE_1_TOTAL / 10)
+
+
 def test_department_reconciliation_skipped_without_department_frame(
     sample_metrics_df, sample_dim_stores_df, detection_rules_config
 ):
