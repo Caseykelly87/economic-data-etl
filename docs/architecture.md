@@ -57,8 +57,10 @@ macro warehouse tables and the error and logging conventions.
    `base_daily_revenue` and `trade_area_profile`, runs the rules and
    writes the flags sorted by `(date, store_id, rule_id)`.
 8. `build_canonical_fixtures.py` concatenates every
-   `daily/*/*/*/anomaly_log.csv`, runs the evaluation and, if every step
-   passed, moves the staged files into the output folder.
+   `daily/*/*/*/anomaly_log.csv`, runs the evaluation (training, the
+   seed holdout and the time-based holdout) and, if every step passed
+   and every floor holds on the training data and the seed holdout,
+   moves the staged files into the output folder.
 
 The database load runs steps 1 to 5 and 7 on a date range instead of
 the whole tree (only those date folders are read), takes detection

@@ -10,7 +10,11 @@ the current canonical files to them:
   files, which must not change at all.
 - `anomaly_flags.csv`: every flag, floats written with `repr` so they
   read back to the same bits. Keys and severities must stay equal;
-  float values may move by at most 1e-12 relative.
+  float values may move by at most 1e-12 relative. The 29
+  department_reconciliation flags on store-days whose only fault is an
+  exact duplicate department row are left out of the comparison: the
+  rule now counts such a row once, so only department_coverage flags
+  them.
 - `dim_stores.csv`: the store dimension without its address column.
   Every column here must keep its values; only the address fields may
   change.

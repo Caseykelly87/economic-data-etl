@@ -50,10 +50,11 @@ EXPECTED_STRUCTURAL = EXPECTED_MISSING + EXPECTED_DUPLICATE  # 117
 # department_coverage. gross_margin_band flags store-days with a margin
 # outside its derived regular or promotion band; department_reconciliation
 # flags store-days whose department net_sales do not sum to the store
-# total (the 111 injected integrity breaches plus, as a side effect, the
-# 29 duplicated-department store-days).
+# total: the 111 injected integrity breaches. An exact duplicate row is
+# counted once, so the 29 duplicated-department store-days are flagged by
+# department_coverage alone.
 EXPECTED_MARGIN = 67
-EXPECTED_RECONCILIATION = 140
+EXPECTED_RECONCILIATION = 111
 
 # Store-day value-rule flag counts in the committed canonical. Their
 # bands are derived at 0.1% tails per side (scripts/derive_thresholds.py),

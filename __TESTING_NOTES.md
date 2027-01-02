@@ -218,8 +218,12 @@ SHA-256 comparison of repeat runs for determinism.
 - `test_realism_series_contract.py` pins the series names the sim's
   bundled realism fixture uses (the sim reads no database).
 - `test_build_canonical_fixtures.py` pins the `detection_quality.json`
-  keys the API and portal read, including the `holdout` block, and
-  checks that adding a holdout leaves the four parquets byte-identical.
+  keys the API and portal read, including the `holdout`, `time_holdout`,
+  `floors` and `floor_checks` blocks, checks that adding either holdout
+  leaves the four parquets byte-identical, that the time-based holdout
+  scores only its window, and that a floor broken on the training data
+  or the seed holdout fails the build (exit 4) with the existing files
+  unchanged while one broken on the time-based holdout does not.
 
 - `test_detection_quality_counts.py` requires the per-rule flagged
   store-days in `detection_quality.json` to equal the committed flags,

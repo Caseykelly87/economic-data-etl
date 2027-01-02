@@ -119,8 +119,10 @@ revisable by date, so 2026 is judged by the 2024-2025 threshold.
 | 2026, seed 42 | 171 / 171 | 180 / 180 | 89 / 89 | 1.000 | 0 |
 | 2026, seed 43 | 166 / 166 | 153 / 153 | 84 / 87 | 0.993 (403 / 406) | 0 |
 
-The regression floor (scored rules: recall at least 0.35, false-positive
-rate at most 0.10) holds on every set. The missed margin outliers are the
+The per-rule floors (README, Per-rule floors) hold on every set. These
+sets were scored before department_reconciliation counted an exact
+duplicate department row once; the fix removes no true positive, so the
+recall figures stand. The missed margin outliers are the
 known case: an injected negative margin on a promoted department that
 stays above the promotion floor of -11.1% looks like a loss leader.
 
